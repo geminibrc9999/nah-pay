@@ -1,0 +1,698 @@
+/* ============================================================================
+   NAH-PAY.CSS: PURE-NAH POCKET & KEYLESS MERCHANT POS STYLESHEET (v1.0)
+   Design Philosophy: Zero Dependencies • Mobile-First • Sovereign Diamond Theme
+   ============================================================================ */
+
+@import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@800&family=Quicksand:wght@500;700;900&display=swap');
+
+* {
+    box-sizing: border-box;
+}
+
+body {
+    background-color: #fceea7;
+    color: #0b4594;
+    font-family: 'Quicksand', sans-serif;
+    font-size: 14px;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-height: 100vh;
+    touch-action: manipulation;
+    background-image:
+        linear-gradient(45deg, rgba(11, 69, 148, 0.05) 25%, transparent 25%, transparent 75%, rgba(11, 69, 148, 0.05) 75%, rgba(11, 69, 148, 0.05)),
+        linear-gradient(45deg, rgba(11, 69, 148, 0.05) 25%, transparent 25%, transparent 75%, rgba(11, 69, 148, 0.05) 75%, rgba(11, 69, 148, 0.05));
+    background-size: 20px 20px;
+    background-position: 0 0, 10px 10px;
+}
+
+.mainframe {
+    width: 100%;
+    max-width: 620px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 14px 10px 36px 10px;
+}
+
+.header-terminal {
+    width: 100%;
+    background: #ffffff;
+    border: 3px solid #0b4594;
+    border-radius: 15px;
+    padding: 18px 16px 14px 16px;
+    box-shadow: 6px 6px 0px #f4a261;
+    text-align: center;
+    margin-bottom: 12px;
+}
+
+.title {
+    font-family: 'Orbitron', sans-serif;
+    font-size: 24px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    color: #0b4594;
+    text-shadow: 2px 2px 0px #f4a261;
+    margin: 0 0 6px 0;
+    line-height: 1.2;
+}
+
+.slogan {
+    font-size: 11.5px;
+    font-weight: 900;
+    color: #e76f51;
+    text-transform: uppercase;
+    letter-spacing: 0.7px;
+    margin: 0;
+}
+
+.diamond {
+    display: inline-block;
+    animation: sparkle 1.1s infinite alternate;
+}
+
+@keyframes sparkle {
+    0% { transform: scale(1); filter: brightness(1) drop-shadow(0 0 4px rgba(0, 204, 255, 0.45)); }
+    100% { transform: scale(1.22); filter: brightness(1.4) drop-shadow(0 0 12px rgba(0, 204, 255, 0.85)); }
+}
+
+/* --- 3-TAB NAVIGATION --- */
+.tab-menu {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    margin-bottom: 12px;
+}
+
+.tab-btn {
+    background: #e9c46a;
+    color: #0b4594;
+    border: 2.5px solid #0b4594;
+    border-radius: 10px;
+    padding: 12px 6px;
+    font-family: 'Quicksand', sans-serif;
+    font-size: 11.5px;
+    font-weight: 900;
+    cursor: pointer;
+    text-transform: uppercase;
+    text-align: center;
+    line-height: 1.2;
+    box-shadow: 3px 3px 0px #0b4594;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    transition: transform 0.12s, box-shadow 0.12s, background 0.15s;
+}
+
+.tab-btn:hover {
+    background: #f4a261;
+}
+
+.tab-btn.active {
+    background: #0b4594;
+    color: #fceea7;
+    transform: translate(2px, 2px);
+    box-shadow: 1px 1px 0px #0b4594;
+}
+
+.tab-btn.pocket-highlight:not(.active) {
+    background: #111111;
+    color: #00ccff;
+    box-shadow: 3px 3px 0px #2a9d8f;
+}
+
+.tab-content {
+    width: 100%;
+    display: none;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.tab-content.active {
+    display: flex;
+}
+
+.terminal-card {
+    width: 100%;
+    background: #ffffff;
+    border: 3px solid #0b4594;
+    border-radius: 15px;
+    padding: 18px 16px;
+    box-shadow: 6px 6px 0px #f4a261;
+}
+
+.card-cream {
+    background: #fdf6d8;
+    border: 2px solid #0b4594;
+    border-radius: 11px;
+    padding: 13px 14px;
+    margin-bottom: 12px;
+}
+
+.card-cream:last-child {
+    margin-bottom: 0;
+}
+
+.card-dark {
+    background: #111111;
+    color: #ffffff;
+    border: 2px solid #0b4594;
+    border-radius: 11px;
+    padding: 14px;
+    margin-bottom: 12px;
+}
+
+.section-heading {
+    font-size: 14.5px;
+    font-weight: 900;
+    color: #0b4594;
+    text-transform: uppercase;
+    margin: 0 0 8px 0;
+    padding-bottom: 5px;
+    border-bottom: 2.5px solid #e9c46a;
+    line-height: 1.3;
+}
+
+.sub-heading {
+    font-size: 12.5px;
+    font-weight: 900;
+    color: #e76f51;
+    text-transform: uppercase;
+    margin: 0 0 6px 0;
+    line-height: 1.3;
+}
+
+.prose {
+    font-size: 13px;
+    font-weight: 700;
+    color: #222222;
+    line-height: 1.55;
+    margin: 0 0 10px 0;
+}
+
+.prose:last-child {
+    margin-bottom: 0;
+}
+
+.prose strong {
+    color: #0b4594;
+    font-weight: 900;
+}
+
+.inline-code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 11.5px;
+    font-weight: 700;
+    background: #fff3e0;
+    color: #0b4594;
+    border: 1px solid #e9c46a;
+    border-radius: 4px;
+    padding: 1px 5px;
+    word-break: break-all;
+}
+
+.uri-banner {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 11px;
+    font-weight: 700;
+    background: #111111;
+    color: #00ccff;
+    border: 2px solid #0b4594;
+    border-radius: 8px;
+    padding: 9px 10px;
+    margin: 8px 0;
+    word-break: break-all;
+    line-height: 1.45;
+}
+
+/* --- CUSTODY RULE SPLIT GRID --- */
+.tier-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin: 10px 0;
+}
+
+.tier-box {
+    border: 2.5px solid #0b4594;
+    border-radius: 11px;
+    padding: 12px 11px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+}
+
+.tier-box.pocket-tier {
+    background: #fdf6d8;
+    box-shadow: 4px 4px 0px #f4a261;
+}
+
+.tier-box.cold-tier {
+    background: #111111;
+    color: #eeeeee;
+    box-shadow: 4px 4px 0px #00ccff;
+}
+
+.pill-badge {
+    display: inline-block;
+    font-size: 9px;
+    font-weight: 900;
+    padding: 2px 7px;
+    border-radius: 4px;
+    text-transform: uppercase;
+    margin-bottom: 6px;
+    align-self: flex-start;
+}
+
+.pill-blue {
+    background: #0b4594;
+    color: #fceea7;
+}
+
+.pill-cyan {
+    background: #00ccff;
+    color: #111111;
+}
+
+.pill-green {
+    background: #2a9d8f;
+    color: #ffffff;
+}
+
+.pill-amber {
+    background: #f4a261;
+    color: #111111;
+}
+
+/* --- TABLES --- */
+.table-scroll {
+    width: 100%;
+    overflow-x: auto;
+    margin: 8px 0;
+    border: 2px solid #0b4594;
+    border-radius: 9px;
+    background: #ffffff;
+}
+
+.nah-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 11.5px;
+    font-weight: 700;
+    min-width: 460px;
+}
+
+.nah-table th {
+    background: #0b4594;
+    color: #fceea7;
+    font-weight: 900;
+    text-align: left;
+    padding: 8px 9px;
+    text-transform: uppercase;
+    font-size: 10.5px;
+}
+
+.nah-table td {
+    padding: 8px 9px;
+    border-top: 1.5px dotted #e9c46a;
+    color: #222222;
+    vertical-align: top;
+    line-height: 1.4;
+}
+
+.nah-table tr:nth-child(even) td {
+    background: #fdfaf0;
+}
+
+/* --- INPUTS & BUTTONS --- */
+.sovereign-input {
+    width: 100%;
+    padding: 10px 11px;
+    border: 2px solid #0b4594;
+    border-radius: 8px;
+    font-family: 'Quicksand', sans-serif;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: #0b4594;
+    background: #ffffff;
+    outline: none;
+}
+
+.sovereign-input:focus {
+    border-color: #2a9d8f;
+    box-shadow: 0 0 0 2px rgba(42, 157, 143, 0.2);
+}
+
+.btn-primary,
+.btn-dark,
+.btn-green,
+.btn-coral,
+.btn-cream {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    width: 100%;
+    border: 2px solid #0b4594;
+    border-radius: 9px;
+    padding: 11px 10px;
+    font-family: 'Quicksand', sans-serif;
+    font-size: 11.5px;
+    font-weight: 900;
+    text-transform: uppercase;
+    text-decoration: none;
+    text-align: center;
+    cursor: pointer;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    line-height: 1.25;
+}
+
+.btn-primary {
+    background: #0b4594;
+    color: #fceea7;
+    box-shadow: 3px 3px 0px #f4a261;
+}
+
+.btn-dark {
+    background: #111111;
+    color: #00ccff;
+    box-shadow: 3px 3px 0px #0b4594;
+}
+
+.btn-green {
+    background: #2a9d8f;
+    color: #ffffff;
+    box-shadow: 3px 3px 0px #0b4594;
+}
+
+.btn-coral {
+    background: #e76f51;
+    color: #ffffff;
+    box-shadow: 3px 3px 0px #0b4594;
+}
+
+.btn-cream {
+    background: #fdf6d8;
+    color: #0b4594;
+    box-shadow: 2px 2px 0px #0b4594;
+}
+
+.btn-primary:disabled,
+.btn-dark:disabled,
+.btn-green:disabled,
+.btn-coral:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+    box-shadow: none;
+}
+
+.cta-grid-2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin-top: 8px;
+}
+
+/* --- STATUS & AIRGAP BARS --- */
+.status-bar {
+    background: #111111;
+    color: #00ccff;
+    border: 1.5px solid #0b4594;
+    border-radius: 7px;
+    padding: 6px 9px;
+    margin-bottom: 10px;
+    font-size: 9.5px;
+    font-weight: 900;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+.station-bar {
+    background: #fdf6d8;
+    border: 2px solid #0b4594;
+    border-radius: 10px;
+    padding: 10px;
+    margin-bottom: 10px;
+}
+
+.station-row {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+}
+
+.notice-box {
+    margin: 8px 0;
+    padding: 9px 10px;
+    background: #fff3e0;
+    border: 1.5px dashed #e76f51;
+    border-radius: 8px;
+    font-size: 11px;
+    font-weight: 700;
+    color: #0b4594;
+    line-height: 1.45;
+}
+
+/* --- ZERO-KEYBOARD A-Z TOUCH PAD --- */
+.seed-chip-box {
+    min-height: 54px;
+    background: #111111;
+    border: 2px solid #0b4594;
+    border-radius: 8px;
+    padding: 7px;
+    margin-bottom: 6px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    align-items: center;
+    user-select: none;
+}
+
+.seed-word-chip {
+    display: inline-block;
+    background: #1e293b;
+    color: #fceea7;
+    border: 1px solid #00ccff;
+    border-radius: 5px;
+    padding: 3px 6px;
+    font-size: 10.5px;
+    font-weight: 900;
+}
+
+.bip39-suggest-strip {
+    min-height: 34px;
+    background: #fdf6d8;
+    border: 1.5px dashed #0b4594;
+    border-radius: 7px;
+    padding: 5px;
+    margin-bottom: 6px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    align-items: center;
+    justify-content: center;
+}
+
+.bip39-suggest-btn {
+    background: #2a9d8f;
+    color: #ffffff;
+    border: 1.5px solid #0b4594;
+    border-radius: 5px;
+    padding: 5px 9px;
+    font-family: 'Quicksand', sans-serif;
+    font-size: 10.5px;
+    font-weight: 900;
+    cursor: pointer;
+    user-select: none;
+}
+
+.bip39-suggest-btn.single-match {
+    background: #0b4594;
+    color: #fceea7;
+    border: 2px solid #00ccff;
+    padding: 5px 14px;
+    font-size: 11.5px;
+    box-shadow: 2px 2px 0px #f4a261;
+}
+
+.az-pad-grid {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    gap: 4px;
+    margin-bottom: 8px;
+    user-select: none;
+}
+
+.az-key-btn {
+    background: #ffffff;
+    color: #0b4594;
+    border: 1.5px solid #0b4594;
+    border-radius: 6px;
+    padding: 8px 0;
+    font-family: 'Quicksand', sans-serif;
+    font-size: 11.5px;
+    font-weight: 900;
+    cursor: pointer;
+    text-align: center;
+    box-shadow: 1px 1px 0px #0b4594;
+}
+
+.az-key-btn:active:not(:disabled) {
+    background: #0b4594;
+    color: #fceea7;
+}
+
+.az-key-btn:disabled,
+.az-key-btn.dead-key {
+    opacity: 0.22;
+    background: #eeeeee;
+    color: #888888;
+    border-color: #cccccc;
+    box-shadow: none;
+    cursor: not-allowed;
+}
+
+.storage-choice-card {
+    display: flex;
+    align-items: flex-start;
+    gap: 7px;
+    padding: 8px 9px;
+    background: #ffffff;
+    border: 1.5px solid #0b4594;
+    border-radius: 7px;
+    margin-bottom: 6px;
+    cursor: pointer;
+    font-size: 10.5px;
+    line-height: 1.4;
+}
+
+/* --- POCKET HERO & POS QR WORKSPACE --- */
+.pocket-hero-box {
+    background: #111111;
+    border: 2.5px solid #0b4594;
+    border-radius: 12px;
+    padding: 14px 12px;
+    text-align: center;
+    margin-bottom: 10px;
+}
+
+.pocket-nah-amount {
+    font-size: 24px;
+    font-weight: 900;
+    color: #00ccff;
+    text-shadow: 0 0 10px rgba(0, 204, 255, 0.45);
+    margin: 4px 0;
+    word-break: break-word;
+}
+
+.action-grid-4 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin-bottom: 10px;
+}
+
+.qr-frame {
+    background: #ffffff;
+    border: 3px solid #0b4594;
+    border-radius: 12px;
+    padding: 12px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin: 8px auto;
+    max-width: 260px;
+    width: 100%;
+}
+
+.qr-frame svg {
+    width: 100%;
+    height: auto;
+    display: block;
+}
+
+.step-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.step-item {
+    background: #ffffff;
+    border: 1.5px solid #0b4594;
+    border-radius: 8px;
+    padding: 9px 11px;
+    font-size: 12px;
+    font-weight: 700;
+    color: #222222;
+    line-height: 1.5;
+}
+
+.step-num {
+    display: inline-block;
+    background: #0b4594;
+    color: #fceea7;
+    font-size: 9.5px;
+    font-weight: 900;
+    padding: 1px 6px;
+    border-radius: 4px;
+    margin-right: 5px;
+    text-transform: uppercase;
+}
+
+.llm-prompt-box {
+    background: #111111;
+    color: #fceea7;
+    border: 2px solid #0b4594;
+    border-radius: 8px;
+    padding: 10px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 10.5px;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    word-break: break-word;
+    margin: 8px 0;
+}
+
+.footer-bar {
+    width: 100%;
+    text-align: center;
+    font-size: 11px;
+    font-weight: 900;
+    color: #0b4594;
+    margin-top: 14px;
+    line-height: 1.6;
+}
+
+.footer-bar a {
+    color: #0b4594;
+    text-decoration: underline;
+}
+
+@media (max-width: 520px) {
+    .header-terminal,
+    .terminal-card {
+        padding: 15px 12px;
+    }
+    .title {
+        font-size: 20px;
+    }
+    .tab-btn {
+        font-size: 10px;
+        padding: 10px 3px;
+    }
+    .tier-grid,
+    .cta-grid-2 {
+        grid-template-columns: 1fr;
+    }
+    .pocket-nah-amount {
+        font-size: 20px;
+    }
+}
