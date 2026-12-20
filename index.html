@@ -2,135 +2,164 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; media-src 'self' blob: mediastream:; connect-src 'self' https: http://127.0.0.1:* http://localhost:*; object-src 'none'; base-uri 'self'; form-action 'none'">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-title" content="nah pay">
     <meta name="theme-color" content="#0b4594">
     <meta name="description" content="nah pay — Sub-100ms 1-for-1 Bitcoin Layer 1 backed daily Pocket cash and keyless Merchant Counter Register for NAH•SOVEREIGN•DIAMOND (946855:118).">
     <title>NAH PAY 💎 — INSTANT BITCOIN POCKET &amp; KEYLESS MERCHANT POS</title>
-    <link rel="stylesheet" href="nah-pay.css?v=1">
+    <link rel="stylesheet" href="nah-pay.css?v=2">
 </head>
 <body>
     <div class="mainframe">
 
-        <!-- BRAND HEADER -->
+        <!-- 3D SPATIAL BRAND HEADER -->
         <div class="header-terminal">
+            <div class="header-eyebrow">BITCOIN TIMECHAIN • BLOCK 946,855 : TX 118</div>
             <h1 class="title">NAH PAY <span class="diamond">💎</span></h1>
-            <p class="slogan">sub-100ms store counter cash • 1-for-1 backed on bitcoin layer 1</p>
+            <p class="slogan">instant store counter cash • 1-for-1 backed on bitcoin</p>
         </div>
 
-        <!-- 3-TAB NAVIGATION -->
+        <!-- 3-TAB NAVIGATION (BOUND IN NAH-PAY-APP.JS — ZERO INLINE SCRIPTS) -->
         <div class="tab-menu" role="tablist">
-            <button type="button" id="tab-btn-intro" class="tab-btn active" onclick="openPayTab('tab-intro')">
+            <button type="button" id="tab-btn-intro" data-open-tab="tab-intro" class="tab-btn active">
                 💎 WHY NAH PAY
             </button>
-            <button type="button" id="tab-btn-pocket" class="tab-btn pocket-highlight" onclick="openPayTab('tab-pocket')">
+            <button type="button" id="tab-btn-pocket" data-open-tab="tab-pocket" class="tab-btn pocket-highlight">
                 ⚡ POCKET
             </button>
-            <button type="button" id="tab-btn-merchant" class="tab-btn" onclick="openPayTab('tab-merchant')">
+            <button type="button" id="tab-btn-merchant" data-open-tab="tab-merchant" class="tab-btn">
                 🏪 MERCHANT
             </button>
         </div>
 
         <!-- ================================================================
-             TAB 1: INTRO — WHY NAH PAY EXISTS & HOW BITCOIN SCALES PAST VISA
+             TAB 1: WHY NAH PAY — SIMPLE EVERYDAY TOP + BITCOIN OG SHOWCASE
              ================================================================ -->
         <div id="tab-intro" class="tab-content active">
             <div class="terminal-card">
 
-                <!-- TWO-TIER RULE OF THUMB -->
-                <div class="sub-heading" style="text-align: center;">SIMPLE RULE: WALKING-AROUND POCKET CASH vs. OFFLINE SAVINGS</div>
+                <!-- EVERYDAY HERO -->
+                <div class="holo-core intro-hero">
+                    <div class="hero-kicker">⚡ ZERO MIDDLEMEN • WHOLE-NUMBER CASH</div>
+                    <h2 class="hero-headline">Tap &amp; Pay in Under 0.1 Seconds on Bitcoin.</h2>
+                    <p class="hero-sub">
+                        Buy coffee, meals, and everyday goods in clean whole numbers of <strong style="color:#00e5ff;">nah</strong>—with <strong style="color:#fceea7;">0 sats</strong> needed in your phone wallet and live 1-for-1 Bitcoin reserve proof verified in your browser.
+                    </p>
+                </div>
+
+                <!-- TWO-TIER CUSTODY RULE -->
+                <div class="sub-heading" style="text-align: center;">ONE SIMPLE RULE: WALKING-AROUND CASH vs. LIFE SAVINGS</div>
                 <div class="tier-grid">
                     <div class="tier-box pocket-tier">
                         <div>
-                            <span class="pill-badge pill-blue">⚡ UNDER 100 MS • 0 SATS NEEDED</span>
-                            <div style="font-size: 13px; font-weight: 900; color: #0b4594; margin-bottom: 5px;">
-                                DAILY STORE POCKET (nah pay)
+                            <span class="pill-badge pill-blue">⚡ UNDER 0.1 SEC • DAILY CASH</span>
+                            <div style="font-family:'Orbitron',sans-serif; font-size: 12.5px; font-weight: 900; color: #0b4594; margin-bottom: 5px;">
+                                SMALL POCKET MONEY
                             </div>
                             <p class="prose" style="font-size: 11.5px;">
-                                Keep small, capped daily spending <strong>nah</strong> balances at shops you visit regularly for sub-100ms counter taps—with <strong>0 sats</strong> required in your phone wallet and live <strong>1-for-1 Proof-of-Reserves</strong> verified on every load.
+                                Keep small daily spending <strong>nah</strong> at shops you visit regularly. Tap to pay in under 100 ms with <strong>0 sats</strong> required on your phone.
                             </p>
                         </div>
-                        <button type="button" class="btn-primary" onclick="openPayTab('tab-pocket')" style="margin-top: 8px;">
+                        <button type="button" data-open-tab="tab-pocket" class="btn-primary" style="margin-top: 8px;">
                             ⚡ OPEN POCKET WALLET
                         </button>
                     </div>
 
                     <div class="tier-box cold-tier">
                         <div>
-                            <span class="pill-badge pill-cyan">❄️ OFFLINE KEYS • BITCOIN L1</span>
-                            <div style="font-size: 13px; font-weight: 900; color: #fceea7; margin-bottom: 5px;">
-                                LIFE SAVINGS (nahkahmotors.com)
+                            <span class="pill-badge pill-cyan">❄️ OFFLINE PAPER • BITCOIN L1</span>
+                            <div style="font-family:'Orbitron',sans-serif; font-size: 12.5px; font-weight: 900; color: #fceea7; margin-bottom: 5px;">
+                                BIG LIFE SAVINGS
                             </div>
-                            <p class="prose" style="font-size: 11.5px; color: #dddddd;">
-                                Keep long-term savings and large holdings offline on physical paper in a <strong>Pure Cold Wallet</strong> at <strong style="color: #00ccff;">nahkahmotors.com</strong>, where all 6 wallet source files are SHA-256 verified in-browser.
+                            <p class="prose" style="font-size: 11.5px; color: #cbd5e1;">
+                                Keep serious savings offline on paper in a <strong>Pure Cold Wallet</strong> at <strong style="color: #00e5ff;">nahkahmotors.com</strong> (frozen 6-file SHA-256 verified).
                             </p>
                         </div>
-                        <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer" class="btn-dark" style="margin-top: 8px; border-color: #00ccff;">
-                            ❄️ OPEN COLD WALLET &amp; AUDIT HUB ↗
+                        <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer" class="btn-dark" style="margin-top: 8px; border-color: #00e5ff;">
+                            ❄️ COLD WALLET &amp; AUDIT HUB ↗
                         </a>
                     </div>
                 </div>
 
-                <!-- 1. THE RETAIL TURNSTILE PROBLEM -->
-                <div class="card-cream" style="margin-top: 12px;">
-                    <h2 class="section-heading">1. Why Independent Shop Registers Beat Routing Graphs</h2>
-                    <p class="prose">
-                        Bitcoin solved the hardest problem in money: a fixed <span class="inline-code">21,000,000</span> reserve asset secured by Proof-of-Work without a central bank. Because Layer 1 block space is scarce, however, eight billion people cannot put every daily coffee, lunch, or grocery run onto the main chain one tap at a time—nor can a shopper wait 10 to 30 minutes at a physical register for the next block.
-                    </p>
-                    <p class="prose">
-                        At the same time, <strong>sub-second speed is only needed at a physical checkout counter</strong>. When Alice in Miami pays Bob in Tokyo for an online order, invoice, or cross-shop transfer, nobody is holding up a checkout line—waiting ~10–30 minutes for a direct 1-hop Bitcoin Layer 1 confirmation works cleanly without complex multi-hop routing channels.
-                    </p>
-                    <p class="prose">
-                        <strong>nah pay</strong> + <strong>nah-core v8.0</strong> turn every participating shop into an <strong>independent local cash register backed 1-for-1 on Bitcoin Layer 1</strong>. Stations do not gossip with, route through, or trust other Stations.
-                    </p>
+                <!-- 3 BITE-SIZED FEATURE CARDS -->
+                <div class="feature-trio">
+                    <div class="feature-tile">
+                        <div class="feature-tile-title">⚡ Faster Than Cards</div>
+                        <p class="feature-tile-text">
+                            Local shop taps clear in one instant disk commit—no waiting 10–30 minutes at a register.
+                        </p>
+                    </div>
+                    <div class="feature-tile">
+                        <div class="feature-tile-title">🛡️ Verified 1-for-1</div>
+                        <p class="feature-tile-text">
+                            Your browser checks Bitcoin directly to confirm the shop's Vault backs every customer <strong>nah</strong>.
+                        </p>
+                    </div>
+                    <div class="feature-tile">
+                        <div class="feature-tile-title">🏪 Keyless Shop POS</div>
+                        <p class="feature-tile-text">
+                            Any counter tablet rings up sales with <strong>0 private keys</strong>, sweeping earnings to Cold Storage.
+                        </p>
+                    </div>
                 </div>
 
-                <!-- 2. THE 2 QUADRILLION SATS + 85.3 TRILLION NAHS UNIT PAIR -->
+                <!-- 2-PATH HOW IT WORKS -->
                 <div class="card-cream">
-                    <h2 class="section-heading">2. The 2 Quadrillion sats + 85.3 Trillion nahs Unit Math</h2>
-                    <p class="prose">
-                        • <strong>sat (21M BTC Cap) Is Savings &amp; Global Settlement:</strong> Layer 1 deposits, parallel Vault splits, cross-shop payouts, and merchant Cold Wallet profit sweeps settle directly on Bitcoin Layer 1 in <span class="inline-code">sats</span>, paying Bitcoin miners.
-                    </p>
-                    <p class="prose">
-                        • <strong>nah (NAH•SOVEREIGN•DIAMOND, Block 946,855 : Tx 118) Is Whole-Number Daily Cash:</strong> Fixed circulating supply of <span class="inline-code">85,300,000,000,000</span> whole-number <span class="inline-code">nahs</span> (<span class="inline-code">0</span> decimals, <span class="inline-code">0%</span> future inflation, verified directly from raw Proof-of-Work block <span class="inline-code">946,855</span> by <span class="inline-code">nah_core.py</span>, with <span class="inline-code">63,000,000,000,000 nahs</span> sitting unspent at the 2009 Bitcoin Genesis coinbase address <span class="inline-code">1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa</span>). Everyday items price in clean whole numbers of <strong>nah</strong> while scarce <strong>sats</strong> stay in cold storage.
-                    </p>
-                    <div class="card-dark" style="margin: 8px 0 0 0; padding: 11px 12px;">
-                        <div style="font-size: 11px; font-weight: 900; color: #fceea7; margin-bottom: 4px; text-transform: uppercase;">
-                            🧮 Fitting Inside Bitcoin's 2.1 Quadrillion Integer Ceiling
+                    <h2 class="section-heading">How One Counter QR Handles Local &amp; Global Buyers</h2>
+                    <div class="step-list">
+                        <div class="step-item">
+                            <span class="step-num">LOCAL REGULARS</span><strong>Instant Tap (&lt; 0.1s):</strong> Customers with a Pocket at that shop scan the counter QR and confirm in one tap. Their payment goes straight into the shop's offline Cold Wallet sweep queue.
                         </div>
-                        <div style="font-size: 11.5px; font-weight: 700; color: #dddddd; line-height: 1.5;">
-                            Bitcoin caps supply at <strong style="color: #00ccff;">2,100,000,000,000,000</strong> (<strong style="color: #00ccff;">2.1 quadrillion</strong>) discrete integer units. With roughly ~1M+ early BTC widely estimated to be unrecoverable (~2,000,000,000,000,000 reachable <span style="color: #fceea7;">sats</span>), pairing <strong>~2 quadrillion reachable sats</strong> + <strong>85.3 trillion circulating nahs</strong> totals <strong style="color: #2a9d8f;">~2,085,300,000,000,000 (2.0853 quadrillion)</strong> combined integer units—staying <strong>14.7 trillion units inside</strong> Bitcoin's 2.1 quadrillion ceiling and 64-bit integer precision budget.
+                        <div class="step-item">
+                            <span class="step-num">ANY OTHER BUYER</span><strong>Direct 1-Hop Bitcoin Settlement (~10–30 min):</strong> Visitors from any other shop Station—or any self-custody Bitcoin wallet—scan that exact same QR to settle directly on Bitcoin Layer 1 with zero routing middlemen.
                         </div>
                     </div>
                 </div>
 
-                <!-- 3. KEYLESS COUNTER CHECKOUT & 1-HOP CROSS-SHOP CLEARING -->
-                <div class="card-cream">
-                    <h2 class="section-heading">3. Keyless Counter QR &amp; Cross-Shop Clearing</h2>
-                    <p class="prose">
-                        A merchant displays a counter QR pointing straight to the shop's offline Cold Wallet (<span class="inline-code">STATION_COLD_ADDRESS</span>)—requiring <strong>0 private keys on the counter tablet</strong>:
-                    </p>
-                    <div class="uri-banner">nah:bc1pwzaldgdafwhxezwfhhf9av3c4awlygqpn2qv774gfqzya78fe2eqcwk88w?amount=250000&amp;station=https://station.nahkahmotors.com&amp;memo=Latte</div>
-                    <p class="prose">
-                        <strong>1. Regular Local Customers (Sub-100ms Tap &rarr; Automatic Cold Sweep):</strong> A regular customer with a Pocket on that shop's Station scans the QR and clears payment in one local hardware <span class="inline-code">fsync()</span> commit (<span class="inline-code">0.0001%</span> default micro-fee, or <span class="inline-code">0</span> for free counter taps). Because the recipient is <span class="inline-code">STATION_COLD_ADDRESS</span>, their Pocket liability is extinguished straight into Vault surplus and automatically swept on-chain to the merchant's offline Cold Wallet when Bitcoin fees are quiet.
-                    </p>
-                    <p class="prose">
-                        <strong>2. Visitors From Any Other Station (~10–30 Min Direct 1-Hop Bitcoin L1):</strong> When a visitor whose Pocket lives on a different Station (or an L1 self-custody wallet) scans that exact same QR, their wallet detects a different Station URL and sends a <strong>direct 1-hop Bitcoin Layer 1 transaction</strong> straight to the merchant's offline Cold Wallet.
-                    </p>
+                <!-- ============================================================
+                     BOTTOM HALF: ALWAYS-OPEN BITCOIN OG & PROTOCOL ARCHITECTURE
+                     ============================================================ -->
+                <div class="og-showcase-banner">
+                    <div class="og-showcase-title">🔬 BITCOIN OG &amp; PROTOCOL ARCHITECTURE</div>
+                    <p class="og-showcase-sub">How independent 1-for-1 Taproot shop registers help Bitcoin scale past Visa</p>
                 </div>
 
-                <!-- 4. ARCHITECTURE COMPARISON & VISA-PLUS SCALING -->
+                <!-- OG 1: 2.0853 QUADRILLION UNIT MATH -->
                 <div class="card-cream">
-                    <h2 class="section-heading">4. Retail Architecture Trade-Offs &amp; Scaling Past Visa</h2>
-                    <p class="prose" style="font-size: 11.5px; color: #444;">
-                        Comparison across retail payment models (operational behavior varies by implementation and Layer 1 fee conditions):
+                    <h2 class="section-heading">1. The 2 Quadrillion sats + 85.3 Trillion nahs Unit Pair</h2>
+                    <p class="prose">
+                        • <strong>sat (21M BTC Cap) — Reserve Savings &amp; Global Settlement:</strong> Layer 1 deposits, parallel Vault splits, cross-shop payouts, and Cold Wallet profit sweeps settle on Bitcoin Layer 1 in <span class="inline-code">sats</span>, paying Bitcoin miners directly.
+                    </p>
+                    <p class="prose">
+                        • <strong>nah (NAH•SOVEREIGN•DIAMOND, Block 946,855 : Tx 118) — Whole-Number Cash:</strong> Fixed circulating supply of <span class="inline-code">85,300,000,000,000</span> whole-number <span class="inline-code">nahs</span> (<span class="inline-code">0</span> decimals, <span class="inline-code">0%</span> inflation, verified from raw Proof-of-Work block <span class="inline-code">946,855</span> by <span class="inline-code">nah_core.py</span>, with <span class="inline-code">63,000,000,000,000 nahs</span> unspent at the 2009 Bitcoin Genesis coinbase address <span class="inline-code">1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa</span>).
+                    </p>
+                    <div class="card-dark" style="margin: 8px 0 0 0; padding: 11px 12px;">
+                        <div style="font-family:'Orbitron',sans-serif; font-size: 10px; font-weight: 800; color: #fceea7; margin-bottom: 4px;">
+                            🧮 FITTING INSIDE BITCOIN'S 2.1 QUADRILLION INTEGER CEILING
+                        </div>
+                        <div style="font-size: 11.5px; font-weight: 700; color: #e2e8f0; line-height: 1.48;">
+                            Bitcoin caps total supply at <strong style="color: #00e5ff;">2,100,000,000,000,000 (2.1 quadrillion)</strong> integer units. With ~1M+ early BTC widely estimated to be unrecoverable (~2,000,000,000,000,000 reachable <span style="color: #fceea7;">sats</span>), pairing <strong>~2 quadrillion reachable sats</strong> + <strong>85.3 trillion circulating nahs</strong> equals <strong style="color: #2ec4b6;">~2,085,300,000,000,000 (2.0853 quadrillion)</strong> combined integer units—staying <strong>14.7 trillion units inside</strong> Bitcoin's 2.1 quadrillion ceiling and 64-bit integer precision budget.
+                        </div>
+                    </div>
+                </div>
+
+                <!-- OG 2: KEYLESS QR ANATOMY & RETAIL COMPARISON -->
+                <div class="card-cream">
+                    <h2 class="section-heading">2. Keyless Counter URI &amp; Retail Architecture Trade-Offs</h2>
+                    <p class="prose" style="font-size: 12px;">
+                        Every counter QR targets the shop's offline <span class="inline-code">STATION_COLD_ADDRESS</span>—Stations do not gossip with, route through, or trust other Stations:
+                    </p>
+                    <div class="uri-banner">nah:bc1pwzaldgdafwhxezwfhhf9av3c4awlygqpn2qv774gfqzya78fe2eqcwk88w?amount=250000&amp;station=https://station.nahkahmotors.com&amp;memo=Latte</div>
+                    <p class="prose" style="font-size: 11px; color: #475569;">
+                        Architectural trade-offs across retail payment models (operational behavior varies by implementation and Layer 1 fee conditions):
                     </p>
                     <div class="table-scroll">
                         <table class="nah-table">
                             <thead>
                                 <tr>
-                                    <th>Feature</th>
+                                    <th>Dimension</th>
                                     <th>Card Networks</th>
                                     <th>Multi-Hop Channels</th>
                                     <th>Blinded Ecash Mints</th>
@@ -139,25 +168,25 @@
                             </thead>
                             <tbody>
                                 <tr>
-                                    <td><strong>Merchant Cost &amp; Speed</strong></td>
+                                    <td><strong>Counter Cost &amp; Speed</strong></td>
                                     <td>1.5%–3.5% + chargebacks</td>
-                                    <td>Sub-second when routes clear; liquidity overhead</td>
-                                    <td>Sub-second inside one mint; relies on gateways</td>
+                                    <td>Sub-second when routes clear; liquidity management</td>
+                                    <td>Sub-second inside one mint; gateway reliance</td>
                                     <td><strong>Sub-100ms local taps (0%–0.0001%) + auto L1 Cold sweeps</strong></td>
                                 </tr>
                                 <tr>
                                     <td><strong>L1 UTXOs per User</strong></td>
-                                    <td>None (fiat bank ledger)</td>
+                                    <td>None (fiat bank IOU)</td>
                                     <td>Typically 1+ L1 UTXO + anchor reserve</td>
                                     <td>Pooled mint UTXOs</td>
-                                    <td><strong>Pooled Taproot Vault (0 L1 UTXOs or sats needed for local taps)</strong></td>
+                                    <td><strong>Pooled Taproot Vault (0 L1 UTXOs or sats needed locally)</strong></td>
                                 </tr>
                                 <tr>
-                                    <td><strong>Solvency Audit</strong></td>
-                                    <td>Opaque commercial credit</td>
-                                    <td>On-chain scripts; fee-spike close exposure</td>
+                                    <td><strong>Solvency Proof</strong></td>
+                                    <td>Opaque bank credit</td>
+                                    <td>On-chain scripts; fee-spike force-close exposure</td>
                                     <td>Total liabilities hidden by blind signatures</td>
-                                    <td><strong>1-for-1 Sparse Merkle-Sum Proof-of-Reserves signed by L1 Vault key</strong></td>
+                                    <td><strong>256-bit Sparse Merkle-Sum PoR signed by L1 Vault key</strong></td>
                                 </tr>
                                 <tr>
                                     <td><strong>Cross-Shop Clearing</strong></td>
@@ -169,16 +198,20 @@
                             </tbody>
                         </table>
                     </div>
+                </div>
 
-                    <p class="prose" style="font-size: 11.5px; color: #444; margin-top: 10px;">
-                        Because <strong>20,000 Stations are 20,000 independent shop registers—not a routing mesh</strong>—a coffee tap in Miami puts zero load on a bookstore in Tokyo. Under modeled single-Station NVMe <span class="inline-code">SQLite WAL + synchronous=FULL</span> throughput (~65–140 TPS on <span class="inline-code">python3</span> or ~180–500+ TPS on <span class="inline-code">pypy3</span>, varying with SSD <span class="inline-code">fsync()</span> latency and CPU speed):
+                <!-- OG 3: SCALING PAST VISA -->
+                <div class="card-cream">
+                    <h2 class="section-heading">3. Scaling Past Visa With 20,000 Independent Shop Registers</h2>
+                    <p class="prose" style="font-size: 11.5px;">
+                        Because <strong>20,000 Stations are 20,000 independent shop registers—not a routing mesh</strong>—a coffee tap in Miami puts zero load on a bookstore in Tokyo. Modeled aggregate capacity under single-Station NVMe <span class="inline-code">SQLite WAL + synchronous=FULL</span> hardware <span class="inline-code">fsync()</span> commits (~65–140 TPS on <span class="inline-code">python3</span> or ~180–500+ TPS on <span class="inline-code">pypy3</span>, varying with SSD latency and CPU speed):
                     </p>
                     <div class="table-scroll">
                         <table class="nah-table">
                             <thead>
                                 <tr>
-                                    <th>Benchmark</th>
-                                    <th>Modeled Retail TPS</th>
+                                    <th>Retail Benchmark</th>
+                                    <th>Modeled Global TPS</th>
                                     <th>Independent NVMe Stations (python3)</th>
                                     <th>Independent NVMe Stations (pypy3)</th>
                                 </tr>
@@ -197,7 +230,7 @@
                                     <td>~85 – 165 Stations</td>
                                 </tr>
                                 <tr>
-                                    <td><strong>VisaNet Stress Peak</strong></td>
+                                    <td><strong>VisaNet Lab Stress Peak</strong></td>
                                     <td>~65,000 TPS</td>
                                     <td>~650 – 1,000 Stations</td>
                                     <td>~180 – 360 Stations</td>
@@ -211,20 +244,17 @@
                             </tbody>
                         </table>
                     </div>
-                </div>
 
-                <!-- 5. HONEST RISK DISCLOSURE & FULL PROTOCOL SPEC -->
-                <div class="card-cream">
-                    <h2 class="section-heading">5. Transparent Risk Model &amp; Frozen Protocol Spec</h2>
-                    <p class="prose">
-                        <strong>Verify, Don't Trust:</strong> Every Pocket balance response includes a 256-bit Sparse Merkle-Sum inclusion proof signed by both the Station key and the Bitcoin Layer 1 <span class="inline-code">vault_address</span> key, letting your browser verify that confirmed on-chain Vault <span class="inline-code">nahs</span> cover total customer Pocket balances 1-for-1. Because a shop's Hot Vault key is held by that Station operator without unilateral L1 exit scripts, keep only small daily spending cash in a Pocket and store serious holdings offline on Bitcoin Layer 1 at <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer" style="color: #0b4594; font-weight: 900;">nahkahmotors.com</a>.
+                    <p class="prose" style="font-size: 11.5px; margin-top: 8px;">
+                        <strong>Transparent Custody Trade-Off:</strong> Every Pocket check verifies a 256-bit Sparse Merkle-Sum proof dual-signed by the Station and L1 <span class="inline-code">vault_address</span> keys plus live on-chain Vault <span class="inline-code">nah</span> holdings. Because a shop's Hot Vault key is operated by that merchant without unilateral L1 exit scripts, keep only small daily spending money in a Pocket and store long-term holdings offline on Bitcoin Layer 1 at <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer" style="color: #0b4594; font-weight: 900;">nahkahmotors.com</a>.
                     </p>
+
                     <div class="cta-grid-2">
-                        <button type="button" class="btn-green" onclick="openPayTab('tab-merchant')">
+                        <button type="button" data-open-tab="tab-merchant" class="btn-green">
                             🏪 MERCHANT POS &amp; SETUP
                         </button>
-                        <a href="https://github.com/geminibrc9999/nah-core/tree/v8.0" target="_blank" rel="noopener noreferrer" class="btn-cream">
-                            📖 FROZEN nah-core v8.0 README ↗
+                        <a href="https://github.com/geminibrc9999/nah-core/releases/tag/v8.0" target="_blank" rel="noopener noreferrer" class="btn-cream">
+                            📖 FROZEN nah-core v8.0 SPEC ↗
                         </a>
                     </div>
                 </div>
@@ -240,52 +270,66 @@
 
                 <div id="pocket-airgap-bar" class="status-bar">
                     <span id="pocket-net-indicator">📡 NETWORK: CHECKING...</span>
-                    <span id="pocket-dict-badge" style="color: #f4a261;">⏳ DICTIONARY: READY ON LOAD</span>
+                    <span id="pocket-dict-badge" style="color: #f4a261;">⏳ DICTIONARY: LOADING...</span>
                 </div>
 
                 <!-- POCKET CASH ONLY GUARDRAIL -->
-                <div class="notice-box" style="margin-top: 0; background: #fdf6d8; border-color: #0b4594;">
-                    💡 <strong>Small Daily Pocket Money Only:</strong> Create a separate daily spending Cool Wallet (and verify the frozen 6-file SHA-256 Audit Hub) at <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer" style="color: #e76f51; font-weight: 900;">nahkahmotors.com ↗</a>, then import it below. Keep large life savings strictly offline on paper in a <strong>Pure Cold Wallet</strong>.
+                <div class="notice-box" style="margin-top: 0; background: #fdf7df; border-color: #0b4594;">
+                    💡 <strong>Small Pocket Cash Only:</strong> Create a separate daily spending Cool Wallet at <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer" style="color: #e76f51; font-weight: 900;">nahkahmotors.com ↗</a> (frozen 6-file SHA-256 Audit Hub), then import it below. Keep life savings offline on paper in a <strong>Pure Cold Wallet</strong>.
                 </div>
 
-                <!-- ACTIVE STATION CONNECTION BAR -->
+                <!-- CONNECTED MERCHANT STATION + PLAIN-ENGLISH 1-FOR-1 TELEMETRY -->
                 <div class="station-bar">
-                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 5px; flex-wrap: wrap; gap: 4px;">
-                        <span style="font-size: 10.5px; font-weight: 900; color: #0b4594;">🏦 CONNECTED MERCHANT STATION:</span>
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; flex-wrap: wrap; gap: 4px;">
+                        <span style="font-family:'Orbitron',sans-serif; font-size: 10px; font-weight: 800; color: #0b4594;">🏦 CONNECTED SHOP STATION</span>
                         <span id="pocket-station-pill" class="pill-badge pill-amber" style="margin-bottom: 0;">CONNECTING...</span>
                     </div>
                     <div class="station-row">
                         <input type="url" id="pocket-station-input" class="sovereign-input" value="https://station.nahkahmotors.com" placeholder="https://station.nahkahmotors.com" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" style="flex: 1; font-size: 11.5px;">
-                        <button type="button" id="btn-pocket-connect" class="btn-primary" style="width: auto; padding: 10px 12px; white-space: nowrap;">
-                            CONNECT
+                        <button type="button" id="btn-pocket-connect" class="btn-primary" style="width: auto; padding: 10px 13px; white-space: nowrap;">
+                            SWITCH
                         </button>
                     </div>
-                    <div id="pocket-station-sub" style="font-size: 10px; font-weight: 700; color: #444; margin-top: 5px; line-height: 1.35;">
-                        Default: Live Genesis Station #1 (station.nahkahmotors.com). Scanning any shop's counter QR routes automatically.
+                    <div id="pocket-station-metrics" class="telemetry-grid">
+                        <div class="telemetry-tile">
+                            <div class="telemetry-label">Shop Bitcoin Vault</div>
+                            <div id="st-metric-vault" class="telemetry-val">...</div>
+                        </div>
+                        <div class="telemetry-tile">
+                            <div class="telemetry-label">Owed to Shoppers</div>
+                            <div id="st-metric-owed" class="telemetry-val">...</div>
+                        </div>
+                        <div class="telemetry-tile">
+                            <div class="telemetry-label">Counter Tap Fee</div>
+                            <div id="st-metric-fee" class="telemetry-val">...</div>
+                        </div>
+                    </div>
+                    <div id="pocket-station-sub" style="font-size: 10.5px; font-weight: 700; color: #334155; margin-top: 7px; line-height: 1.4;">
+                        Verifying live 1-for-1 Bitcoin Vault reserves on Genesis Station #1...
                     </div>
                 </div>
 
-                <!-- PLACEHOLDER SHOWN ONLY UNTIL BATCH 2 & 3 SCRIPTS ARE UPLOADED -->
+                <!-- BOOT PLACEHOLDER (HIDDEN AUTOMATICALLY WHEN NAH-PAY-APP.JS BOOTS) -->
                 <div id="pocket-boot-placeholder" class="card-cream" style="text-align: center;">
-                    <div class="sub-heading">⚡ POCKET ENGINE LOADING</div>
+                    <div class="sub-heading">⚡ INITIALIZING POCKET ENCLAVE</div>
                     <p class="prose" style="font-size: 12px;">
-                        Batch 1 layout is live. Once <span class="inline-code">nah-pay-core.js</span> and <span class="inline-code">nah-pay-app.js</span> are added, Zero-Keyboard wallet import, live 1-for-1 Sparse Merkle-Sum Proof-of-Reserves verification, camera QR checkout, and sub-100ms <strong>nah</strong> transfers activate right here.
+                        Loading zero-dependency Taproot engine and 256-bit Sparse Merkle-Sum reserve verifier...
                     </p>
                 </div>
 
                 <!-- SCREEN A: ENTRY (CREATE AT NAHKAHMOTORS.COM -> IMPORT HERE) -->
                 <div id="pocket-entry-screen" style="display: none;">
                     <div class="card-cream">
-                        <div class="sub-heading">STEP 1 — NEED A DAILY SPENDING WALLET?</div>
+                        <div class="sub-heading">1. NEED A DAILY SPENDING WALLET?</div>
                         <p class="prose" style="font-size: 12px;">
-                            Generate a fresh Taproot (<span class="inline-code">bc1p</span>) spending Cool Wallet at <strong>nahkahmotors.com</strong> (where all 6 wallet modules are locked and SHA-256 verified), then bring those 12 spending words back here.
+                            Create a separate Taproot (<span class="inline-code">bc1p</span>) Cool Wallet at <strong>nahkahmotors.com</strong>, then import its 12 spending words below.
                         </p>
-                        <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer" class="btn-cream" style="margin-bottom: 10px;">
+                        <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer" class="btn-cream" style="margin-bottom: 11px;">
                             ❄️ CREATE SPENDING WALLET AT NAHKAHMOTORS.COM ↗
                         </a>
-                        <div class="sub-heading">STEP 2 — IMPORT SPENDING WALLET (ZERO-KEYBOARD)</div>
+                        <div class="sub-heading">2. IMPORT SPENDING WORDS (ZERO-KEYBOARD)</div>
                         <button type="button" id="btn-open-pocket-import" class="btn-dark">
-                            🔑 IMPORT 12 / 24 SPENDING WORDS (TAPROOT bc1p)
+                            🔑 IMPORT 12 / 24 SPENDING WORDS (bc1p)
                         </button>
                     </div>
                 </div>
@@ -293,11 +337,11 @@
                 <!-- SCREEN B: PASSWORD UNLOCK -->
                 <div id="pocket-unlock-screen" style="display: none;">
                     <div class="card-cream">
-                        <div style="font-size: 12px; font-weight: 900; color: #0b4594; margin-bottom: 6px;">
-                            🔒 UNLOCK YOUR SAVED POCKET WALLET
+                        <div style="font-family:'Orbitron',sans-serif; font-size: 11px; font-weight: 800; color: #0b4594; margin-bottom: 7px;">
+                            🔒 UNLOCK SAVED POCKET WALLET
                         </div>
-                        <div style="display: flex; gap: 6px; margin-bottom: 8px;">
-                            <input type="password" id="pay-unlock-pwd" maxlength="128" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" class="sovereign-input" placeholder="Enter your Pocket password..." style="flex: 1;">
+                        <div style="display: flex; gap: 6px; margin-bottom: 9px;">
+                            <input type="password" id="pay-unlock-pwd" maxlength="128" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" class="sovereign-input" placeholder="Enter Pocket password..." style="flex: 1;">
                             <button type="button" id="btn-show-unlock-pwd" class="btn-cream" style="width: auto; padding: 0 12px;">SHOW</button>
                         </div>
                         <div class="cta-grid-2">
@@ -311,11 +355,11 @@
                 <div id="pocket-import-screen" style="display: none;">
                     <div class="card-cream">
                         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
-                            <span style="font-size: 11.5px; font-weight: 900; color: #0b4594;">🔑 ZERO-KEYBOARD SPENDING SEED IMPORT</span>
-                            <button type="button" id="btn-cancel-pocket-import" class="btn-cream" style="width: auto; padding: 4px 9px; font-size: 10px;">⬅ BACK</button>
+                            <span style="font-family:'Orbitron',sans-serif; font-size: 10.5px; font-weight: 800; color: #0b4594;">🔑 ZERO-KEYBOARD SEED IMPORT</span>
+                            <button type="button" id="btn-cancel-pocket-import" class="btn-cream" style="width: auto; padding: 4px 10px; font-size: 10px;">⬅ BACK</button>
                         </div>
                         <p class="prose" style="font-size: 11px; margin-bottom: 8px;">
-                            ✈️ <strong>Tip:</strong> Once the top badge says <strong>DICTIONARY READY</strong>, turn ON Airplane Mode before tapping your 12 spending words, lock with your password below, then turn Wi-Fi/5G back on. Your phone's OS keyboard stays closed.
+                            ✈️ <strong>Airgap Tip:</strong> Once <strong>DICTIONARY READY</strong> turns green above, flip Airplane Mode ON, tap your 12 spending words on the 3D keycaps, encrypt with your password, then reconnect.
                         </p>
 
                         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 5px;">
@@ -326,12 +370,12 @@
                             </div>
                         </div>
 
-                        <div id="pay-import-chips" class="seed-chip-box" oncopy="return false" oncut="return false" oncontextmenu="return false"></div>
+                        <div id="pay-import-chips" class="seed-chip-box"></div>
                         <div id="pay-import-suggestions" class="bip39-suggest-strip"></div>
                         <div id="pay-import-az-pad" class="az-pad-grid"></div>
 
                         <div style="display: flex; gap: 6px; margin-bottom: 6px;">
-                            <input type="password" id="pay-import-pwd1" maxlength="128" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" class="sovereign-input" placeholder="Create Pocket password (8+ characters)" style="flex: 1;">
+                            <input type="password" id="pay-import-pwd1" maxlength="128" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" class="sovereign-input" placeholder="Create Pocket password (8+ chars)" style="flex: 1;">
                             <button type="button" id="btn-show-import-pwd" class="btn-cream" style="width: auto; padding: 0 11px;">SHOW</button>
                         </div>
                         <input type="password" id="pay-import-pwd2" maxlength="128" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" class="sovereign-input" placeholder="Confirm Pocket password" style="margin-bottom: 5px;">
@@ -341,14 +385,14 @@
                             <input type="radio" name="pay-storage-mode" id="pay-mode-save" value="save" checked style="margin-top: 2px; accent-color: #0b4594;">
                             <div>
                                 <strong style="color: #0b4594;">🔒 My Personal Phone (600,000-Round AES-256-GCM):</strong><br>
-                                <span style="color: #444;">Keeps encrypted spending vault on this browser (auto-wipes after 5 wrong password tries).</span>
+                                <span style="color: #475569;">Saves encrypted spending vault in this browser (auto-wipes after 5 wrong password tries).</span>
                             </div>
                         </label>
                         <label class="storage-choice-card" style="margin-bottom: 10px;">
                             <input type="radio" name="pay-storage-mode" id="pay-mode-ram" value="ram" style="margin-top: 2px; accent-color: #e76f51;">
                             <div>
-                                <strong style="color: #e76f51;">🔥 One-Time Session Only (Shared Device):</strong><br>
-                                <span style="color: #444;">Wipes from memory as soon as you lock or close this tab.</span>
+                                <strong style="color: #e76f51;">🔥 One-Time RAM Session (Shared Device):</strong><br>
+                                <span style="color: #475569;">Wipes from memory immediately when you lock or close this tab.</span>
                             </div>
                         </label>
 
@@ -360,9 +404,9 @@
 
                 <div id="pocket-status-msg" class="notice-box" style="display: none;"></div>
 
-                <!-- SCREEN D: ACTIVE UNLOCKED POCKET PANEL -->
+                <!-- SCREEN D: ACTIVE UNLOCKED POCKET DASHBOARD -->
                 <div id="pocket-vault-panel" style="display: none;">
-                    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 5px; margin-bottom: 6px;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 5px; margin-bottom: 7px;">
                         <span id="pocket-storage-badge" style="font-size: 9.5px; font-weight: 900; color: #2a9d8f;">🔒 ENCRYPTED POCKET VAULT</span>
                         <div style="display: flex; gap: 5px;">
                             <button type="button" id="btn-pocket-refresh" class="btn-cream" style="width: auto; padding: 4px 9px; font-size: 10px;">↻ SYNC</button>
@@ -371,49 +415,45 @@
                         </div>
                     </div>
 
-                    <div style="display: flex; justify-content: space-between; align-items: center; gap: 6px; background: #fdf6d8; border: 1.5px solid #0b4594; border-radius: 8px; padding: 7px 9px; margin-bottom: 10px;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; gap: 6px; background: #fffdf4; border: 1.5px solid #0b4594; border-radius: 10px; padding: 7px 10px; margin-bottom: 10px;">
                         <div id="pocket-addr-display" style="font-size: 10.5px; font-weight: 900; word-break: break-all; line-height: 1.35; flex: 1;">...</div>
                         <button type="button" id="btn-pocket-copy-addr" class="btn-cream" style="width: auto; padding: 5px 9px; font-size: 9.5px; white-space: nowrap;">📋 COPY</button>
                     </div>
 
-                    <!-- PURE NAH BALANCE & 1-FOR-1 POR VERIFICATION CARD -->
+                    <!-- HOLOGRAPHIC PURE-NAH BALANCE & 1-FOR-1 RESERVE PROOF -->
                     <div class="pocket-hero-box">
-                        <div style="font-size: 10px; font-weight: 900; color: #aaaaaa; text-transform: uppercase;">
-                            ⚡ INSTANT POCKET BALANCE (PURE NAH)
+                        <div style="font-family:'Orbitron',sans-serif; font-size: 9.5px; font-weight: 800; color: #94a3b8; letter-spacing: 0.8px; text-transform: uppercase;">
+                            ⚡ POCKET BALANCE AT THIS SHOP
                         </div>
                         <div id="pocket-nah-bal" class="pocket-nah-amount">0 nahs</div>
-                        <div id="pocket-bounds-sub" style="font-size: 10px; font-weight: 700; color: #fceea7; margin-bottom: 8px;">
-                            Max single tap: 0 nahs
+                        <div id="pocket-bounds-sub" style="font-size: 10.5px; font-weight: 700; color: #fceea7; margin-bottom: 9px;">
+                            Spendable in 1 tap: 0 nahs
                         </div>
-                        <div style="display: flex; justify-content: center; gap: 6px; flex-wrap: wrap;">
+                        <div style="display: flex; justify-content: center; gap: 7px; flex-wrap: wrap;">
                             <button type="button" id="pocket-por-badge" class="pill-badge pill-green" style="cursor: pointer; border: none; margin: 0;">
-                                🛡️ 1-FOR-1 RESERVE PROOF: VERIFYING...
+                                🛡️ 1-FOR-1 BITCOIN PROOF: VERIFYING...
                             </button>
                             <button type="button" id="btn-pocket-recv-qr" class="pill-badge pill-cyan" style="cursor: pointer; border: none; margin: 0;">
                                 📲 MY RECEIVE QR
                             </button>
                         </div>
-                        <div id="pocket-por-box" style="display: none; margin-top: 8px; padding: 8px; background: #1a2234; border: 1px solid #00ccff; border-radius: 7px; font-size: 10px; color: #dddddd; text-align: left; line-height: 1.45; word-break: break-all;"></div>
+                        <div id="pocket-por-box" style="display: none; margin-top: 9px; padding: 9px 10px; background: rgba(15, 27, 51, 0.92); border: 1px solid #00e5ff; border-radius: 9px; font-size: 10px; color: #e2e8f0; text-align: left; line-height: 1.48; word-break: break-all;"></div>
                     </div>
 
-                    <!-- 4 CORE POCKET ACTIONS -->
+                    <!-- 4 TACTILE POCKET ACTIONS -->
                     <div class="action-grid-4">
                         <button type="button" id="btn-act-scan" class="btn-primary">📷 SCAN QR &amp; PAY</button>
-                        <button type="button" id="btn-act-send" class="btn-dark">⚡ SEND / PAY nah</button>
+                        <button type="button" id="btn-act-send" class="btn-dark">⚡ PAY / SEND nah</button>
                         <button type="button" id="btn-act-deposit" class="btn-green">📥 TOP UP (L1)</button>
                         <button type="button" id="btn-act-withdraw" class="btn-cream">📤 WITHDRAW (L1)</button>
                     </div>
 
-                    <!-- DYNAMIC ACTION WORKSPACE (SCAN / SEND / RECEIVE QR / DEPOSIT / WITHDRAW) -->
                     <div id="pocket-drawer-box" class="card-cream" style="display: none;"></div>
-
-                    <!-- PENDING L1 DEPOSITS / WITHDRAWALS -->
                     <div id="pocket-pending-box" class="card-cream" style="display: none;"></div>
 
-                    <!-- VERIFIED RECEIPTS FEED -->
                     <div class="card-cream">
                         <div class="sub-heading" style="margin-bottom: 6px;">🧾 VERIFIED SCHNORR RECEIPTS</div>
-                        <div id="pocket-history-list" style="font-size: 11px; font-weight: 700; color: #555;">
+                        <div id="pocket-history-list" style="font-size: 11px; font-weight: 700; color: #475569;">
                             No Pocket transfers yet on this Station.
                         </div>
                     </div>
@@ -423,46 +463,46 @@
         </div>
 
         <!-- ================================================================
-             TAB 3: MERCHANT — KEYLESS COUNTER POS + POS & STATION GUIDES
+             TAB 3: MERCHANT — KEYLESS COUNTER POS + CONCISE SETUP GUIDES
              ================================================================ -->
         <div id="tab-merchant" class="tab-content">
 
-            <!-- PART A: LIVE KEYLESS COUNTER POS REGISTER (PURE NAH, 0 KEYS) -->
+            <!-- PART A: LIVE KEYLESS COUNTER POS REGISTER -->
             <div class="terminal-card">
                 <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 4px; margin-bottom: 6px;">
-                    <h2 class="section-heading" style="border: none; margin: 0; padding: 0;">🏪 KEYLESS COUNTER POS REGISTER</h2>
+                    <h2 class="section-heading" style="border: none; margin: 0; padding: 0;">🏪 KEYLESS COUNTER POS</h2>
                     <span class="pill-badge pill-green" style="margin: 0;">0 PRIVATE KEYS ON DEVICE</span>
                 </div>
                 <p class="prose" style="font-size: 11.5px; margin-bottom: 10px;">
-                    Connect your shop's Station URL below, verify your Cold Wallet's first &amp; last 6 characters, and ring up sales strictly in whole-number <strong>nah</strong>.
+                    Load your shop's Station URL, check your Cold Wallet's first &amp; last 6 characters, and enter the exact whole-number <strong>nah</strong> price.
                 </p>
 
                 <div class="station-bar">
-                    <div style="font-size: 10.5px; font-weight: 900; color: #0b4594; margin-bottom: 4px;">
-                        YOUR SHOP STATION HTTPS URL:
+                    <div style="font-family:'Orbitron',sans-serif; font-size: 9.5px; font-weight: 800; color: #0b4594; margin-bottom: 5px;">
+                        SHOP STATION HTTPS URL
                     </div>
                     <div class="station-row">
                         <input type="url" id="pos-station-input" class="sovereign-input" value="https://station.nahkahmotors.com" placeholder="https://pay-api.yourshop.com" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" style="flex: 1; font-size: 11.5px;">
-                        <button type="button" id="btn-pos-connect" class="btn-primary" style="width: auto; padding: 10px 12px; white-space: nowrap;">
+                        <button type="button" id="btn-pos-connect" class="btn-primary" style="width: auto; padding: 10px 13px; white-space: nowrap;">
                             LOAD POS
                         </button>
                     </div>
-                    <div id="pos-register-card" style="margin-top: 8px; font-size: 11px; font-weight: 700; color: #333; line-height: 1.45;">
-                        Counter QR Target (<span class="inline-code">STATION_COLD_ADDRESS</span>) loads automatically from <span class="inline-code">/station/v1/info</span>.
+                    <div id="pos-register-card" style="margin-top: 8px; font-size: 11px; font-weight: 700; color: #334155; line-height: 1.45;">
+                        Counter Cold Wallet (<span class="inline-code">STATION_COLD_ADDRESS</span>) loads automatically from <span class="inline-code">/station/v1/info</span>.
                     </div>
                 </div>
 
-                <!-- PURE NAH SALE INPUT -->
+                <!-- PURE NAH SALE ENTRY -->
                 <div class="card-cream">
                     <div style="font-size: 11px; font-weight: 900; color: #0b4594; margin-bottom: 4px;">
-                        SALE AMOUNT IN WHOLE-NUMBER nah:
+                        EXACT SALE PRICE IN WHOLE-NUMBER nah:
                     </div>
-                    <input type="text" inputmode="numeric" maxlength="21" id="pos-amount-input" class="sovereign-input" placeholder="e.g. 250,000" style="font-size: 18px; font-weight: 900; text-align: right; margin-bottom: 8px;">
+                    <input type="text" inputmode="numeric" maxlength="21" id="pos-amount-input" class="sovereign-input" placeholder="e.g. 250,000" style="font-family:'Orbitron',sans-serif; font-size: 18px; font-weight: 800; text-align: right; margin-bottom: 8px;">
 
                     <div style="font-size: 11px; font-weight: 900; color: #0b4594; margin-bottom: 4px;">
-                        OPTIONAL ORDER NOTE / TABLE #:
+                        OPTIONAL ORDER / TABLE NOTE:
                     </div>
-                    <input type="text" maxlength="60" id="pos-memo-input" class="sovereign-input" placeholder="e.g. Order #12 - Espresso" style="margin-bottom: 10px;">
+                    <input type="text" maxlength="60" id="pos-memo-input" class="sovereign-input" placeholder="e.g. Table 4 - Iced Latte" style="margin-bottom: 10px;">
 
                     <div class="cta-grid-2">
                         <button type="button" id="btn-pos-make-qr" class="btn-green">🧾 SHOW COUNTER QR</button>
@@ -470,81 +510,75 @@
                     </div>
                 </div>
 
-                <!-- LIVE COUNTER QR & AUTO-VERIFIED PAYMENT BANNER -->
+                <!-- HOLOGRAPHIC COUNTER QR & VERIFIED RECEIPT STAGE -->
                 <div id="pos-qr-display-box" class="card-cream" style="display: none; text-align: center;">
-                    <div id="pos-paid-banner" style="display: none; background: #2a9d8f; color: #ffffff; border: 2px solid #0b4594; border-radius: 10px; padding: 12px; margin-bottom: 10px; font-weight: 900;"></div>
-                    <div id="pos-sale-headline" style="font-size: 16px; font-weight: 900; color: #0b4594; margin-bottom: 4px;"></div>
+                    <div id="pos-paid-banner" class="pos-banner-paid" style="display: none;"></div>
+                    <div id="pos-l1-mempool-banner" class="pos-banner-mempool" style="display: none;"></div>
+                    <div id="pos-sale-headline" style="font-family:'Orbitron',sans-serif; font-size: 15px; font-weight: 900; color: #0b4594; margin-bottom: 4px;"></div>
                     <div id="pos-qr-svg-slot" class="qr-frame"></div>
-                    <div id="pos-poll-status" style="font-size: 11px; font-weight: 900; color: #e76f51; margin: 6px 0;">
+                    <div id="pos-poll-status" style="font-size: 11px; font-weight: 900; color: #e76f51; margin: 7px 0;">
                         ⏳ Waiting for customer scan...
                     </div>
                     <div id="pos-uri-text" class="uri-banner" style="font-size: 10px; text-align: left;"></div>
+                    <button type="button" id="btn-pos-copy-uri" class="btn-cream" style="margin-top: 4px;">
+                        📋 COPY COUNTER QR LINK
+                    </button>
                 </div>
 
-                <!-- RECENT COUNTER RECEIPTS -->
                 <div class="card-cream">
                     <div class="sub-heading" style="margin-bottom: 6px;">📋 RECENT VERIFIED COUNTER PAYMENTS</div>
-                    <div id="pos-recent-list" style="font-size: 11px; font-weight: 700; color: #555;">
-                        Connect your Station URL above to view live counter receipts.
+                    <div id="pos-recent-list" style="font-size: 11px; font-weight: 700; color: #475569;">
+                        Load your Station URL above to view verified counter receipts.
                     </div>
                 </div>
             </div>
 
-            <!-- PART B: DETAILED COUNTER POS SETUP GUIDE FOR SHOPS & CASHIERS -->
+            <!-- PART B: DETAILED COUNTER POS SETUP GUIDE -->
             <div class="terminal-card">
-                <h2 class="section-heading">📱 Step-by-Step Counter POS Setup (Zero Keys on Tablet)</h2>
-                <p class="prose" style="font-size: 12px;">
-                    Once your Station backend is running, setting up any iPad, Android tablet, or cashier phone at your physical checkout counter takes about two minutes—and your staff device holds <strong>zero private keys</strong> (so it can ring up sales and verify receipts, while unable to spend or move your funds).
-                </p>
+                <h2 class="section-heading">📱 Counter Tablet / Phone POS Setup (2 Minutes)</h2>
                 <div class="step-list">
                     <div class="step-item">
-                        <span class="step-num">POS STEP 1</span><strong>Pin nah pay to Your Counter Screen:</strong><br>
-                        Open <strong>https://pay.nahkahmotors.com</strong> on your shop tablet or phone, switch to this <strong>🏪 MERCHANT</strong> tab, and add it to your Home Screen (on iPhone/iPad Safari: tap <strong>Share &rarr; Add to Home Screen</strong>; on Android Chrome: tap <strong>Menu &rarr; Add to Home screen</strong>).
+                        <span class="step-num">POS 1</span><strong>Pin to Home Screen:</strong> Open <strong>pay.nahkahmotors.com</strong> on your shop tablet or phone, open <strong>🏪 MERCHANT</strong>, and tap <strong>Share &rarr; Add to Home Screen</strong> (Safari) or <strong>Add to Home screen</strong> (Chrome).
                     </div>
                     <div class="step-item">
-                        <span class="step-num">POS STEP 2</span><strong>Load Your Station URL &amp; Check Your Cold Address Checksum:</strong><br>
-                        Paste your public Station URL (for example, <span class="inline-code">https://pay-api.yourshop.com</span>) into <strong>YOUR SHOP STATION HTTPS URL</strong> above and tap <strong>LOAD POS</strong>. Visually match the highlighted <strong>first 6 and last 6 characters</strong> of the displayed <span class="inline-code">bc1p</span> Cold Wallet address against your offline paper record. Your tablet remembers your Station URL automatically.
+                        <span class="step-num">POS 2</span><strong>Verify Cold Wallet Checksum:</strong> Paste your Station URL above and tap <strong>LOAD POS</strong>. Match the highlighted <strong>first 6 and last 6 characters</strong> of <span class="inline-code">STATION_COLD_ADDRESS</span> against your paper Cold Wallet record.
                     </div>
                     <div class="step-item">
-                        <span class="step-num">POS STEP 3</span><strong>Ring Up Every Sale in Whole-Number nah:</strong><br>
-                        Enter the whole-number <strong>nah</strong> price (plus an optional table or order note) and tap <strong>🧾 SHOW COUNTER QR</strong>.
-                        <br>• <strong>Regular Local Customers:</strong> Scan and tap confirm in under 100 ms. The POS automatically polls your Station, cryptographically verifies the Station's BIP-340 Schnorr receipt signature in-browser, and flashes <strong>PAID</strong>.
-                        <br>• <strong>Visitors From Other Stations or L1 Wallets:</strong> Scan that exact same QR to broadcast a direct 1-hop Bitcoin Layer 1 payment straight to your offline Cold Wallet (~10–30 min Bitcoin block finality).
+                        <span class="step-num">POS 3</span><strong>Ring Up Sales &amp; Match 4-Char Code:</strong> Enter the whole-number <strong>nah</strong> price and tap <strong>🧾 SHOW COUNTER QR</strong>. Local Pocket taps verify the Station's BIP-340 Schnorr signature in-browser and flash green <strong>PAID</strong> with a 4-character <span class="inline-code">#XXXX</span> Receipt Match Code matching the customer's screen. Cross-shop Bitcoin L1 broadcasts show an amber 0-confirmation mempool notice until mined.
                     </div>
                     <div class="step-item">
-                        <span class="step-num">POS STEP 4</span><strong>Hands-Off Cold Wallet Sweeps:</strong><br>
-                        Every local counter payment to <span class="inline-code">STATION_COLD_ADDRESS</span> extinguishes customer Pocket liability straight into your Station's available Vault surplus, which <span class="inline-code">StationWorker</span> sweeps on-chain to your offline Cold Wallet automatically when Bitcoin network fees are quiet (<span class="inline-code">5.0 sat/vB</span> default).
+                        <span class="step-num">POS 4</span><strong>Automatic Cold Sweeps:</strong> Local counter sales extinguish Pocket liability into Vault surplus, which your Station sweeps on-chain to your offline Cold Wallet automatically when Bitcoin fees are quiet.
                     </div>
                 </div>
             </div>
 
-            <!-- PART C: SIMPLE STATION BACKEND SETUP + ONE-TAP LLM CO-PILOT -->
+            <!-- PART C: SIMPLE STATION SETUP + ONE-TAP LLM CO-PILOT -->
             <div class="terminal-card">
-                <h2 class="section-heading">⚙️ Set Up Your Own Merchant Station (~15 Minutes)</h2>
+                <h2 class="section-heading">⚙️ Launch Your Shop Station (~15 Minutes)</h2>
                 <p class="prose" style="font-size: 12px;">
-                    You do <strong>not</strong> need to host a website—every shop uses <strong>pay.nahkahmotors.com</strong> as its counter and customer app while running the zero-dependency Python backend (<span class="inline-code">nah-core v8.0</span>, Python standard library only, ~25 MB RAM) on either path:
+                    No frontend hosting needed—every shop uses <strong>pay.nahkahmotors.com</strong> while running the frozen zero-dependency Python daemon (<span class="inline-code">nah-core v8.0</span>, ~25 MB RAM):
                 </p>
 
                 <div class="tier-grid">
                     <div class="tier-box pocket-tier">
                         <div>
                             <span class="pill-badge pill-blue">PATH 1 • RECOMMENDED</span>
-                            <div style="font-size: 12.5px; font-weight: 900; color: #0b4594; margin-bottom: 4px;">
-                                SOVEREIGN MINI-PC / UMBREL
+                            <div style="font-family:'Orbitron',sans-serif; font-size: 11.5px; font-weight: 800; color: #0b4594; margin-bottom: 4px;">
+                                SOVEREIGN MINI-PC
                             </div>
                             <p class="prose" style="font-size: 11px;">
-                                Run pruned <strong>Bitcoin Core</strong> (<span class="inline-code">prune=5000</span>, under 15 GB disk) + local <span class="inline-code">nah_core.py</span> (under 10 MB) on a mini-PC or Raspberry Pi 4/5 NVMe SSD with local Proof-of-Work verification.
+                                Pruned <strong>Bitcoin Core</strong> (<span class="inline-code">prune=5000</span>, under 15 GB disk) + local <span class="inline-code">nah_core.py</span> (under 10 MB) on NVMe hardware.
                             </p>
                         </div>
                     </div>
                     <div class="tier-box pocket-tier" style="background: #ffffff;">
                         <div>
                             <span class="pill-badge pill-green">PATH 2 • $0 STARTER</span>
-                            <div style="font-size: 12.5px; font-weight: 900; color: #0b4594; margin-bottom: 4px;">
+                            <div style="font-family:'Orbitron',sans-serif; font-size: 11.5px; font-weight: 800; color: #0b4594; margin-bottom: 4px;">
                                 FREE-TIER CLOUD VM
                             </div>
                             <p class="prose" style="font-size: 11px;">
-                                Test in ~15 minutes from a laptop or phone SSH app on a Google Cloud <span class="inline-code">e2-micro</span> Free-Tier VM using <span class="inline-code">api.nahkahmotors.com</span> + <span class="inline-code">mempool.space</span> quorum failover.
+                                Google Cloud <span class="inline-code">e2-micro</span> VM + free Cloudflare Tunnel using <span class="inline-code">api.nahkahmotors.com</span> + <span class="inline-code">mempool.space</span> quorum.
                             </p>
                         </div>
                     </div>
@@ -552,28 +586,24 @@
 
                 <div class="step-list" style="margin-bottom: 12px;">
                     <div class="step-item">
-                        <span class="step-num">1</span><strong>Create Your Offline Cold Wallet (bc1p...):</strong> Generate a Pure Cold Wallet in Airplane Mode at <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer" style="color: #0b4594; font-weight: 900;">nahkahmotors.com ↗</a> and write the 12 words strictly on physical paper.
+                        <span class="step-num">1</span><strong>Offline Cold Wallet:</strong> Create a Pure Cold Wallet (<span class="inline-code">bc1p...</span>) in Airplane Mode at <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer" style="color: #0b4594; font-weight: 900;">nahkahmotors.com ↗</a> and keep the 12 words on paper.
                     </div>
                     <div class="step-item">
-                        <span class="step-num">2</span><strong>Clone Frozen nah-core v8.0 &amp; Run --setup:</strong> Clone <span class="inline-code">github.com/geminibrc9999/nah-core</span> (tag <span class="inline-code">v8.0</span>), run <span class="inline-code">nah_back_pocket.py --setup</span>, enter your Cold Wallet <span class="inline-code">bc1p</span> address and free Cloudflare Tunnel domain, and back up your 64-character <span class="inline-code">nah_station.key</span> offline once.
+                        <span class="step-num">2</span><strong>Clone &amp; Run --setup:</strong> Clone <span class="inline-code">github.com/geminibrc9999/nah-core</span> (tag <span class="inline-code">v8.0</span>), run <span class="inline-code">nah_back_pocket.py --setup</span>, and back up your 64-char <span class="inline-code">nah_station.key</span> offline once. (Optional: set <span class="inline-code">MIN_TRANSFER_NAH=1</span> in <span class="inline-code">nah_station.env</span> whenever you want 1-nah minimum sales.)
                     </div>
                     <div class="step-item">
-                        <span class="step-num">3</span><strong>Start Service &amp; Fund Hot Vault:</strong> Route your Cloudflare Tunnel (<span class="inline-code">HTTP &rarr; 127.0.0.1:8090</span>) and send <span class="inline-code">75,000–100,000</span> plain Bitcoin <span class="inline-code">sats</span> (in ONE transaction) plus your working <strong>nah</strong> float (in a second transaction) to your Hot Vault address.
-                    </div>
-                    <div class="step-item">
-                        <span class="step-num">4</span><strong>Verify All 7 Checks With --doctor:</strong> Run <span class="inline-code">nah_back_pocket.py --env nah_station.env --doctor</span>. As soon as it prints <strong>READY FOR PAYMENTS</strong>, paste your Station URL into the POS above and open your register.
+                        <span class="step-num">3</span><strong>Tunnel, Fund &amp; Run --doctor:</strong> Point Cloudflare Tunnel to <span class="inline-code">127.0.0.1:8090</span>, send <span class="inline-code">75,000–100,000</span> plain <span class="inline-code">sats</span> (in 1 tx) + working <strong>nah</strong> (in a 2nd tx) to your Hot Vault, and run <span class="inline-code">--doctor</span> until it prints <strong>READY FOR PAYMENTS</strong>.
                     </div>
                 </div>
 
-                <!-- LLM AUDIT & SETUP CO-PILOT -->
                 <div class="card-cream">
-                    <div class="sub-heading">🤖 LET ANY LLM AUDIT &amp; WALK YOU THROUGH STATION SETUP</div>
+                    <div class="sub-heading">🤖 ONE-TAP LLM AUDIT &amp; SSH SETUP CO-PILOT</div>
                     <p class="prose" style="font-size: 11.5px;">
-                        <span class="inline-code">nah-core v8.0</span> is written in 7 compact, zero-dependency Python files with architectural contract headers specifically designed so any modern LLM can audit every line or guide you step-by-step over SSH:
+                        Paste this prompt into any modern LLM to audit the frozen Python source or get guided one command at a time:
                     </p>
                     <div id="llm-copilot-prompt" class="llm-prompt-box">Read the frozen nah-core v8.0 repository at https://github.com/geminibrc9999/nah-core/tree/v8.0 (README.md plus all 7 pure-stdlib Python files). First, summarize how 1-for-1 Sparse Merkle-Sum Proof-of-Reserves and keyless STATION_COLD_ADDRESS counter checkout work. Then ask me whether I am using Path 1 (own Linux/Umbrel hardware with pruned Bitcoin Core) or Path 2 (Google Cloud e2-micro VM + Cloudflare Tunnel), and guide me one command at a time until `--doctor` prints READY FOR PAYMENTS.</div>
                     <div class="cta-grid-2">
-                        <button type="button" id="btn-copy-llm-prompt" class="btn-primary" onclick="copyLlmStationPrompt(this)">
+                        <button type="button" id="btn-copy-llm-prompt" class="btn-primary">
                             📋 COPY LLM SETUP &amp; AUDIT PROMPT
                         </button>
                         <a href="https://github.com/geminibrc9999/nah-core/releases/tag/v8.0" target="_blank" rel="noopener noreferrer" class="btn-dark">
@@ -595,65 +625,7 @@
 
     </div>
 
-    <!-- INLINE TAB & PROMPT BOOTSTRAP (WORKS IMMEDIATELY ON BATCH 1) -->
-    <script>
-        function openPayTab(tabId) {
-            var ids = ["tab-intro", "tab-pocket", "tab-merchant"];
-            var btns = {
-                "tab-intro": "tab-btn-intro",
-                "tab-pocket": "tab-btn-pocket",
-                "tab-merchant": "tab-btn-merchant"
-            };
-            for (var i = 0; i < ids.length; i++) {
-                var pane = document.getElementById(ids[i]);
-                var btn = document.getElementById(btns[ids[i]]);
-                var isTarget = (ids[i] === tabId);
-                if (pane) pane.classList.toggle("active", isTarget);
-                if (btn) btn.classList.toggle("active", isTarget);
-            }
-            if (typeof window.onNahPayTabActivated === "function") {
-                window.onNahPayTabActivated(tabId);
-            }
-        }
-
-        function copyLlmStationPrompt(btnEl) {
-            var box = document.getElementById("llm-copilot-prompt");
-            if (!box) return;
-            var txt = box.innerText || box.textContent || "";
-            var done = function () {
-                if (!btnEl) return;
-                var prev = btnEl.innerText;
-                btnEl.innerText = "✓ PROMPT COPIED!";
-                setTimeout(function () { btnEl.innerText = prev; }, 2200);
-            };
-            if (navigator.clipboard && navigator.clipboard.writeText) {
-                navigator.clipboard.writeText(txt).then(done).catch(function () {
-                    fallbackCopyPrompt(txt, done);
-                });
-            } else {
-                fallbackCopyPrompt(txt, done);
-            }
-        }
-
-        function fallbackCopyPrompt(txt, cb) {
-            try {
-                var ta = document.createElement("textarea");
-                ta.value = txt;
-                ta.setAttribute("readonly", "");
-                ta.style.position = "fixed";
-                ta.style.opacity = "0";
-                document.body.appendChild(ta);
-                ta.select();
-                ta.setSelectionRange(0, txt.length);
-                document.execCommand("copy");
-                document.body.removeChild(ta);
-                if (cb) cb();
-            } catch (e) {}
-        }
-    </script>
-
-    <!-- BATCH 2 & BATCH 3 MODULES (DEFERRED SO BATCH 1 LOADS CLEANLY RIGHT AWAY) -->
-    <script src="nah-pay-core.js?v=1" defer></script>
-    <script src="nah-pay-app.js?v=1" defer></script>
+    <script src="nah-pay-core.js?v=2" defer></script>
+    <script src="nah-pay-app.js?v=2" defer></script>
 </body>
 </html>
