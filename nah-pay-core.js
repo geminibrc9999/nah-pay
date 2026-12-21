@@ -1,5 +1,5 @@
 // ============================================================================
-// NAH-PAY-CORE.JS (v2.6): CONSTANT-STEP TAPROOT, V80 POR & TIMECHAIN ENGINE
+// NAH-PAY-CORE.JS (v2.7): CONSTANT-STEP TAPROOT, V80 POR & TIMECHAIN ENGINE
 // Design Philosophy: Pure-nah BigInt Precision • Zero-Keyboard • Zero-String RAM
 // Compatibility: BIP-86 (bc1p) & BIP-340 parity with nahkahmotors.com v27.0
 //                and v80 protocol parity with frozen nah-core v8.0.
@@ -44,6 +44,8 @@
     const MAX_SAFE_MINER_FEE_SATS = 50000n;
     const MIN_L1_CONFIRMATIONS = 3;
     const MAX_MEMO_UTF8_BYTES = 64;
+    const POR_MAX_PAST_AGE_SEC = 900n;
+    const POR_MAX_FUTURE_SKEW_SEC = 300n;
 
     const DEFAULT_WEB_PAY_URL = "https://pay.nahkahmotors.com/";
     const NAH_INDEXER_API = "https://api.nahkahmotors.com/api/v1";
@@ -1673,7 +1675,8 @@
         return h;
     }
 
-    async function verifyPorRootEnvelope(porObj, stationPubkeyHex, vaultAddress, stationPublicUrl = "", nowUnixSec = null) {
+    // Verifies dual-signed PoR root envelope strictly against the browser's wall clock (blocks unsigned server_unix_time replay)
+    async function verifyPorRootEnvelope(porObj, stationPubkeyHex, vaultAddress, stationPublicUrl = "") {
         try {
             if (!porObj || typeof porObj !== "object") return { ok: false, reason: "Missing reserve proof" };
             const stPk32 = hexToBytes(stationPubkeyHex || porObj.station_pubkey_hex, 32);
@@ -1681,6 +1684,9 @@
             const cleanV = String(vaultAddress || porObj.vault_address || "").trim().toLowerCase();
             const vPk32 = decodeP2trAddress(cleanV);
             if (!vPk32) return { ok: false, reason: "Invalid Vault bc1p address" };
+            if (porObj.vault_address && String(porObj.vault_address).trim().toLowerCase() !== cleanV) {
+                return { ok: false, reason: "Reserve proof Vault address does not match Station Hot Vault" };
+            }
 
             const rHex = String(porObj.por_root_hex || "").trim().toLowerCase();
             if (!isHexStr(rHex, 64)) return { ok: false, reason: "Invalid PoR root hash" };
@@ -1691,9 +1697,9 @@
             const porSeqBig = parseNonNegBigInt(porObj.por_seq ?? 1, 10000000000n);
             if (totLiab === null || leafCnt === null || !rTs || !porSeqBig) return { ok: false, reason: "Invalid PoR bounds" };
 
-            const curTs = BigInt(nowUnixSec !== null ? Math.floor(Number(nowUnixSec)) : Math.floor(Date.now() / 1000));
-            if (rTs < (curTs - 900n) || rTs > (curTs + 300n)) {
-                return { ok: false, reason: "Station reserve proof timestamp is stale" };
+            const curTs = BigInt(Math.floor(Date.now() / 1000));
+            if (rTs < (curTs - POR_MAX_PAST_AGE_SEC) || rTs > (curTs + POR_MAX_FUTURE_SKEW_SEC)) {
+                return { ok: false, reason: "Station reserve proof timestamp is stale (check your device clock or refresh)" };
             }
 
             if (leafCnt === 0n) {
@@ -1752,7 +1758,7 @@
         }
     }
 
-    async function verifyPorMerkleSumProof(proof, userAddress, stationPubkeyHex, vaultAddress, expectedLiabilityNah = null, stationPublicUrl = "", nowUnixSec = null) {
+    async function verifyPorMerkleSumProof(proof, userAddress, stationPubkeyHex, vaultAddress, expectedLiabilityNah = null, stationPublicUrl = "") {
         try {
             if (!proof || typeof proof !== "object") return { ok: false, reason: "Missing Merkle-Sum proof" };
             const cleanA = String(userAddress || "").trim().toLowerCase();
@@ -1761,7 +1767,7 @@
                 return { ok: false, reason: "Proof address mismatch" };
             }
 
-            const rootCheck = await verifyPorRootEnvelope(proof, stationPubkeyHex, vaultAddress, stationPublicUrl, nowUnixSec);
+            const rootCheck = await verifyPorRootEnvelope(proof, stationPubkeyHex, vaultAddress, stationPublicUrl);
             if (!rootCheck.ok) return rootCheck;
 
             const liab = parseNonNegBigInt(proof.liability_nah, MAX_NAH_SUPPLY);
@@ -1795,7 +1801,7 @@
                 };
             }
             if (liab > totLiab) return { ok: false, reason: "Leaf balance exceeds root liability sum" };
-            if (leafCnt === 1) {
+            if (leafCnt == 1) {
                 if ((liab > 0n && (steps.length !== 0 || liab !== totLiab)) || (liab === 0n && steps.length !== 1)) {
                     return { ok: false, reason: "Invalid single-leaf Merkle structure" };
                 }
@@ -1964,7 +1970,7 @@
                 if (baselineTxids instanceof Set && baselineTxids.has(txid)) continue;
 
                 const cp = String(tx.counterparty || "").trim();
-                if (cleanV && (!cp || cp.toLowerCase() === cleanV)) continue;
+                if (cleanV && cp && cp.toLowerCase() === cleanV) continue;
 
                 const amt = parseNonNegBigInt(tx.amount ?? 0, MAX_NAH_SUPPLY) ?? 0n;
                 if (amt <= 0n) continue;
@@ -2265,6 +2271,20 @@
         }
         const effTip = Math.min(nahSyncedBlock, cleanBtcTip);
 
+        if (rawBtcUtxos.length === 0) {
+            return {
+                address: cleanAddr,
+                synced_tip: effTip,
+                nah_coins: [],
+                btc_fee_coins: [],
+                deposit_btc_fee_coins: [],
+                confirming_coins: [],
+                incoming_confirming_nah: 0n,
+                locked_nah_coins_count: 0,
+                locked_nah_total: 0n
+            };
+        }
+
         const unconfHistNahByTxid = new Map();
         if (Array.isArray(nahAddrData.history)) {
             for (const h of nahAddrData.history) {
@@ -2278,22 +2298,6 @@
                 }
             }
         }
-        let unconfHistTotal = 0n;
-        for (const amt of unconfHistNahByTxid.values()) unconfHistTotal += amt;
-
-        if (rawBtcUtxos.length === 0) {
-            return {
-                address: cleanAddr,
-                synced_tip: effTip,
-                nah_coins: [],
-                btc_fee_coins: [],
-                deposit_btc_fee_coins: [],
-                confirming_coins: [],
-                incoming_confirming_nah: unconfHistTotal,
-                locked_nah_coins_count: 0,
-                locked_nah_total: 0n
-            };
-        }
 
         const indepNahMap = new Map();
         for (const nu of nahAddrData.utxos) {
@@ -2305,16 +2309,21 @@
         const authoritativeNahList = !isPaginatedUtxoEnvelope(nahAddrData, nahAddrData.utxos.length);
 
         const hintCandidates = [];
+        const liveUnconfUtxoTxids = new Set();
         let fallbackHintOp = "";
         for (const u of rawBtcUtxos) {
             const norm = normalizeCoinItem(u);
             if (!norm || isSessionOutpointSpent(norm.outpoint)) continue;
             if (!fallbackHintOp) fallbackHintOp = norm.outpoint;
-            if (indepNahMap.has(norm.outpoint) || norm.sats < MIN_WITHDRAW_FEE_COIN_SATS) continue;
             const isConf = Boolean(u.status && u.status.confirmed);
+            if (!isConf) {
+                liveUnconfUtxoTxids.add(norm.txid);
+                continue;
+            }
+            if (indepNahMap.has(norm.outpoint) || norm.sats < MIN_WITHDRAW_FEE_COIN_SATS) continue;
             const bh = Math.floor(Number((u.status && u.status.block_height) || 0));
-            const confs = (isConf && bh >= 1 && bh <= effTip) ? (effTip - bh + 1) : 0;
-            if (isConf && confs >= MIN_L1_CONFIRMATIONS && bh <= nahSyncedBlock) {
+            const confs = (bh >= 1 && bh <= effTip) ? (effTip - bh + 1) : 0;
+            if (confs >= MIN_L1_CONFIRMATIONS && bh <= nahSyncedBlock) {
                 hintCandidates.push({ outpoint: norm.outpoint, sats: norm.sats });
             }
         }
@@ -2330,7 +2339,7 @@
                 btc_fee_coins: [],
                 deposit_btc_fee_coins: [],
                 confirming_coins: [],
-                incoming_confirming_nah: unconfHistTotal,
+                incoming_confirming_nah: 0n,
                 locked_nah_coins_count: 0,
                 locked_nah_total: 0n
             };
@@ -2443,7 +2452,7 @@
 
         let incomingConfirmingNah = confirmingUtxoNahTotal;
         for (const [txid, amt] of unconfHistNahByTxid.entries()) {
-            if (!countedConfirmingTxids.has(txid)) {
+            if (!countedConfirmingTxids.has(txid) && liveUnconfUtxoTxids.has(txid)) {
                 incomingConfirmingNah += amt;
             }
         }
@@ -2465,7 +2474,7 @@
         };
     }
 
-    // Parallelized Prevout Verifier for 2-Round Withdrawals (Tolerates Fresh 0-Conf Internal Vault Splits)
+    // Parallelized Prevout Verifier for 2-Round Withdrawals (Tolerates Unconfirmed Depth-1..3 Internal Vault Splits)
     async function fetchWithdrawalVaultPrevouts(vaultInputs, vaultAddress) {
         const cleanV = String(vaultAddress || "").trim().toLowerCase();
         const vaultSpk = p2trAddressToSpk(cleanV);
@@ -2525,12 +2534,19 @@
             let inNah = null;
             const mpConf = Boolean(mpTx && mpTx.status && mpTx.status.confirmed);
             const mpBh = Math.floor(Number((mpTx && mpTx.status && mpTx.status.block_height) || 0));
-            if (mpConf && mpBh >= 1 && mpBh < Number(NAH_RUNE_BLOCK)) {
+            const nahTxHeight = Math.floor(Number((nahTx && (nahTx.height ?? nahTx.block_height)) || 0));
+            const isConfirmedTx = Boolean((mpConf && mpBh >= 1) || (nahTx && nahTx.confirmed !== false && nahTxHeight >= 1));
+            const effBh = mpBh >= 1 ? mpBh : nahTxHeight;
+
+            if (isConfirmedTx && effBh >= 1 && effBh < Number(NAH_RUNE_BLOCK)) {
                 inNah = 0n;
             } else if (nahTx && Array.isArray(nahTx.outputs)) {
                 const o = matchIndexedOutput(nahTx.outputs, vin.vout);
                 if (o && (o.nah !== undefined || o.nah_amount !== undefined)) {
-                    inNah = parseNonNegBigInt(o.nah ?? o.nah_amount, MAX_NAH_SUPPLY);
+                    const parsedNah = parseNonNegBigInt(o.nah ?? o.nah_amount, MAX_NAH_SUPPLY);
+                    if (parsedNah !== null && (parsedNah > 0n || isConfirmedTx)) {
+                        inNah = parsedNah;
+                    }
                 }
             } else if (mpConf && confirmedVaultNahMap) {
                 inNah = confirmedVaultNahMap.get(vin.outpoint) || 0n;
@@ -3441,7 +3457,7 @@
         return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${view} ${view}" shape-rendering="crispEdges" role="img" aria-label="nah payment QR"><rect width="100%" height="100%" fill="#ffffff"/><path d="${paths.join("")}" fill="#050a14"/></svg>`;
     }
 
-    // --- 11. STARTUP MATHEMATICAL, NUMS BURN GUARD, QR, RUNESTONE & WITHDRAWAL SELF-TEST ---
+    // --- 11. STARTUP MATHEMATICAL, NUMS BURN GUARD, POR WALL-CLOCK, QR & RUNESTONE SELF-TEST ---
     let selfTestPassed = false;
 
     async function runSelfTest() {
@@ -3477,11 +3493,12 @@
         const vecWords = ["abandon", "abandon", "abandon", "abandon", "abandon", "abandon", "abandon", "abandon", "abandon", "abandon", "abandon", "about"];
         const vecBytes = encodeWordsToUtf8Buffer(vecWords);
         const mat = await deriveTweakedTaprootMaterial(vecBytes, true);
+        let vaultPriv = null;
         try {
             if (mat.address !== "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr") {
                 throw new Error("BIP-86 Taproot vector check failed");
             }
-            const msg32 = await sha256(utf8Bytes("nah_pay_v80_v26_selftest"));
+            const msg32 = await sha256(utf8Bytes("nah_pay_v80_v27_selftest"));
             const sig64 = await signSchnorrBip340(msg32, mat.tweakedPriv32);
             if (!(await verifySchnorrBip340(msg32, mat.outputKey32, sig64))) {
                 throw new Error("BIP-340 Schnorr verify self-test failed");
@@ -3490,6 +3507,38 @@
             badMsg[0] ^= 0xff;
             if (await verifySchnorrBip340(badMsg, mat.outputKey32, sig64)) {
                 throw new Error("BIP-340 Schnorr negative self-test failed");
+            }
+
+            // Verify wall-clock PoR freshness & stale replay rejection
+            vaultPriv = bigIntTo32Bytes(7n);
+            const [vx] = pointMulG(7n);
+            const vaultAddr = encodeBech32mP2tr(bigIntTo32Bytes(vx), "bc");
+            const vaultSpk = p2trAddressToSpk(vaultAddr);
+            const userSpk = p2trAddressToSpk(mat.address);
+            const stPkHex = bytesToHex(mat.outputKey32);
+            const nowSec = Math.floor(Date.now() / 1000);
+            const testStUrl = "https://selftest.station.example";
+
+            const freshEmptyHex = bytesToHex(await taggedHash(POR_ROOT_DOMAIN_TAG, utf8Bytes(`${PROTOCOL_TAG_V}|EMPTY|${vaultAddr}|${nowSec}`)));
+            const freshRootDigest = await taggedHash(POR_ROOT_DOMAIN_TAG, utf8Bytes(formatProtocolTranscript("por_root", vaultAddr, freshEmptyHex, "0", "0", String(nowSec))));
+            const freshBindDigest = await taggedHash(VAULT_BIND_DOMAIN_TAG, utf8Bytes(formatProtocolTranscript("vault_bind", testStUrl, stPkHex, vaultAddr, freshEmptyHex, String(nowSec))));
+            const freshPor = {
+                por_seq: 1,
+                vault_address: vaultAddr,
+                por_root_hex: freshEmptyHex,
+                por_total_liabilities_nah: 0,
+                por_leaf_count: 0,
+                por_root_ts: nowSec,
+                por_sig_hex: bytesToHex(await signSchnorrBip340(freshRootDigest, mat.tweakedPriv32)),
+                vault_bind_sig_hex: bytesToHex(await signSchnorrBip340(freshBindDigest, vaultPriv))
+            };
+            const porOk = await verifyPorRootEnvelope(freshPor, stPkHex, vaultAddr, testStUrl);
+            const staleTs = nowSec - 1800;
+            const staleEmptyHex = bytesToHex(await taggedHash(POR_ROOT_DOMAIN_TAG, utf8Bytes(`${PROTOCOL_TAG_V}|EMPTY|${vaultAddr}|${staleTs}`)));
+            const staleCheck = await verifyPorRootEnvelope({ ...freshPor, por_root_hex: staleEmptyHex, por_root_ts: staleTs }, stPkHex, vaultAddr, testStUrl);
+            SESSION_POR_ROOTS.delete(`${testStUrl}|${stPkHex}|${vaultAddr}|1`);
+            if (!porOk.ok || staleCheck.ok) {
+                throw new Error("Wall-clock PoR freshness & replay guard self-test failed");
             }
 
             const webQr = encodeNahWebQrUrl({
@@ -3529,12 +3578,6 @@
             if (!tierPick.ok || tierPick.selected[0].sats !== 3000n || !absorbPick.ok || absorbPick.feeSats !== 824) {
                 throw new Error("3-tier withdrawal fee-coin selector self-test failed");
             }
-
-            // Verify deposit Runestone keeps plain-BTC change free of Tag 22 pointer on full-packet deposits
-            const [vx] = pointMulG(7n);
-            const vaultAddr = encodeBech32mP2tr(bigIntTo32Bytes(vx), "bc");
-            const vaultSpk = p2trAddressToSpk(vaultAddr);
-            const userSpk = p2trAddressToSpk(mat.address);
 
             const fullDepPlan = planPocketDepositTx({
                 userAddress: mat.address,
@@ -3595,7 +3638,7 @@
             const qr1 = encodeQrMatrix(webQr);
             if (!qr1 || qr1.size < 21) throw new Error("Level-M QR matrix self-test failed");
         } finally {
-            zeroize(vecBytes, mat.tweakedPriv32);
+            zeroize(vecBytes, mat.tweakedPriv32, vaultPriv);
         }
         selfTestPassed = true;
         return true;
