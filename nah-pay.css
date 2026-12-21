@@ -1,5 +1,5 @@
 /* ============================================================================
-   NAH-PAY.CSS (v2.1): 3D NEON PRIVATE-BANKING HARDWARE THEME
+   NAH-PAY.CSS (v2.2): 3D NEON SAPPHIRE & SIGNATURE ORANGE HARDWARE THEME
    Typography: Plus Jakarta Sans (UI) • JetBrains Mono (Data) • Orbitron (Brand)
    ============================================================================ */
 
@@ -22,9 +22,15 @@
 
     --neon-cyan: #00f0ff;
     --neon-cyan-dim: rgba(0, 240, 255, 0.24);
+
+    /* Signature nahkahmotors.com & Bitcoin Orange Accents */
+    --nah-orange: #f4a261;
+    --nah-orange-deep: #e76f51;
+    --nah-orange-plinth: #9a3412;
+    --btc-orange: #ff9900;
+
     --champagne: #fceea7;
     --gold-metal: #eab308;
-    --gold-plinth: #b47d09;
 
     --emerald: #10b981;
     --emerald-deep: #065f46;
@@ -56,11 +62,11 @@ body {
     overflow-x: hidden;
     -webkit-font-smoothing: antialiased;
     background-image:
-        radial-gradient(ellipse 85% 38% at 50% -6%, rgba(0, 240, 255, 0.24) 0%, rgba(11, 69, 148, 0.18) 46%, transparent 76%),
-        radial-gradient(circle at 88% 22%, rgba(252, 238, 167, 0.10) 0%, transparent 45%),
+        radial-gradient(ellipse 85% 38% at 50% -6%, rgba(0, 240, 255, 0.22) 0%, rgba(11, 69, 148, 0.18) 46%, transparent 76%),
+        radial-gradient(circle at 88% 18%, rgba(244, 162, 97, 0.15) 0%, transparent 44%),
         radial-gradient(circle at 12% 78%, rgba(0, 240, 255, 0.10) 0%, transparent 48%),
-        linear-gradient(rgba(0, 240, 255, 0.055) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(0, 240, 255, 0.055) 1px, transparent 1px);
+        linear-gradient(rgba(0, 240, 255, 0.05) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(0, 240, 255, 0.05) 1px, transparent 1px);
     background-size: 100% 100%, 100% 100%, 100% 100%, 28px 28px, 28px 28px;
     background-position: 0 0, 0 0, 0 0, -1px -1px, -1px -1px;
 }
@@ -74,24 +80,28 @@ body {
     padding: 16px 11px 44px 11px;
 }
 
+.nowrap {
+    white-space: nowrap;
+}
+
 /* --- 3D NEON HARDWARE HEADER CHASSIS --- */
 .header-terminal {
     position: relative;
     overflow: hidden;
     width: 100%;
-    background: linear-gradient(155deg, #0b1b3a 0%, #060e20 62%, #091733 100%);
+    background: linear-gradient(155deg, #0b1b3a 0%, #060e20 62%, #0a1835 100%);
     border: 2px solid var(--neon-cyan);
     border-radius: 22px;
     padding: 20px 16px 17px 16px;
     text-align: center;
     margin-bottom: 16px;
     box-shadow:
-        inset 0 2px 1px rgba(255, 255, 255, 0.32),
-        inset 0 0 24px rgba(0, 240, 255, 0.12),
-        0 7px 0 var(--cobalt-deep),
-        0 9px 0 rgba(0, 240, 255, 0.55),
+        inset 0 2px 1px rgba(255, 255, 255, 0.30),
+        inset 0 0 24px rgba(0, 240, 255, 0.11),
+        0 6px 0 var(--cobalt-deep),
+        0 8px 0 var(--nah-orange),
         0 20px 44px rgba(0, 0, 0, 0.65),
-        0 0 28px rgba(0, 240, 255, 0.22);
+        0 0 26px rgba(0, 240, 255, 0.20);
 }
 
 .header-terminal::before {
@@ -100,8 +110,8 @@ body {
     top: 0;
     left: 0;
     right: 0;
-    height: 3px;
-    background: linear-gradient(90deg, transparent 2%, var(--neon-cyan) 25%, var(--champagne) 50%, var(--neon-cyan) 75%, transparent 98%);
+    height: 3.5px;
+    background: linear-gradient(90deg, transparent 2%, var(--neon-cyan) 22%, var(--nah-orange) 50%, var(--neon-cyan) 78%, transparent 98%);
 }
 
 .header-eyebrow {
@@ -111,13 +121,13 @@ body {
     font-weight: 700;
     letter-spacing: 0.9px;
     text-transform: uppercase;
-    color: var(--neon-cyan);
-    background: rgba(4, 9, 20, 0.82);
-    border: 1px solid rgba(0, 240, 255, 0.55);
+    color: var(--nah-orange);
+    background: rgba(4, 9, 20, 0.86);
+    border: 1px solid rgba(244, 162, 97, 0.62);
     border-radius: 999px;
     padding: 3px 12px;
     margin-bottom: 8px;
-    box-shadow: 0 0 14px rgba(0, 240, 255, 0.22);
+    box-shadow: 0 0 14px rgba(244, 162, 97, 0.20);
 }
 
 .title {
@@ -130,32 +140,48 @@ body {
     text-shadow:
         0 2px 0 var(--cobalt),
         0 4px 0 var(--cobalt-deep),
-        0 0 22px rgba(0, 240, 255, 0.55);
+        0 0 20px rgba(0, 240, 255, 0.45);
     margin: 0 0 5px 0;
     line-height: 1.15;
+    text-wrap: balance;
 }
 
 .slogan {
     font-size: 12px;
     font-weight: 700;
     color: var(--champagne);
-    letter-spacing: 0.4px;
+    letter-spacing: 0.35px;
     margin: 0;
+    text-wrap: balance;
 }
 
+/* Isolated from parent text-shadow so the diamond emits a true neon halo */
 .diamond {
+    position: relative;
     display: inline-block;
-    animation: diamondPulse 1.4s ease-in-out infinite alternate;
+    margin-left: 3px;
+    text-shadow: none;
+    filter:
+        brightness(1.22)
+        drop-shadow(0 0 8px rgba(0, 240, 255, 0.96))
+        drop-shadow(0 0 18px rgba(244, 162, 97, 0.65));
+    animation: diamondPulse 1.6s ease-in-out infinite alternate;
 }
 
 @keyframes diamondPulse {
     0% {
         transform: translateY(0) scale(1);
-        filter: brightness(1.05) drop-shadow(0 0 8px rgba(0, 240, 255, 0.55));
+        filter:
+            brightness(1.18)
+            drop-shadow(0 0 7px rgba(0, 240, 255, 0.88))
+            drop-shadow(0 0 16px rgba(244, 162, 97, 0.50));
     }
     100% {
-        transform: translateY(-2px) scale(1.16);
-        filter: brightness(1.35) drop-shadow(0 0 18px rgba(0, 240, 255, 0.98));
+        transform: translateY(-2px) scale(1.15);
+        filter:
+            brightness(1.44)
+            drop-shadow(0 0 14px rgba(0, 240, 255, 1))
+            drop-shadow(0 0 28px rgba(255, 153, 0, 0.88));
     }
 }
 
@@ -200,12 +226,12 @@ body {
 }
 
 .tab-btn.pocket-highlight:not(.active) {
-    color: var(--neon-cyan);
-    border-color: rgba(0, 240, 255, 0.55);
+    color: var(--nah-orange);
+    border-color: rgba(244, 162, 97, 0.78);
     box-shadow:
-        inset 0 1.5px 0 rgba(0, 240, 255, 0.30),
+        inset 0 1.5px 0 rgba(244, 162, 97, 0.32),
         0 5px 0 #03152d,
-        0 0 16px rgba(0, 240, 255, 0.18);
+        0 0 16px rgba(244, 162, 97, 0.22);
 }
 
 .tab-btn:active,
@@ -248,10 +274,10 @@ body {
     padding: 19px 16px;
     box-shadow:
         inset 0 2px 0 #ffffff,
-        0 7px 0 var(--cobalt-deep),
-        0 9px 0 rgba(0, 240, 255, 0.48),
+        0 6px 0 var(--cobalt-deep),
+        0 8px 0 rgba(244, 162, 97, 0.72),
         0 24px 48px rgba(0, 0, 0, 0.60),
-        0 0 24px rgba(0, 240, 255, 0.14);
+        0 0 24px rgba(0, 240, 255, 0.13);
 }
 
 .card-cream {
@@ -295,7 +321,7 @@ body {
     left: -45%;
     width: 50%;
     height: 220%;
-    background: linear-gradient(90deg, transparent, rgba(0, 240, 255, 0.11), transparent);
+    background: linear-gradient(90deg, transparent, rgba(0, 240, 255, 0.10), rgba(244, 162, 97, 0.08), transparent);
     transform: rotate(24deg);
     pointer-events: none;
     animation: holoSweep 7s ease-in-out infinite;
@@ -318,7 +344,7 @@ body {
     font-size: 10px;
     font-weight: 700;
     letter-spacing: 1px;
-    color: var(--neon-cyan);
+    color: var(--nah-orange);
     text-transform: uppercase;
     margin-bottom: 6px;
 }
@@ -329,16 +355,18 @@ body {
     color: #ffffff;
     letter-spacing: -0.2px;
     line-height: 1.25;
-    margin: 0 0 7px 0;
-    text-shadow: 0 0 18px rgba(0, 240, 255, 0.35);
+    margin: 0 0 8px 0;
+    text-shadow: 0 0 18px rgba(0, 240, 255, 0.32);
+    text-wrap: balance;
 }
 
 .hero-sub {
-    font-size: 13.5px;
+    font-size: 13px;
     font-weight: 600;
     color: #dbeafe;
-    line-height: 1.48;
+    line-height: 1.5;
     margin: 0;
+    text-wrap: pretty;
 }
 
 .tier-grid {
@@ -357,11 +385,11 @@ body {
 }
 
 .tier-box.pocket-tier {
-    background: linear-gradient(180deg, #ffffff 0%, #eef5ff 100%);
+    background: linear-gradient(180deg, #ffffff 0%, #fff9ef 100%);
     border: 2px solid var(--cobalt);
     box-shadow:
         inset 0 1.5px 0 #ffffff,
-        0 5px 0 var(--cobalt-deep),
+        0 5px 0 var(--nah-orange),
         0 10px 20px rgba(11, 69, 148, 0.12);
 }
 
@@ -380,6 +408,8 @@ body {
     font-weight: 800;
     letter-spacing: -0.1px;
     margin-bottom: 5px;
+    line-height: 1.28;
+    text-wrap: balance;
 }
 
 .feature-trio {
@@ -392,6 +422,7 @@ body {
 .feature-tile {
     background: #ffffff;
     border: 1.5px solid #bfd6f6;
+    border-top: 3px solid var(--nah-orange);
     border-radius: 14px;
     padding: 12px 11px;
     box-shadow: 0 4px 0 #cbdcf7;
@@ -400,7 +431,7 @@ body {
 .feature-tile-title {
     font-size: 12.5px;
     font-weight: 800;
-    color: var(--cobalt);
+    color: var(--cobalt-deep);
     margin-bottom: 4px;
     line-height: 1.25;
 }
@@ -416,6 +447,7 @@ body {
 .og-showcase-banner {
     background: linear-gradient(135deg, #060e20 0%, #0c234f 52%, #061024 100%);
     border: 2px solid var(--neon-cyan);
+    border-bottom: 3px solid var(--nah-orange);
     border-radius: 16px;
     padding: 13px 14px;
     margin: 18px 0 13px 0;
@@ -423,7 +455,7 @@ body {
     box-shadow:
         inset 0 1px 0 rgba(255, 255, 255, 0.24),
         0 5px 0 var(--cobalt-deep),
-        0 0 18px rgba(0, 240, 255, 0.18);
+        0 0 18px rgba(0, 240, 255, 0.16);
 }
 
 .og-showcase-title {
@@ -434,13 +466,15 @@ body {
     letter-spacing: 1px;
     text-transform: uppercase;
     margin: 0 0 3px 0;
+    text-wrap: balance;
 }
 
 .og-showcase-sub {
     font-size: 12px;
     font-weight: 600;
-    color: var(--champagne);
+    color: var(--nah-orange);
     margin: 0;
+    text-wrap: balance;
 }
 
 /* --- ZERO-SCROLL 4-WAY ARCHITECTURE MATRIX & VISA SCALING TABLE --- */
@@ -458,6 +492,11 @@ body {
     padding: 10px;
 }
 
+.compare-block.miner-highlight {
+    background: #fff9ef;
+    border-color: var(--nah-orange);
+}
+
 .compare-dim-title {
     font-size: 11.5px;
     font-weight: 800;
@@ -465,6 +504,10 @@ body {
     text-transform: uppercase;
     letter-spacing: 0.4px;
     margin-bottom: 7px;
+}
+
+.compare-block.miner-highlight .compare-dim-title {
+    color: #9a3412;
 }
 
 .compare-grid-4 {
@@ -501,11 +544,11 @@ body {
 .compare-cell.nah-win {
     background: linear-gradient(145deg, #071329 0%, #0d244d 100%);
     border: 1.5px solid var(--neon-cyan);
-    box-shadow: 0 3px 0 var(--cobalt-deep), 0 0 12px rgba(0, 240, 255, 0.18);
+    box-shadow: 0 3px 0 var(--cobalt-deep), 0 0 12px rgba(0, 240, 255, 0.16);
 }
 
 .compare-cell.nah-win .compare-cell-label {
-    color: var(--neon-cyan);
+    color: var(--nah-orange);
 }
 
 .compare-cell.nah-win .compare-cell-val {
@@ -558,7 +601,7 @@ body {
 .scale-table tr.scale-highlight td {
     background: linear-gradient(90deg, #071329 0%, #0d234a 100%);
     color: #ffffff;
-    border-top: 1.5px solid var(--neon-cyan);
+    border-top: 1.5px solid var(--nah-orange);
     font-weight: 800;
 }
 
@@ -570,7 +613,7 @@ body {
 }
 
 .scale-table tr.scale-highlight .scale-tps {
-    color: var(--neon-cyan);
+    color: var(--nah-orange);
 }
 
 .scale-sub {
@@ -585,7 +628,7 @@ body {
     color: var(--champagne);
 }
 
-/* --- TYPOGRAPHY & CODE TOKENS --- */
+/* --- TYPOGRAPHY & NON-SPLITTING CODE TOKENS --- */
 .section-heading {
     font-size: 15px;
     font-weight: 800;
@@ -593,8 +636,9 @@ body {
     letter-spacing: -0.1px;
     margin: 0 0 9px 0;
     padding-bottom: 6px;
-    border-bottom: 2px solid #dbeafe;
-    line-height: 1.3;
+    border-bottom: 2px solid #f4a261;
+    line-height: 1.32;
+    text-wrap: balance;
 }
 
 .sub-heading {
@@ -624,6 +668,7 @@ body {
     font-weight: 800;
 }
 
+/* Keeps short tokens like nah, sats, fsync(), python3, pypy3 intact on one line */
 .inline-code {
     font-family: 'JetBrains Mono', ui-monospace, monospace;
     font-size: 11px;
@@ -633,7 +678,15 @@ body {
     border: 1px solid #bfd6f6;
     border-radius: 5px;
     padding: 1px 5px;
-    word-break: break-all;
+    white-space: nowrap;
+    word-break: normal;
+}
+
+/* Used strictly for long addresses or repo URLs on ultra-narrow viewports */
+.inline-code.code-wrap {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: normal;
 }
 
 .uri-banner {
@@ -665,11 +718,18 @@ body {
     text-transform: uppercase;
     margin-bottom: 7px;
     align-self: flex-start;
+    white-space: nowrap;
 }
 
 .pill-blue {
     background: var(--cobalt);
     color: #ffffff;
+}
+
+.pill-orange {
+    background: linear-gradient(180deg, #f4a261 0%, #e76f51 100%);
+    color: #ffffff;
+    box-shadow: 0 2px 10px rgba(231, 111, 81, 0.30);
 }
 
 .pill-cyan {
@@ -714,6 +774,7 @@ body {
 }
 
 .btn-primary,
+.btn-orange,
 .btn-dark,
 .btn-green,
 .btn-coral,
@@ -748,6 +809,17 @@ body {
         inset 0 1.5px 0 rgba(255, 255, 255, 0.38),
         0 5px 0 var(--cobalt-deep),
         0 9px 18px rgba(11, 69, 148, 0.24);
+}
+
+.btn-orange {
+    background: linear-gradient(180deg, #f59e0b 0%, #e76f51 100%);
+    color: #ffffff;
+    border: 1.5px solid #fde68a;
+    text-shadow: 0 1px 1px rgba(124, 45, 18, 0.45);
+    box-shadow:
+        inset 0 1.5px 0 rgba(255, 255, 255, 0.42),
+        0 5px 0 var(--nah-orange-plinth),
+        0 9px 18px rgba(231, 111, 81, 0.28);
 }
 
 .btn-dark {
@@ -790,6 +862,7 @@ body {
 }
 
 .btn-primary:hover:not(:disabled),
+.btn-orange:hover:not(:disabled),
 .btn-dark:hover:not(:disabled),
 .btn-green:hover:not(:disabled),
 .btn-coral:hover:not(:disabled),
@@ -799,6 +872,7 @@ body {
 }
 
 .btn-primary:active:not(:disabled),
+.btn-orange:active:not(:disabled),
 .btn-dark:active:not(:disabled),
 .btn-green:active:not(:disabled),
 .btn-coral:active:not(:disabled),
@@ -808,6 +882,7 @@ body {
 }
 
 .btn-primary:disabled,
+.btn-orange:disabled,
 .btn-dark:disabled,
 .btn-green:disabled,
 .btn-coral:disabled,
@@ -908,8 +983,8 @@ body {
 .notice-box {
     margin: 9px 0;
     padding: 10px 12px;
-    background: #f0f7ff;
-    border: 1.5px solid #7dd3fc;
+    background: #fff9ef;
+    border: 1.5px solid var(--nah-orange);
     border-radius: 11px;
     font-size: 12px;
     font-weight: 600;
@@ -979,10 +1054,10 @@ body {
 .bip39-suggest-btn.single-match {
     background: linear-gradient(180deg, #134e9e 0%, #071f46 100%);
     color: var(--champagne);
-    border: 1.5px solid var(--neon-cyan);
+    border: 1.5px solid var(--nah-orange);
     padding: 6.5px 16px;
     font-size: 12.5px;
-    box-shadow: 0 4px 0 #030a18, 0 0 14px rgba(0, 240, 255, 0.35);
+    box-shadow: 0 4px 0 #030a18, 0 0 14px rgba(244, 162, 97, 0.35);
 }
 
 .az-pad-grid {
@@ -1094,8 +1169,8 @@ body {
     max-width: 258px;
     width: 100%;
     box-shadow:
-        0 6px 0 var(--cobalt-deep),
-        0 0 24px rgba(0, 240, 255, 0.28);
+        0 6px 0 var(--nah-orange),
+        0 0 24px rgba(0, 240, 255, 0.24);
 }
 
 .qr-frame svg {
@@ -1121,7 +1196,7 @@ body {
 .pos-banner-mempool {
     background: linear-gradient(135deg, #1f1608 0%, #362409 100%);
     color: var(--champagne);
-    border: 1.5px dashed var(--gold-metal);
+    border: 1.5px dashed var(--nah-orange);
     border-radius: 13px;
     padding: 12px;
     margin-bottom: 11px;
@@ -1138,11 +1213,11 @@ body {
     letter-spacing: 1px;
     background: var(--obsidian);
     color: var(--neon-cyan);
-    border: 1.5px solid var(--neon-cyan);
+    border: 1.5px solid var(--nah-orange);
     border-radius: 8px;
     padding: 3px 11px;
     margin: 3px 2px;
-    box-shadow: 0 0 12px rgba(0, 240, 255, 0.30);
+    box-shadow: 0 0 12px rgba(244, 162, 97, 0.28);
 }
 
 /* --- STEPS, LLM PROMPT & FOOTER --- */
@@ -1168,12 +1243,14 @@ body {
     font-family: 'JetBrains Mono', monospace;
     background: var(--cobalt);
     color: #ffffff;
+    border-bottom: 2px solid var(--nah-orange);
     font-size: 9.5px;
     font-weight: 700;
     padding: 2px 7px;
     border-radius: 5px;
     margin-right: 7px;
     text-transform: uppercase;
+    white-space: nowrap;
 }
 
 .llm-prompt-box {
@@ -1198,18 +1275,20 @@ body {
     font-weight: 700;
     color: #94a3b8;
     margin-top: 20px;
-    line-height: 1.75;
+    line-height: 1.8;
+    text-wrap: balance;
 }
 
 .footer-bar a {
     color: var(--neon-cyan);
     text-decoration: none;
     border-bottom: 1px dotted rgba(0, 240, 255, 0.5);
+    white-space: nowrap;
 }
 
 .footer-bar a:hover {
-    color: var(--champagne);
-    border-bottom-color: var(--champagne);
+    color: var(--nah-orange);
+    border-bottom-color: var(--nah-orange);
 }
 
 @media (min-width: 580px) {
