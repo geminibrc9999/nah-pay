@@ -372,7 +372,7 @@
 
                 <!-- 4: EXACT UNTOUCHED DEFAULTS ON GENESIS STATION #1 -->
                 <div class="card-dark" style="border-color: #fada5e;">
-                    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:6px;">
+                    <div class="flex-between" style="margin-bottom:6px;">
                         <span class="pill-badge pill-zap" style="margin:0;">⚡ DEFAULT FORUM STATION</span>
                         <span style="font-family:var(--font-mono); font-size:10.5px; color:#cbd5e1;">station.nahkahmotors.com</span>
                     </div>
@@ -507,7 +507,7 @@
                         <div class="sub-heading">🔒 UNLOCK SAVED POCKET WALLET</div>
                         <div style="display: flex; gap: 7px; margin-bottom: 10px;">
                             <input type="password" id="pay-unlock-pwd" maxlength="128" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" class="sovereign-input" placeholder="Enter Pocket password..." style="flex: 1;">
-                            <button type="button" id="btn-show-unlock-pwd" class="btn-cream" style="width: auto; padding: 0 13px;">SHOW</button>
+                            <button type="button" id="btn-show-unlock-pwd" class="btn-cream btn-auto" style="padding: 0 13px;">SHOW</button>
                         </div>
                         <div class="cta-grid-2">
                             <button type="button" id="btn-pay-unlock" class="btn-orange">🔓 UNLOCK POCKET</button>
@@ -519,19 +519,19 @@
                 <!-- SCREEN C: ZERO-KEYBOARD PREDICTIVE A-Z IMPORT -->
                 <div id="pocket-import-screen" style="display: none;">
                     <div class="card-cream">
-                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 7px;">
+                        <div class="flex-between" style="margin-bottom: 7px;">
                             <span class="sub-heading" style="margin: 0;">🔑 ZERO-KEYBOARD SEED IMPORT</span>
-                            <button type="button" id="btn-cancel-pocket-import" class="btn-cream" style="width: auto; padding: 5px 11px; font-size: 10.5px;">⬅ BACK</button>
+                            <button type="button" id="btn-cancel-pocket-import" class="btn-cream btn-compact">⬅ BACK</button>
                         </div>
                         <p class="prose" style="font-size: 12px; margin-bottom: 9px;">
                             ✈️ <strong>Airgap Tip:</strong> Once <strong>DICTIONARY READY</strong> turns green above, turn Airplane Mode ON, tap your 12 seed words on the 3D keycaps, encrypt with your password, then reconnect.
                         </p>
 
-                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+                        <div class="flex-between" style="margin-bottom: 6px;">
                             <span id="pay-import-counter" style="font-family:var(--font-mono); font-size: 10.5px; font-weight: 700; color: #0b4594;">0 / 12 WORDS SELECTED</span>
                             <div style="display: flex; gap: 6px;">
-                                <button type="button" id="btn-pay-undo-word" class="btn-cream" style="width: auto; padding: 4px 9px; font-size: 10px;">↩ UNDO</button>
-                                <button type="button" id="btn-pay-clear-words" class="btn-coral" style="width: auto; padding: 4px 9px; font-size: 10px;">✕ CLEAR</button>
+                                <button type="button" id="btn-pay-undo-word" class="btn-cream btn-compact" style="padding: 4px 9px; font-size: 10px;">↩ UNDO</button>
+                                <button type="button" id="btn-pay-clear-words" class="btn-coral btn-compact" style="padding: 4px 9px; font-size: 10px;">✕ CLEAR</button>
                             </div>
                         </div>
 
@@ -541,7 +541,7 @@
 
                         <div style="display: flex; gap: 7px; margin-bottom: 7px;">
                             <input type="password" id="pay-import-pwd1" maxlength="128" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" class="sovereign-input" placeholder="Create Pocket password (8+ chars)" style="flex: 1;">
-                            <button type="button" id="btn-show-import-pwd" class="btn-cream" style="width: auto; padding: 0 12px;">SHOW</button>
+                            <button type="button" id="btn-show-import-pwd" class="btn-cream btn-auto" style="padding: 0 12px;">SHOW</button>
                         </div>
                         <input type="password" id="pay-import-pwd2" maxlength="128" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" class="sovereign-input" placeholder="Confirm Pocket password" style="margin-bottom: 6px;">
                         <div id="pay-import-pwd-meter" style="font-size: 11px; font-weight: 700; min-height: 15px; margin-bottom: 8px;"></div>
@@ -569,18 +569,18 @@
 
                 <!-- SCREEN D: ACTIVE UNLOCKED POCKET DASHBOARD -->
                 <div id="pocket-vault-panel" style="display: none;">
-                    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 8px;">
+                    <div class="flex-between" style="margin-bottom: 8px;">
                         <span id="pocket-storage-badge" style="font-family:var(--font-mono); font-size: 10px; font-weight: 700; color: #059669;">🔒 ENCRYPTED POCKET VAULT</span>
                         <div style="display: flex; gap: 6px;">
-                            <button type="button" id="btn-pocket-refresh" class="btn-cream" style="width: auto; padding: 5px 10px; font-size: 10.5px;">↻ SYNC</button>
-                            <button type="button" id="btn-pocket-lock" class="btn-dark" style="width: auto; padding: 5px 10px; font-size: 10.5px;">🔒 LOCK</button>
-                            <button type="button" id="btn-pocket-wipe" class="btn-coral" style="width: auto; padding: 5px 10px; font-size: 10.5px;">WIPE ✕</button>
+                            <button type="button" id="btn-pocket-refresh" class="btn-cream btn-compact">↻ SYNC</button>
+                            <button type="button" id="btn-pocket-lock" class="btn-dark btn-compact">🔒 LOCK</button>
+                            <button type="button" id="btn-pocket-wipe" class="btn-coral btn-compact">WIPE ✕</button>
                         </div>
                     </div>
 
-                    <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; background: #ffffff; border: 1.5px solid #bfd6f6; border-radius: 11px; padding: 8px 11px; margin-bottom: 11px;">
-                        <div id="pocket-addr-display" style="font-family:var(--font-mono); font-size: 11px; font-weight: 700; word-break: break-all; line-height: 1.4; flex: 1;">...</div>
-                        <button type="button" id="btn-pocket-copy-addr" class="btn-cream" style="width: auto; padding: 5px 10px; font-size: 10px; white-space: nowrap;">📋 COPY</button>
+                    <div class="addr-bar">
+                        <div id="pocket-addr-display" class="addr-bar-text">...</div>
+                        <button type="button" id="btn-pocket-copy-addr" class="btn-cream btn-compact" style="font-size: 10px;">📋 COPY</button>
                     </div>
 
                     <!-- PURE-NAH BALANCE & BITCOIN VAULT RESERVE PROOF -->
@@ -600,7 +600,7 @@
                                 📲 MY ZAP LINK &amp; QR
                             </button>
                         </div>
-                        <div id="pocket-por-box" style="display: none; margin-top: 10px; padding: 10px 11px; background: rgba(6, 13, 28, 0.94); border: 1px solid #00f0ff; border-radius: 10px; font-size: 11px; color: #e2e8f0; text-align: left; line-height: 1.52; word-break: break-all;"></div>
+                        <div id="pocket-por-box" class="por-detail-box"></div>
                     </div>
 
                     <!-- 4 TACTILE POCKET ACTIONS -->
@@ -616,7 +616,7 @@
 
                     <!-- COMMUNITY ZAP HUB: ZAP CIRCLE + ACTIVE STATION POCKETS -->
                     <div id="pocket-community-card" class="card-cream">
-                        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:8px;">
+                        <div class="flex-between" style="margin-bottom:8px;">
                             <span class="sub-heading" style="margin:0;">⚡ COMMUNITY ZAP HUB</span>
                             <button type="button" id="btn-board-checkin" class="zap-inline-btn" title="Send the minimum tap to this Station's register feed so members on this Station can discover and zap your bc1p address">
                                 📣 CHECK IN ON BOARD
@@ -628,7 +628,7 @@
                         <div class="zap-peer-form">
                             <input type="text" id="zap-peer-addr-input" class="sovereign-input" placeholder="Paste #nah: link or bc1p..." autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" style="padding:8px 10px; font-size:12.5px;">
                             <input type="text" id="zap-peer-name-input" maxlength="28" class="sovereign-input" placeholder="Nickname (optional)" autocomplete="off" style="padding:8px 10px; font-size:12.5px;">
-                            <button type="button" id="btn-add-zap-peer" class="btn-primary" style="width:auto; padding:8px 13px; white-space:nowrap;">+ SAVE</button>
+                            <button type="button" id="btn-add-zap-peer" class="btn-primary btn-auto" style="padding:8px 13px;">+ SAVE</button>
                         </div>
 
                         <div class="sub-heading" style="margin-bottom:5px;">MY ZAP CIRCLE (RECENT &amp; SAVED PEERS)</div>
@@ -636,7 +636,7 @@
                             Peers you zap or save appear here for 1-tap zapping.
                         </div>
 
-                        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:5px;">
+                        <div class="flex-between" style="margin-bottom:5px;">
                             <span class="sub-heading" style="margin:0;">ACTIVE POCKETS ON THIS STATION</span>
                             <button type="button" id="btn-refresh-zap-board" class="zap-mini-btn">↻ REFRESH</button>
                         </div>
@@ -663,7 +663,7 @@
 
             <!-- PART 1: LIVE KEYLESS REGISTER & COMMUNITY JAR POS -->
             <div class="terminal-card">
-                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 7px;">
+                <div class="flex-between" style="margin-bottom: 7px;">
                     <h2 class="section-heading" style="border: none; margin: 0; padding: 0;">🏪 Keyless Register &amp; Community POS</h2>
                     <span class="pill-badge pill-green" style="margin: 0;">0 PRIVATE KEYS ON DEVICE</span>
                 </div>
@@ -675,7 +675,7 @@
                     <div class="sub-heading" style="margin-bottom: 6px;">STATION HTTPS URL</div>
                     <div class="station-row">
                         <input type="url" id="pos-station-input" class="sovereign-input" value="https://station.nahkahmotors.com" placeholder="https://pay-api.yourshop.com" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" style="flex: 1;">
-                        <button type="button" id="btn-pos-connect" class="btn-primary" style="width: auto; padding: 11px 14px; white-space: nowrap;">
+                        <button type="button" id="btn-pos-connect" class="btn-primary btn-auto" style="padding: 11px 14px;">
                             LOAD POS
                         </button>
                     </div>
@@ -687,7 +687,7 @@
                 <!-- PURE NAH SALE ENTRY + STATIC COUNTER QR -->
                 <div class="card-cream">
                     <div class="sub-heading" style="margin-bottom: 5px;">EXACT SALE PRICE IN WHOLE-NUMBER nah (OPTIONAL FOR STATIC QR)</div>
-                    <input type="text" inputmode="numeric" maxlength="21" id="pos-amount-input" class="sovereign-input" placeholder="e.g. 250,000" style="font-family:var(--font-mono); font-size: 19px; font-weight: 700; text-align: right; margin-bottom: 9px;">
+                    <input type="text" inputmode="numeric" maxlength="21" id="pos-amount-input" class="sovereign-input mono-input-lg" placeholder="e.g. 250,000" style="font-size: 19px; margin-bottom: 9px;">
 
                     <div class="sub-heading" style="margin-bottom: 5px;">OPTIONAL ORDER / TABLE / POOL NOTE</div>
                     <input type="text" maxlength="60" id="pos-memo-input" class="sovereign-input" placeholder="e.g. Table 4 - Iced Latte" style="margin-bottom: 11px;">
@@ -922,7 +922,7 @@ COLD_SWEEP_MAX_FEERATE=5.0</div>
                         <span class="step-num">POS 2</span><strong>Verify Cold Wallet Checksum:</strong> Paste your Station URL at the top of this tab and tap <strong>LOAD POS</strong>. Match the highlighted <strong>first 6 and last 6 characters</strong> of <span class="inline-code">STATION_COLD_ADDRESS</span> against your paper Cold Wallet record.
                     </div>
                     <div class="step-item">
-                        <span class="step-num">POS 3</span><strong>Ring Up Sales or Print a Static QR:</strong> Tap <strong>🧾 SHOW PAYMENT QR</strong> for an exact bill (or <strong>🪧 STATIC COUNTER QR</strong> where buyers enter the amount). Phone cameras can scan <strong>🌐 CAMERA LINK QR</strong> directly from the lock screen. Local Pocket taps flash green <strong>PAID</strong> with a <span class="inline-code">#XXXX</span> Receipt Code; direct Bitcoin timechain broadcasts show an amber 0-confirmation mempool notice.
+                        <span class="step-num">POS 3</span><strong>Ring Up Sales or Print a Static QR:</strong> Tap <strong>🧾 SHOW PAYMENT QR</strong> for an exact bill (or <strong>🪧 STATIC COUNTER QR</strong> where buyers enter the amount). Phone cameras can scan <strong>🌐 CAMERA LINK QR</strong> directly from the lock screen. Local Pocket taps flash green <strong>PAID</strong> with a <span class="inline-code">#XXXX</span> Receipt Code; direct Bitcoin timechain broadcasts show an amber 0-confirmation mempool notice and upgrade automatically on confirmation.
                     </div>
                     <div class="step-item">
                         <span class="step-num">POS 4</span><strong>Automatic Cold Sweeps:</strong> Local Pocket sales convert Pocket obligations into Vault surplus, which your Station sweeps onto the Bitcoin timechain to your offline Cold Wallet automatically when miner fees are quiet.
@@ -946,6 +946,7 @@ COLD_SWEEP_MAX_FEERATE=5.0</div>
     </div>
 
     <script src="nah-pay-core.js" defer></script>
+    <script src="nah-pay-pocket.js" defer></script>
     <script src="nah-pay-app.js" defer></script>
 </body>
 </html>
