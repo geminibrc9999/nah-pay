@@ -1,5 +1,5 @@
 // ============================================================================
-// NAH-PAY-CORE.JS (v2.8): CONSTANT-STEP TAPROOT, V80 POR & TIMECHAIN ENGINE
+// NAH-PAY-CORE.JS (v2.9): LAYER 1 TAPROOT, V80 POR & TIMECHAIN ENGINE
 // Design Philosophy: Pure-nah BigInt Precision • Zero-Keyboard • Zero-String RAM
 // Compatibility: BIP-86 (bc1p) & BIP-340 parity with nahkahmotors.com v27.0
 //                and v80 protocol parity with frozen nah-core v8.0.
@@ -48,6 +48,7 @@
     const POR_MAX_FUTURE_SKEW_SEC = 300n;
     const POR_MAX_ENDPOINT_SEQ_SPREAD = 500;
     const POR_SEQ_JITTER_TOLERANCE = 2;
+    const HTTP_DEFAULT_TIMEOUT_MS = 12000;
 
     const DEFAULT_WEB_PAY_URL = "https://pay.nahkahmotors.com/";
     const NAH_INDEXER_API = "https://api.nahkahmotors.com/api/v1";
@@ -240,8 +241,16 @@
         return [x, (y & 1n) === 0n ? y : (P - y)];
     }
 
-    // --- 2. LOSSLESS 64-BIT JSON PARSER, BIGINT & BYTE UTILITIES ---
+    // --- 2. LOSSLESS 64-BIT JSON, UNIFIED HTTP TRANSPORT, BIGINT & BYTE UTILITIES ---
     const JSON_TOKEN_RE = /"(?:\\.|[^"\\])*"|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g;
+
+    function cmpBigAsc(a, b) {
+        return a < b ? -1 : (a > b ? 1 : 0);
+    }
+
+    function cmpBigDesc(a, b) {
+        return b > a ? 1 : (b < a ? -1 : 0);
+    }
 
     function parseLosslessJson(rawText) {
         const txt = String(rawText === null || rawText === undefined ? "" : rawText);
@@ -257,6 +266,51 @@
     function toJsonSafeInt(val) {
         const b = typeof val === "bigint" ? val : (parseNonNegBigInt(val, U64_MAX) ?? 0n);
         return b <= MAX_SAFE_BIG ? Number(b) : b.toString();
+    }
+
+    async function fetchApiJson(url, options = {}, timeoutMs = HTTP_DEFAULT_TIMEOUT_MS) {
+        const ctrl = new AbortController();
+        const effTimeout = Math.max(1000, Number(timeoutMs) || HTTP_DEFAULT_TIMEOUT_MS);
+        const timer = setTimeout(() => ctrl.abort(), effTimeout);
+        try {
+            const headers = { Accept: "application/json, text/plain;q=0.8", ...(options.headers || {}) };
+            const res = await fetch(url, { ...options, headers, cache: "no-store", signal: ctrl.signal });
+            const txt = (await res.text()).trim();
+
+            if (!res.ok) {
+                if (txt.startsWith("{")) {
+                    let errObj = null;
+                    try { errObj = parseLosslessJson(txt); } catch (e) {}
+                    if (errObj && errObj.error) {
+                        throw new Error(String(errObj.error));
+                    }
+                }
+                throw new Error(`HTTP ${res.status}`);
+            }
+
+            if (!txt) return {};
+            if (/^\d+$/.test(txt)) return Number(txt);
+            try {
+                return parseLosslessJson(txt);
+            } catch (e) {
+                throw new Error(`Invalid JSON response (HTTP ${res.status})`);
+            }
+        } catch (err) {
+            if (err && err.name === "AbortError") {
+                throw new Error(`Connection timed out (${Math.round(effTimeout / 1000)}s) — check your connection or Station URL.`);
+            }
+            throw err;
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+
+    function postApiJson(url, payloadObj, timeoutMs = HTTP_DEFAULT_TIMEOUT_MS) {
+        return fetchApiJson(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payloadObj)
+        }, timeoutMs);
     }
 
     function bytesToBigInt(b) {
@@ -371,18 +425,6 @@
             .replace(/'/g, "&#39;");
     }
 
-    function shortAddress(addr) {
-        const s = String(addr || "").trim();
-        if (s.length <= 20) return escapeHtml(s);
-        return escapeHtml(s.slice(0, 8) + "..." + s.slice(-6));
-    }
-
-    function formatAddressHighlight(addr) {
-        const clean = escapeHtml(String(addr || "").trim());
-        if (clean.length < 14) return clean || "...";
-        return `<span style="color:#0b4594; background:#fff7ed; border-bottom:2px solid #e76f51; padding:0 2px; border-radius:3px;">${clean.slice(0, 6)}</span>${clean.slice(6, -6)}<span style="color:#0b4594; background:#fff7ed; border-bottom:2px solid #e76f51; padding:0 2px; border-radius:3px;">${clean.slice(-6)}</span>`;
-    }
-
     function formatReceiptMatchCode(transferId) {
         const clean = String(transferId || "").trim().replace(/[^0-9a-fA-F]/g, "").toUpperCase();
         return clean.length >= 4 ? ("#" + clean.slice(0, 4)) : "#----";
@@ -415,15 +457,11 @@
     }
 
     function formatNahInt(val, includeUnit = true) {
-        let b = 0n;
-        if (typeof val === "bigint") {
-            b = val >= 0n ? val : 0n;
-        } else {
-            b = parseNonNegBigInt(val, U128_MAX) ?? 0n;
-        }
+        const b = typeof val === "bigint"
+            ? (val >= 0n ? val : 0n)
+            : (parseNonNegBigInt(val, U128_MAX) ?? 0n);
         const numStr = b.toLocaleString("en-US");
-        if (!includeUnit) return numStr;
-        return numStr + (b === 1n ? " nah" : " nahs");
+        return includeUnit ? (numStr + (b === 1n ? " nah" : " nahs")) : numStr;
     }
 
     function parseOutpointString(raw) {
@@ -511,24 +549,6 @@
         return false;
     }
 
-    async function fetchExternalJson(url, timeoutMs = 8000) {
-        const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-        try {
-            const res = await fetch(url, {
-                headers: { Accept: "application/json, text/plain;q=0.8" },
-                cache: "no-store",
-                signal: ctrl.signal
-            });
-            if (!res.ok) throw new Error(`HTTP ${res.status}`);
-            const txt = (await res.text()).trim();
-            if (/^\d+$/.test(txt)) return Number(txt);
-            return parseLosslessJson(txt);
-        } finally {
-            clearTimeout(timer);
-        }
-    }
-
     // --- 3. HASHING & TAGGED HASHES ---
     async function sha256(bytes) {
         assertWebSubtleReady();
@@ -557,7 +577,7 @@
         return await sha256(concatBytes(prefix, ...chunks));
     }
 
-    // --- 4. BECH32M P2TR (bc1p), NUMS BURN GUARD, STATION URLS & WEB/NAH: QR CODEC ---
+    // --- 4. BECH32M P2TR (bc1p), NUMS BURN GUARD, STATION URLS & NAH: URI CODEC ---
     const BECH32_CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
     const BECH32M_CONST = 0x2bc830a3;
 
@@ -641,7 +661,6 @@
         return concatBytes(new Uint8Array([0x51, 0x20]), pk32);
     }
 
-    // Derives the exact unspendable NUMS DEFAULT_COLD_ADDRESS from nah_back_keys.py (nah/nums/v8)
     async function ensureNumsColdAddress() {
         if (DEFAULT_NUMS_COLD_ADDRESS) return DEFAULT_NUMS_COLD_ADDRESS;
         if (!numsInitPromise) {
@@ -969,6 +988,26 @@
             memo: cleanMemo,
             is_local_station: Boolean(!stUrl || (locUrl && stUrl === locUrl))
         };
+    }
+
+    // Single-call input parser for #nah: web links, nah:/bitcoin: URIs, and plain bc1p addresses
+    function tryParseNahInput(rawInput, localStationUrl = "", strictUri = false) {
+        const raw = String(rawInput || "").trim();
+        if (!raw) {
+            return { isUri: false, decoded: null, address: "" };
+        }
+        const unwrapped = unwrapNahPaymentInput(raw);
+        const isUriLike = Boolean(unwrapped && (/^(nah|bitcoin):/i.test(unwrapped) || unwrapped !== raw));
+        if (!isUriLike) {
+            return { isUri: false, decoded: null, address: raw.toLowerCase() };
+        }
+        try {
+            const decoded = decodeNahPaymentUri(unwrapped, localStationUrl, true);
+            return { isUri: true, decoded, address: decoded.recipient_address };
+        } catch (err) {
+            if (strictUri) throw err;
+            return { isUri: false, decoded: null, address: raw.toLowerCase(), error: err.message };
+        }
     }
 
     // --- 5. SHA-256 PINNED BIP-39 WORDLIST & ZERO-STRING BYTE ENCODER ---
@@ -1781,7 +1820,6 @@
                 return { ok: false, reason: "Bitcoin Vault ownership signature check failed" };
             }
 
-            // Lightweight In-RAM Split-View Equivocation Check (same por_seq, conflicting root)
             const seqKey = `${normPubUrl}|${stPkHex}|${cleanV}|${porSeqBig.toString()}`;
             const prev = SESSION_POR_ROOTS.get(seqKey);
             if (prev) {
@@ -1924,7 +1962,7 @@
         }
         const reqBig = parseNonNegBigInt(requiredLiabilitiesBig, MAX_NAH_SUPPLY) ?? 0n;
         try {
-            const data = await fetchExternalJson(`${NAH_INDEXER_API}/address/${encodeURIComponent(cleanV)}`, 7000);
+            const data = await fetchApiJson(`${NAH_INDEXER_API}/address/${encodeURIComponent(cleanV)}`, {}, 7000);
             if (!data || typeof data !== "object") throw new Error("Empty timechain indexer response");
 
             let confirmedNah = parseNonNegBigInt(data.balance ?? null, MAX_NAH_SUPPLY);
@@ -1991,52 +2029,47 @@
         }
     }
 
-    // Locks both confirmed & pre-existing mempool txids + synced block height for replay-proof POS polling
-    async function snapshotColdAddressBaseline(address) {
-        const knownTxids = new Set();
-        const unconfirmedTxids = new Set();
-        const cleanA = String(address || "").trim().toLowerCase();
-        if (!isValidP2trAddress(cleanA)) {
-            return { ok: false, syncedHeight: 0, knownTxids, unconfirmedTxids };
+    async function populateColdBaseline(data, target) {
+        if (!data || typeof data !== "object" || !Array.isArray(data.history)) {
+            return target;
         }
-        try {
-            const data = await fetchExternalJson(`${NAH_INDEXER_API}/address/${encodeURIComponent(cleanA)}`, 5500);
-            if (!data || typeof data !== "object" || !Array.isArray(data.history)) {
-                return { ok: false, syncedHeight: 0, knownTxids, unconfirmedTxids };
+        let syncH = extractNodeTipHeight(data);
+        for (const tx of data.history) {
+            if (!tx || typeof tx !== "object" || !isHexStr(tx.txid, 64)) continue;
+            const txid = String(tx.txid).trim().toLowerCase();
+            const h = Math.floor(Number(tx.height || 0));
+            const isUnconf = (tx.confirmed === false || !tx.height || h <= 0);
+            if (isUnconf) {
+                target.unconfirmedTxids.add(txid);
+            } else {
+                target.knownTxids.add(txid);
+                if (h > syncH) syncH = h;
             }
-            let syncedHeight = extractNodeTipHeight(data);
-            for (const tx of data.history) {
-                if (!tx || typeof tx !== "object" || !isHexStr(tx.txid, 64)) continue;
-                const txid = String(tx.txid).trim().toLowerCase();
-                const h = Math.floor(Number(tx.height || 0));
-                const isUnconf = (tx.confirmed === false || !tx.height || h <= 0);
-                if (isUnconf) {
-                    unconfirmedTxids.add(txid);
-                } else {
-                    knownTxids.add(txid);
-                    if (h > syncedHeight) syncedHeight = h;
-                }
-            }
-            if (syncedHeight <= Number(NAH_RUNE_BLOCK)) {
-                try {
-                    const st = await fetchExternalJson(`${NAH_INDEXER_API}/status`, 4000);
-                    syncedHeight = Math.max(syncedHeight, extractNodeTipHeight(st));
-                } catch (e) {}
-            }
-            return {
-                ok: syncedHeight > Number(NAH_RUNE_BLOCK),
-                syncedHeight,
-                knownTxids,
-                unconfirmedTxids
-            };
-        } catch (e) {
-            return { ok: false, syncedHeight: 0, knownTxids, unconfirmedTxids };
         }
+        if (syncH <= Number(NAH_RUNE_BLOCK)) {
+            try {
+                const st = await fetchApiJson(`${NAH_INDEXER_API}/status`, {}, 4000);
+                syncH = Math.max(syncH, extractNodeTipHeight(st));
+            } catch (e) {}
+        }
+        if (syncH > Number(NAH_RUNE_BLOCK)) {
+            target.syncedHeight = syncH;
+            target.ok = true;
+        }
+        return target;
     }
 
-    async function snapshotUnconfirmedAddressTxids(address) {
-        const base = await snapshotColdAddressBaseline(address);
-        return base.unconfirmedTxids;
+    // Locks confirmed + pre-existing mempool txids & synced block height for replay-proof POS polling
+    async function snapshotColdAddressBaseline(address) {
+        const target = { ok: false, syncedHeight: 0, knownTxids: new Set(), unconfirmedTxids: new Set() };
+        const cleanA = String(address || "").trim().toLowerCase();
+        if (!isValidP2trAddress(cleanA)) return target;
+        try {
+            const data = await fetchApiJson(`${NAH_INDEXER_API}/address/${encodeURIComponent(cleanA)}`, {}, 5500);
+            return await populateColdBaseline(data, target);
+        } catch (e) {
+            return target;
+        }
     }
 
     // Detects 0-Conf Mempool & 1-Conf Upgraded Direct Timechain Customer Payments (Filters Internal Vault COLD_SWEEP)
@@ -2046,7 +2079,6 @@
         exactAmountNah = 0n,
         minAmountNah = 1n,
         baseline = null,
-        baselineTxids = null,
         watchedMempoolTxids = null,
         paidTxids = null
     }) {
@@ -2057,40 +2089,16 @@
         const floorBig = parseStrictNahAmount(minAmountNah) ?? 1n;
 
         try {
-            const data = await fetchExternalJson(`${NAH_INDEXER_API}/address/${encodeURIComponent(cleanC)}`, 5500);
+            const data = await fetchApiJson(`${NAH_INDEXER_API}/address/${encodeURIComponent(cleanC)}`, {}, 5500);
             if (!data || typeof data !== "object" || !Array.isArray(data.history)) return null;
-            const hist = data.history;
 
-            // Lazy baseline initialization if explorer was temporarily unreachable when QR was displayed
             if (baseline && typeof baseline === "object" && !baseline.ok) {
-                let syncH = extractNodeTipHeight(data);
-                for (const tx of hist) {
-                    if (!tx || typeof tx !== "object" || !isHexStr(tx.txid, 64)) continue;
-                    const txid = String(tx.txid).trim().toLowerCase();
-                    const h = Math.floor(Number(tx.height || 0));
-                    const isUnconf = (tx.confirmed === false || !tx.height || h <= 0);
-                    if (isUnconf) {
-                        baseline.unconfirmedTxids.add(txid);
-                    } else {
-                        baseline.knownTxids.add(txid);
-                        if (h > syncH) syncH = h;
-                    }
-                }
-                if (syncH <= Number(NAH_RUNE_BLOCK)) {
-                    try {
-                        const st = await fetchExternalJson(`${NAH_INDEXER_API}/status`, 4000);
-                        syncH = Math.max(syncH, extractNodeTipHeight(st));
-                    } catch (e) {}
-                }
-                if (syncH > Number(NAH_RUNE_BLOCK)) {
-                    baseline.syncedHeight = syncH;
-                    baseline.ok = true;
-                }
+                await populateColdBaseline(data, baseline);
                 return null;
             }
 
             let unconfHit = null;
-            for (const tx of hist) {
+            for (const tx of data.history) {
                 if (!tx || typeof tx !== "object" || tx.type !== "RECEIVED") continue;
                 const txid = String(tx.txid || "").trim().toLowerCase();
                 if (!isHexStr(txid, 64)) continue;
@@ -2114,8 +2122,7 @@
                         baseline.syncedHeight > Number(NAH_RUNE_BLOCK) &&
                         h > baseline.syncedHeight &&
                         !(baseline.knownTxids instanceof Set && baseline.knownTxids.has(txid)) &&
-                        !(baseline.unconfirmedTxids instanceof Set && baseline.unconfirmedTxids.has(txid)) &&
-                        !(baselineTxids instanceof Set && baselineTxids.has(txid))
+                        !(baseline.unconfirmedTxids instanceof Set && baseline.unconfirmedTxids.has(txid))
                     );
                     if (wasWatched || isPostBaselineBlock) {
                         return {
@@ -2130,9 +2137,10 @@
                 }
 
                 const preExistingUnconf = Boolean(
-                    (baseline && baseline.unconfirmedTxids instanceof Set && baseline.unconfirmedTxids.has(txid)) ||
-                    (baseline && baseline.knownTxids instanceof Set && baseline.knownTxids.has(txid)) ||
-                    (baselineTxids instanceof Set && baselineTxids.has(txid))
+                    baseline && (
+                        (baseline.unconfirmedTxids instanceof Set && baseline.unconfirmedTxids.has(txid)) ||
+                        (baseline.knownTxids instanceof Set && baseline.knownTxids.has(txid))
+                    )
                 );
                 if (preExistingUnconf) continue;
                 if (watchedMempoolTxids instanceof Set && watchedMempoolTxids.has(txid)) continue;
@@ -2165,6 +2173,14 @@
         b[0] = 0xfe;
         new DataView(b.buffer).setUint32(1, n >>> 0, true);
         return b;
+    }
+
+    function encodeOutpointLE(txidHex, vout) {
+        return concatBytes(hexToBytes(txidHex, 32).reverse(), writeU32LE(vout));
+    }
+
+    function encodeTxOutLE(valueBig, spkBytes) {
+        return concatBytes(writeU64LE(valueBig), encodeVarInt(spkBytes.length), spkBytes);
     }
 
     function readVarInt(buf, pos) {
@@ -2341,11 +2357,11 @@
     async function computeTaprootKeypathSighashes(version, inputs, outputs, locktime = 0) {
         const verB = writeU32LE(version);
         const ltB = writeU32LE(locktime);
-        const shaPrevouts = await sha256(concatBytes(...inputs.map(i => concatBytes(hexToBytes(i.txid, 32).reverse(), writeU32LE(i.vout)))));
+        const shaPrevouts = await sha256(concatBytes(...inputs.map(i => encodeOutpointLE(i.txid, i.vout))));
         const shaAmounts = await sha256(concatBytes(...inputs.map(i => writeU64LE(i.value))));
         const shaSpks = await sha256(concatBytes(...inputs.map(i => concatBytes(encodeVarInt(i.scriptPubKey.length), i.scriptPubKey))));
         const shaSeqs = await sha256(concatBytes(...inputs.map(i => writeU32LE(i.sequence ?? 0xfffffffd))));
-        const shaOuts = await sha256(concatBytes(...outputs.map(o => concatBytes(writeU64LE(o.value), encodeVarInt(o.scriptPubKey.length), o.scriptPubKey))));
+        const shaOuts = await sha256(concatBytes(...outputs.map(o => encodeTxOutLE(o.value, o.scriptPubKey))));
 
         const digests = [];
         for (let idx = 0; idx < inputs.length; idx++) {
@@ -2388,6 +2404,20 @@
         };
     }
 
+    function makeEmptyWalletCoins(cleanAddr, effTip) {
+        return {
+            address: cleanAddr,
+            synced_tip: effTip,
+            nah_coins: [],
+            btc_fee_coins: [],
+            deposit_btc_fee_coins: [],
+            confirming_coins: [],
+            incoming_confirming_nah: 0n,
+            locked_nah_coins_count: 0,
+            locked_nah_total: 0n
+        };
+    }
+
     // Zero-Scan 2-of-2 Cross-Quorum Timechain Coin Hydration (Steady 0..2 Conf Incoming nah & Largest-First >= 1k-sat Hints)
     async function fetchCrossVerifiedL1Coins(address, stationUrl) {
         const cleanAddr = String(address || "").trim().toLowerCase();
@@ -2398,27 +2428,26 @@
         let nahAddrData = null, nahStatusData = null, rawBtcUtxos = null, btcTip = 0;
         try {
             [nahAddrData, nahStatusData, rawBtcUtxos, btcTip] = await Promise.all([
-                fetchExternalJson(`${NAH_INDEXER_API}/address/${encodeURIComponent(cleanAddr)}`, 9000),
-                fetchExternalJson(`${NAH_INDEXER_API}/status`, 7000),
-                fetchExternalJson(`${MEMPOOL_REST_API}/address/${encodeURIComponent(cleanAddr)}/utxo`, 9000),
-                fetchExternalJson(`${MEMPOOL_REST_API}/blocks/tip/height`, 7000)
+                fetchApiJson(`${NAH_INDEXER_API}/address/${encodeURIComponent(cleanAddr)}`, {}, 9000),
+                fetchApiJson(`${NAH_INDEXER_API}/status`, {}, 7000),
+                fetchApiJson(`${MEMPOOL_REST_API}/address/${encodeURIComponent(cleanAddr)}/utxo`, {}, 9000),
+                fetchApiJson(`${MEMPOOL_REST_API}/blocks/tip/height`, {}, 7000)
             ]);
         } catch (extErr) {
             if (isLoop) {
-                const loopCoins = await fetchExternalJson(`${normSt}/station/v1/coins/${encodeURIComponent(cleanAddr)}`, 9000);
+                const loopCoins = await fetchApiJson(`${normSt}/station/v1/coins/${encodeURIComponent(cleanAddr)}`, {}, 9000);
                 const normList = arr => (arr || [])
                     .map(normalizeCoinItem)
                     .filter(c => c && !isSessionOutpointSpent(c.outpoint));
                 const btcList = normList(loopCoins.btc_fee_coins);
                 const confList = normList(loopCoins.confirming_coins);
-                const confNahSum = confList.reduce((acc, c) => acc + c.nah, 0n);
                 return {
                     ...loopCoins,
                     nah_coins: normList(loopCoins.nah_coins),
                     btc_fee_coins: btcList,
                     deposit_btc_fee_coins: btcList,
                     confirming_coins: confList,
-                    incoming_confirming_nah: confNahSum,
+                    incoming_confirming_nah: confList.reduce((acc, c) => acc + c.nah, 0n),
                     locked_nah_coins_count: 0,
                     locked_nah_total: 0n
                 };
@@ -2438,17 +2467,7 @@
         const effTip = Math.min(nahSyncedBlock, cleanBtcTip);
 
         if (rawBtcUtxos.length === 0) {
-            return {
-                address: cleanAddr,
-                synced_tip: effTip,
-                nah_coins: [],
-                btc_fee_coins: [],
-                deposit_btc_fee_coins: [],
-                confirming_coins: [],
-                incoming_confirming_nah: 0n,
-                locked_nah_coins_count: 0,
-                locked_nah_total: 0n
-            };
+            return makeEmptyWalletCoins(cleanAddr, effTip);
         }
 
         const pendingHistNahByTxid = new Map();
@@ -2470,9 +2489,7 @@
         const indepNahMap = new Map();
         for (const nu of nahAddrData.utxos) {
             const norm = normalizeCoinItem(nu);
-            if (norm && norm.nah > 0n) {
-                indepNahMap.set(norm.outpoint, norm.nah);
-            }
+            if (norm && norm.nah > 0n) indepNahMap.set(norm.outpoint, norm.nah);
         }
         const authoritativeNahList = !isPaginatedUtxoEnvelope(nahAddrData, nahAddrData.utxos.length);
 
@@ -2483,34 +2500,24 @@
             if (!norm || isSessionOutpointSpent(norm.outpoint)) continue;
             if (!fallbackHintOp) fallbackHintOp = norm.outpoint;
             const isConf = Boolean(u.status && u.status.confirmed);
-            if (!isConf) continue;
-            if (indepNahMap.has(norm.outpoint) || norm.sats < MIN_WITHDRAW_FEE_COIN_SATS) continue;
+            if (!isConf || indepNahMap.has(norm.outpoint) || norm.sats < MIN_WITHDRAW_FEE_COIN_SATS) continue;
             const bh = Math.floor(Number((u.status && u.status.block_height) || 0));
             const confs = (bh >= 1 && bh <= effTip) ? (effTip - bh + 1) : 0;
             if (confs >= MIN_L1_CONFIRMATIONS && bh <= nahSyncedBlock) {
                 hintCandidates.push({ outpoint: norm.outpoint, sats: norm.sats });
             }
         }
-        hintCandidates.sort((a, b) => (b.sats > a.sats ? 1 : (b.sats < a.sats ? -1 : 0)));
+        hintCandidates.sort((a, b) => cmpBigDesc(a.sats, b.sats));
         const satHints = hintCandidates.slice(0, 32).map(c => c.outpoint);
         const queryHints = satHints.length > 0 ? satHints : (fallbackHintOp ? [fallbackHintOp] : []);
 
         if (queryHints.length === 0) {
-            return {
-                address: cleanAddr,
-                synced_tip: effTip,
-                nah_coins: [],
-                btc_fee_coins: [],
-                deposit_btc_fee_coins: [],
-                confirming_coins: [],
-                incoming_confirming_nah: 0n,
-                locked_nah_coins_count: 0,
-                locked_nah_total: 0n
-            };
+            return makeEmptyWalletCoins(cleanAddr, effTip);
         }
 
-        const stCoins = await fetchExternalJson(
+        const stCoins = await fetchApiJson(
             `${normSt}/station/v1/coins/${encodeURIComponent(cleanAddr)}?sat_hints=${encodeURIComponent(queryHints.join(","))}`,
+            {},
             10000
         );
 
@@ -2623,9 +2630,9 @@
             }
         }
 
-        nahCoins.sort((a, b) => (b.nah > a.nah ? 1 : (b.nah < a.nah ? -1 : Number(b.sats - a.sats))));
-        btcFeeCoins.sort((a, b) => (b.sats > a.sats ? 1 : (b.sats < a.sats ? -1 : 0)));
-        depositFeeCoins.sort((a, b) => (b.sats > a.sats ? 1 : (b.sats < a.sats ? -1 : 0)));
+        nahCoins.sort((a, b) => cmpBigDesc(a.nah, b.nah) || cmpBigDesc(a.sats, b.sats));
+        btcFeeCoins.sort((a, b) => cmpBigDesc(a.sats, b.sats));
+        depositFeeCoins.sort((a, b) => cmpBigDesc(a.sats, b.sats));
 
         return {
             address: cleanAddr,
@@ -2648,10 +2655,10 @@
 
         const uniqueTxids = Array.from(new Set(vaultInputs.map(v => v.txid)));
         const [addrData, ...txPairs] = await Promise.all([
-            fetchExternalJson(`${NAH_INDEXER_API}/address/${encodeURIComponent(cleanV)}`, 7000).catch(() => null),
+            fetchApiJson(`${NAH_INDEXER_API}/address/${encodeURIComponent(cleanV)}`, {}, 7000).catch(() => null),
             ...uniqueTxids.map(txid => Promise.all([
-                fetchExternalJson(`${MEMPOOL_REST_API}/tx/${txid}`, 7000).catch(() => null),
-                fetchExternalJson(`${NAH_INDEXER_API}/tx/${txid}`, 7000).catch(() => null)
+                fetchApiJson(`${MEMPOOL_REST_API}/tx/${txid}`, {}, 7000).catch(() => null),
+                fetchApiJson(`${NAH_INDEXER_API}/tx/${txid}`, {}, 7000).catch(() => null)
             ]))
         ]);
 
@@ -2710,9 +2717,7 @@
                 const o = matchIndexedOutput(nahTx.outputs, vin.vout);
                 if (o && (o.nah !== undefined || o.nah_amount !== undefined)) {
                     const parsedNah = parseNonNegBigInt(o.nah ?? o.nah_amount, MAX_NAH_SUPPLY);
-                    if (parsedNah !== null) {
-                        inNah = parsedNah;
-                    }
+                    if (parsedNah !== null) inNah = parsedNah;
                 }
             } else if (confirmedVaultNahMap && confirmedVaultNahMap.has(vin.outpoint)) {
                 inNah = confirmedVaultNahMap.get(vin.outpoint);
@@ -2742,14 +2747,14 @@
 
         const singles = cleanNahPool
             .filter(c => c.nah >= wantNah)
-            .sort((a, b) => (a.nah < b.nah ? -1 : (a.nah > b.nah ? 1 : Number(b.sats - a.sats))));
+            .sort((a, b) => cmpBigAsc(a.nah, b.nah) || cmpBigDesc(a.sats, b.sats));
         let pickedNah = [];
         let sumNah = 0n;
         if (singles.length > 0) {
             pickedNah = [singles[0]];
             sumNah = singles[0].nah;
         } else {
-            const desc = cleanNahPool.slice().sort((a, b) => (b.nah > a.nah ? 1 : (b.nah < a.nah ? -1 : Number(b.sats - a.sats))));
+            const desc = cleanNahPool.slice().sort((a, b) => cmpBigDesc(a.nah, b.nah) || cmpBigDesc(a.sats, b.sats));
             for (const c of desc) {
                 if (pickedNah.length >= 12) break;
                 pickedNah.push(c);
@@ -2795,7 +2800,7 @@
         const baseIn = pickedNah.length;
 
         if (!(totInSats >= reqCarrierSats + feeAt(baseIn, baseOutsWithChg) + MIN_BTC_CHANGE_SATS)) {
-            const asc = feePool.slice().sort((a, b) => (a.sats < b.sats ? -1 : (a.sats > b.sats ? 1 : 0)));
+            const asc = feePool.slice().sort((a, b) => cmpBigAsc(a.sats, b.sats));
             let matchedSingle = null;
             for (const sc of asc) {
                 if (sc.sats <= stepInputCost(baseIn, baseOutsWithChg)) continue;
@@ -2808,7 +2813,7 @@
                 pickedSats = [matchedSingle];
                 totInSats += matchedSingle.sats;
             } else if (!(totInSats >= reqCarrierSats + feeAt(baseIn, baseOutsNoChg))) {
-                const descS = feePool.slice().sort((a, b) => (b.sats > a.sats ? 1 : (b.sats < a.sats ? -1 : 0)));
+                const descS = feePool.slice().sort((a, b) => cmpBigDesc(a.sats, b.sats));
                 for (const sc of descS) {
                     if (pickedSats.length >= 4) break;
                     const curCount = baseIn + pickedSats.length;
@@ -2886,8 +2891,8 @@
         const digests = await computeTaprootKeypathSighashes(2, inputs, plan.outputs, 0);
         const sigs = await signTaprootDigestsBatch(digests, params.userAddress);
 
-        const serIns = inputs.map(i => concatBytes(hexToBytes(i.txid, 32).reverse(), writeU32LE(i.vout), new Uint8Array([0x00]), writeU32LE(i.sequence)));
-        const serOuts = plan.outputs.map(o => concatBytes(writeU64LE(o.value), encodeVarInt(o.scriptPubKey.length), o.scriptPubKey));
+        const serIns = inputs.map(i => concatBytes(encodeOutpointLE(i.txid, i.vout), new Uint8Array([0x00]), writeU32LE(i.sequence)));
+        const serOuts = plan.outputs.map(o => encodeTxOutLE(o.value, o.scriptPubKey));
         const serWits = sigs.map(s => concatBytes(new Uint8Array([0x01, s.length]), s));
 
         const baseRaw = concatBytes(writeU32LE(2), encodeVarInt(serIns.length), ...serIns, encodeVarInt(serOuts.length), ...serOuts, writeU32LE(0));
@@ -2930,7 +2935,7 @@
         const stFee = BigInt(Math.max(0, Math.floor(Number(stationFeeSats) || 0)));
         const extraInFee = BigInt(Math.ceil(58 * rate));
 
-        const asc = pool.slice().sort((a, b) => (a.sats < b.sats ? -1 : (a.sats > b.sats ? 1 : 0)));
+        const asc = pool.slice().sort((a, b) => cmpBigAsc(a.sats, b.sats));
         const req1 = EXTERNAL_CARRIER_SATS + stFee + baseMinerFee;
 
         for (const c of asc) {
@@ -2952,7 +2957,7 @@
             }
         }
 
-        const desc = pool.slice().sort((a, b) => (b.sats > a.sats ? 1 : (b.sats < a.sats ? -1 : 0)));
+        const desc = pool.slice().sort((a, b) => cmpBigDesc(a.sats, b.sats));
         const picked = [];
         let sumSats = 0n;
         for (const c of desc) {
@@ -3286,346 +3291,7 @@
         };
     }
 
-    // --- 10. ZERO-DEPENDENCY ISO/IEC 18004 SVG QR CODE GENERATOR (V1..V18, ECC LEVEL M = 15%) ---
-    const QR_V_SPECS_M = [
-        null,
-        [26, 10, 1, 16, 0, 0],
-        [44, 16, 1, 28, 0, 0],
-        [70, 26, 1, 44, 0, 0],
-        [100, 18, 2, 32, 0, 0],
-        [134, 24, 2, 43, 0, 0],
-        [172, 16, 4, 27, 0, 0],
-        [196, 18, 4, 31, 0, 0],
-        [242, 22, 2, 38, 2, 39],
-        [292, 22, 3, 36, 2, 37],
-        [346, 26, 4, 43, 1, 44],
-        [404, 30, 1, 50, 4, 51],
-        [466, 22, 6, 36, 2, 37],
-        [532, 22, 8, 37, 1, 38],
-        [581, 24, 4, 40, 5, 41],
-        [655, 24, 5, 41, 5, 42],
-        [733, 28, 7, 45, 3, 46],
-        [815, 28, 10, 46, 1, 47],
-        [901, 26, 9, 43, 4, 44]
-    ];
-
-    const QR_ALIGN_POS = [
-        null,
-        [],
-        [6, 18],
-        [6, 22],
-        [6, 26],
-        [6, 30],
-        [6, 34],
-        [6, 22, 38],
-        [6, 24, 42],
-        [6, 26, 46],
-        [6, 28, 50],
-        [6, 30, 54],
-        [6, 32, 58],
-        [6, 34, 62],
-        [6, 26, 46, 66],
-        [6, 26, 48, 70],
-        [6, 26, 50, 74],
-        [6, 30, 54, 78],
-        [6, 30, 56, 82]
-    ];
-
-    function qrGfMul(x, y) {
-        let z = 0;
-        for (let i = 7; i >= 0; i--) {
-            z = (z << 1) ^ ((z >> 7) * 0x11d);
-            z ^= ((y >> i) & 1) * x;
-        }
-        return z;
-    }
-
-    function qrRsDivisor(degree) {
-        const res = new Uint8Array(degree);
-        res[degree - 1] = 1;
-        let root = 1;
-        for (let i = 0; i < degree; i++) {
-            for (let j = 0; j < degree; j++) {
-                res[j] = qrGfMul(res[j], root);
-                if (j + 1 < degree) res[j] ^= res[j + 1];
-            }
-            root = qrGfMul(root, 0x02);
-        }
-        return res;
-    }
-
-    function qrRsRemainder(data, divisor) {
-        const res = new Uint8Array(divisor.length);
-        for (let i = 0; i < data.length; i++) {
-            const factor = data[i] ^ res[0];
-            res.copyWithin(0, 1);
-            res[divisor.length - 1] = 0;
-            for (let j = 0; j < divisor.length; j++) {
-                res[j] ^= qrGfMul(divisor[j], factor);
-            }
-        }
-        return res;
-    }
-
-    function qrMaskBit(mask, r, c) {
-        switch (mask) {
-            case 0: return ((r + c) % 2) === 0;
-            case 1: return (r % 2) === 0;
-            case 2: return (c % 3) === 0;
-            case 3: return ((r + c) % 3) === 0;
-            case 4: return ((Math.floor(r / 2) + Math.floor(c / 3)) % 2) === 0;
-            case 5: return (((r * c) % 2) + ((r * c) % 3)) === 0;
-            case 6: return ((((r * c) % 2) + ((r * c) % 3)) % 2) === 0;
-            case 7: return ((((r + c) % 2) + ((r * c) % 3)) % 2) === 0;
-            default: return false;
-        }
-    }
-
-    function qrPenaltyScore(grid, size) {
-        let score = 0;
-        for (let r = 0; r < size; r++) {
-            let runColor = grid[r][0], runLen = 1;
-            for (let c = 1; c < size; c++) {
-                if (grid[r][c] === runColor) {
-                    runLen++;
-                    if (runLen === 5) score += 3;
-                    else if (runLen > 5) score += 1;
-                } else {
-                    runColor = grid[r][c];
-                    runLen = 1;
-                }
-            }
-        }
-        for (let c = 0; c < size; c++) {
-            let runColor = grid[0][c], runLen = 1;
-            for (let r = 1; r < size; r++) {
-                if (grid[r][c] === runColor) {
-                    runLen++;
-                    if (runLen === 5) score += 3;
-                    else if (runLen > 5) score += 1;
-                } else {
-                    runColor = grid[r][c];
-                    runLen = 1;
-                }
-            }
-        }
-        let dark = 0;
-        for (let r = 0; r < size; r++) {
-            for (let c = 0; c < size; c++) {
-                const v = grid[r][c];
-                if (v) dark++;
-                if (r < size - 1 && c < size - 1 && v === grid[r][c + 1] && v === grid[r + 1][c] && v === grid[r + 1][c + 1]) {
-                    score += 3;
-                }
-            }
-        }
-        const total = size * size;
-        const k = Math.ceil(Math.abs(dark * 20 - total * 10) / total) - 1;
-        if (k > 0) score += k * 10;
-        return score;
-    }
-
-    function writeQrFormatBits(grid, isFunc, size, mask) {
-        const d = (0b00 << 3) | mask;
-        let rem = d << 10;
-        for (let i = 14; i >= 10; i--) {
-            if ((rem >> i) & 1) rem ^= (0x537 << (i - 10));
-        }
-        const bits = ((d << 10) | rem) ^ 0x5412;
-
-        const setF = (r, c, bit) => { grid[r][c] = bit; isFunc[r][c] = true; };
-        for (let i = 0; i <= 5; i++) setF(i, 8, (bits >>> i) & 1);
-        setF(7, 8, (bits >>> 6) & 1);
-        setF(8, 8, (bits >>> 7) & 1);
-        setF(8, 7, (bits >>> 8) & 1);
-        for (let i = 9; i < 15; i++) setF(8, 14 - i, (bits >>> i) & 1);
-
-        for (let i = 0; i < 8; i++) setF(8, size - 1 - i, (bits >>> i) & 1);
-        for (let i = 8; i < 15; i++) setF(size - 15 + i, 8, (bits >>> i) & 1);
-        setF(size - 8, 8, 1);
-    }
-
-    function encodeQrMatrix(text) {
-        const payload = utf8Bytes(String(text || ""));
-        let ver = 0;
-        for (let v = 1; v < QR_V_SPECS_M.length; v++) {
-            const sp = QR_V_SPECS_M[v];
-            const dataCap = sp[2] * sp[3] + sp[4] * sp[5];
-            const hdrBits = 4 + (v <= 9 ? 8 : 16);
-            if (hdrBits + payload.length * 8 <= dataCap * 8) {
-                ver = v;
-                break;
-            }
-        }
-        if (!ver) throw new Error("QR link is too long — shorten the order note");
-
-        const [totalCw, ecLen, g1Cnt, g1Data, g2Cnt, g2Data] = QR_V_SPECS_M[ver];
-        const totalDataCw = g1Cnt * g1Data + g2Cnt * g2Data;
-        const ccBits = ver <= 9 ? 8 : 16;
-
-        const bitBuf = [];
-        const pushBits = (val, len) => {
-            for (let i = len - 1; i >= 0; i--) bitBuf.push((val >>> i) & 1);
-        };
-        pushBits(0b0100, 4);
-        pushBits(payload.length, ccBits);
-        for (let i = 0; i < payload.length; i++) pushBits(payload[i], 8);
-        const capBits = totalDataCw * 8;
-        pushBits(0, Math.min(4, capBits - bitBuf.length));
-        while (bitBuf.length % 8 !== 0) bitBuf.push(0);
-
-        const dataCw = new Uint8Array(totalDataCw);
-        for (let i = 0; i < bitBuf.length / 8; i++) {
-            let b = 0;
-            for (let j = 0; j < 8; j++) b = (b << 1) | bitBuf[i * 8 + j];
-            dataCw[i] = b;
-        }
-        for (let i = bitBuf.length / 8, p = 0; i < totalDataCw; i++, p ^= 1) {
-            dataCw[i] = p === 0 ? 0xec : 0x11;
-        }
-
-        const rsDiv = qrRsDivisor(ecLen);
-        const blocksData = [];
-        const blocksEc = [];
-        let offset = 0;
-        for (let b = 0; b < g1Cnt + g2Cnt; b++) {
-            const bLen = b < g1Cnt ? g1Data : g2Data;
-            const slice = dataCw.slice(offset, offset + bLen);
-            offset += bLen;
-            blocksData.push(slice);
-            blocksEc.push(qrRsRemainder(slice, rsDiv));
-        }
-
-        const interleaved = new Uint8Array(totalCw);
-        let outIdx = 0;
-        const maxDataLen = Math.max(g1Data, g2Data);
-        for (let i = 0; i < maxDataLen; i++) {
-            for (let b = 0; b < blocksData.length; b++) {
-                if (i < blocksData[b].length) interleaved[outIdx++] = blocksData[b][i];
-            }
-        }
-        for (let i = 0; i < ecLen; i++) {
-            for (let b = 0; b < blocksEc.length; b++) {
-                interleaved[outIdx++] = blocksEc[b][i];
-            }
-        }
-
-        const size = 17 + 4 * ver;
-        const grid = Array.from({ length: size }, () => new Uint8Array(size));
-        const isFunc = Array.from({ length: size }, () => new Array(size).fill(false));
-        const setFunc = (r, c, dark) => {
-            if (r >= 0 && r < size && c >= 0 && c < size) {
-                grid[r][c] = dark ? 1 : 0;
-                isFunc[r][c] = true;
-            }
-        };
-
-        const drawFinder = (topR, leftC) => {
-            for (let dr = -1; dr <= 7; dr++) {
-                for (let dc = -1; dc <= 7; dc++) {
-                    const inOuter = dr >= 0 && dr <= 6 && dc >= 0 && dc <= 6;
-                    const onRing = dr === 0 || dr === 6 || dc === 0 || dc === 6;
-                    const inCore = dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4;
-                    setFunc(topR + dr, leftC + dc, inOuter && (onRing || inCore));
-                }
-            }
-        };
-        drawFinder(0, 0);
-        drawFinder(0, size - 7);
-        drawFinder(size - 7, 0);
-
-        for (let i = 8; i < size - 8; i++) {
-            setFunc(6, i, (i % 2) === 0);
-            setFunc(i, 6, (i % 2) === 0);
-        }
-
-        const align = QR_ALIGN_POS[ver];
-        for (let i = 0; i < align.length; i++) {
-            for (let j = 0; j < align.length; j++) {
-                if ((i === 0 && j === 0) || (i === 0 && j === align.length - 1) || (i === align.length - 1 && j === 0)) {
-                    continue;
-                }
-                const cr = align[i], cc = align[j];
-                for (let dr = -2; dr <= 2; dr++) {
-                    for (let dc = -2; dc <= 2; dc++) {
-                        setFunc(cr + dr, cc + dc, Math.max(Math.abs(dr), Math.abs(dc)) !== 1);
-                    }
-                }
-            }
-        }
-
-        writeQrFormatBits(grid, isFunc, size, 0);
-
-        if (ver >= 7) {
-            let rem = ver << 12;
-            for (let i = 17; i >= 12; i--) {
-                if ((rem >> i) & 1) rem ^= (0x1f25 << (i - 12));
-            }
-            const vBits = (ver << 12) | rem;
-            for (let i = 0; i < 18; i++) {
-                const bit = (vBits >>> i) & 1;
-                const a = size - 11 + (i % 3);
-                const b = Math.floor(i / 3);
-                setFunc(b, a, bit === 1);
-                setFunc(a, b, bit === 1);
-            }
-        }
-
-        let bitIdx = 0;
-        const totalBits = interleaved.length * 8;
-        let upward = true;
-        for (let right = size - 1; right >= 1; right -= 2) {
-            if (right === 6) right = 5;
-            for (let step = 0; step < size; step++) {
-                const r = upward ? (size - 1 - step) : step;
-                for (let dc = 0; dc < 2; dc++) {
-                    const c = right - dc;
-                    if (!isFunc[r][c]) {
-                        let dark = 0;
-                        if (bitIdx < totalBits) {
-                            dark = (interleaved[bitIdx >>> 3] >>> (7 - (bitIdx & 7))) & 1;
-                            bitIdx++;
-                        }
-                        grid[r][c] = dark;
-                    }
-                }
-            }
-            upward = !upward;
-        }
-
-        let bestMask = 0, bestScore = Infinity, bestGrid = null;
-        for (let m = 0; m < 8; m++) {
-            const cand = grid.map(row => new Uint8Array(row));
-            for (let r = 0; r < size; r++) {
-                for (let c = 0; c < size; c++) {
-                    if (!isFunc[r][c] && qrMaskBit(m, r, c)) cand[r][c] ^= 1;
-                }
-            }
-            writeQrFormatBits(cand, isFunc, size, m);
-            const sc = qrPenaltyScore(cand, size);
-            if (sc < bestScore) {
-                bestScore = sc;
-                bestMask = m;
-                bestGrid = cand;
-            }
-        }
-        return { size, grid: bestGrid, version: ver, mask: bestMask };
-    }
-
-    function generateQrSvg(text, quietModules = 4) {
-        const { size, grid } = encodeQrMatrix(text);
-        const q = Math.max(2, Math.floor(Number(quietModules) || 4));
-        const view = size + q * 2;
-        const paths = [];
-        for (let r = 0; r < size; r++) {
-            for (let c = 0; c < size; c++) {
-                if (grid[r][c]) paths.push(`M${c + q},${r + q}h1v1h-1z`);
-            }
-        }
-        return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${view} ${view}" shape-rendering="crispEdges" role="img" aria-label="nah payment QR"><rect width="100%" height="100%" fill="#ffffff"/><path d="${paths.join("")}" fill="#050a14"/></svg>`;
-    }
-
-    // --- 11. STARTUP MATHEMATICAL, NUMS BURN GUARD, POR COHERENCE, QR & RUNESTONE SELF-TEST ---
+    // --- 10. STARTUP MATHEMATICAL, NUMS BURN GUARD, POR COHERENCE, URI & RUNESTONE SELF-TEST ---
     let selfTestPassed = false;
 
     async function runSelfTest() {
@@ -3666,7 +3332,7 @@
             if (mat.address !== "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr") {
                 throw new Error("BIP-86 Taproot vector check failed");
             }
-            const msg32 = await sha256(utf8Bytes("nah_pay_v80_v28_selftest"));
+            const msg32 = await sha256(utf8Bytes("nah_pay_v80_v29_selftest"));
             const sig64 = await signSchnorrBip340(msg32, mat.tweakedPriv32);
             if (!(await verifySchnorrBip340(msg32, mat.outputKey32, sig64))) {
                 throw new Error("BIP-340 Schnorr verify self-test failed");
@@ -3677,7 +3343,6 @@
                 throw new Error("BIP-340 Schnorr negative self-test failed");
             }
 
-            // Verify wall-clock PoR freshness, stale replay rejection & por_seq sharding/rollback guard
             vaultPriv = bigIntTo32Bytes(7n);
             const [vx] = pointMulG(7n);
             const vaultAddr = encodeBech32mP2tr(bigIntTo32Bytes(vx), "bc");
@@ -3725,15 +3390,20 @@
             if (!webQr.startsWith("https://pay.nahkahmotors.com/#nah:") || /[!'()*]/.test(hashPart)) {
                 throw new Error("CommonMark-safe & clean root URL QR encoding self-test failed");
             }
-            const decWeb = decodeNahPaymentUri(webQr, "https://station.nahkahmotors.com", true);
+            const parsedLink = tryParseNahInput(webQr, "https://station.nahkahmotors.com", true);
             const decSchemeless = decodeNahPaymentUri(webQr.replace(/^https:\/\//i, ""), "https://station.nahkahmotors.com", true);
+            const plainAddrParse = tryParseNahInput(mat.address.toUpperCase(), "https://station.nahkahmotors.com", true);
             if (
-                decWeb.memo !== "Tea & Cake (Iced) = #1!" ||
-                decWeb.amount_nah_big !== 250000n ||
-                !decWeb.is_local_station ||
-                decSchemeless.amount_nah_big !== 250000n
+                !parsedLink.isUri ||
+                !parsedLink.decoded ||
+                parsedLink.decoded.memo !== "Tea & Cake (Iced) = #1!" ||
+                parsedLink.decoded.amount_nah_big !== 250000n ||
+                !parsedLink.decoded.is_local_station ||
+                decSchemeless.amount_nah_big !== 250000n ||
+                plainAddrParse.isUri ||
+                plainAddrParse.address !== mat.address
             ) {
-                throw new Error("Universal Web-Camera & scheme-less QR codec self-test failed");
+                throw new Error("Universal Web-Camera & scheme-less URI codec self-test failed");
             }
 
             const tierPick = selectFeeCoinsForWithdrawal({
@@ -3808,9 +3478,6 @@
                 vaultSpkHex: bytesToHex(vaultSpk),
                 userSpkHex: bytesToHex(userSpk)
             });
-
-            const qr1 = encodeQrMatrix(webQr);
-            if (!qr1 || qr1.size < 21) throw new Error("Level-M QR matrix self-test failed");
         } finally {
             zeroize(vecBytes, mat.tweakedPriv32, vaultPriv);
         }
@@ -3832,9 +3499,8 @@
         EXTERNAL_CARRIER_SATS,
         MIN_BTC_CHANGE_SATS,
         MIN_WITHDRAW_FEE_COIN_SATS,
+        HTTP_DEFAULT_TIMEOUT_MS,
         escapeHtml,
-        shortAddress,
-        formatAddressHighlight,
         formatReceiptMatchCode,
         truncateUtf8Str,
         parseLosslessJson,
@@ -3842,6 +3508,10 @@
         parseStrictNahAmount,
         parseNonNegBigInt,
         formatNahInt,
+        cmpBigAsc,
+        cmpBigDesc,
+        fetchApiJson,
+        postApiJson,
         extractNodeTipHeight,
         markSessionOutpointsSpent,
         clearSessionSpentOutpoints,
@@ -3860,6 +3530,7 @@
         encodeNahWebQrUrl,
         unwrapNahPaymentInput,
         decodeNahPaymentUri,
+        tryParseNahInput,
         isOfflineReady,
         ensureWordlistReady,
         matchBip39WordsByPrefix,
@@ -3880,7 +3551,6 @@
         verifyPorSeqCoherence,
         verifyIndependentVaultL1Nah,
         snapshotColdAddressBaseline,
-        snapshotUnconfirmedAddressTxids,
         detectColdAddressMempoolNah,
         fetchCrossVerifiedL1Coins,
         fetchWithdrawalVaultPrevouts,
@@ -3888,7 +3558,6 @@
         buildSignedPocketDepositTx,
         selectFeeCoinsForWithdrawal,
         verifyAndSignPreparedWithdrawal,
-        generateQrSvg,
         runSelfTest
     };
 
