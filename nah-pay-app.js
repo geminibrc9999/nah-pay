@@ -1,5 +1,5 @@
 // ============================================================================
-// NAH-PAY-APP.JS (v2.6): POCKET ZAP CONTROLLER & KEYLESS MERCHANT POS
+// NAH-PAY-APP.JS (v2.7): POCKET ZAP CONTROLLER & KEYLESS MERCHANT POS
 // Design Philosophy: Pure Whole-Number nah • Verify On-Chain • Strict CSP
 // ============================================================================
 
@@ -558,8 +558,7 @@
                 info.por_root,
                 info.station_pubkey_hex,
                 info.vault_address,
-                urlBind.bindUrl,
-                info.server_unix_time
+                urlBind.bindUrl
             )
             : { ok: false, reason: urlBind.reason };
 
@@ -583,8 +582,8 @@
         };
     }
 
-    // Station Gate: hard-blocks all actions on URL spoofing and hard-blocks new timechain Top-Ups on reserve issues,
-    // while keeping local Zap/Pay & Timechain Withdraw open for existing Pocket balances.
+    // Station Gate: blocks actions on URL spoofing and pauses new timechain Top-Ups on reserve issues,
+    // while keeping local Zap/Pay and Timechain Withdraw available for existing Pocket balances.
     function getPocketStationGate() {
         const C = core();
         if (!pocketStationInfo) {
@@ -1455,6 +1454,15 @@
             const balBig = C.parseNonNegBigInt(st.pocket_sync && st.pocket_sync.pocket_nahs, C.MAX_NAH_SUPPLY) ?? 0n;
             const maxSendBig = C.parseNonNegBigInt(st.pocket_bounds && st.pocket_bounds.max_spendable_send_nah, C.MAX_NAH_SUPPLY) ?? 0n;
 
+            const infoVault = String(info.vault_address || "").trim().toLowerCase();
+            const stateVault = String(st.vault_address || "").trim().toLowerCase();
+            const infoPk = String(info.station_pubkey_hex || "").trim().toLowerCase();
+            const statePk = String(st.station_pubkey_hex || "").trim().toLowerCase();
+            const crossConsistent = Boolean(
+                (!stateVault || stateVault === infoVault) &&
+                (!statePk || statePk === infoPk)
+            );
+
             let infoPorCheck, leafPorCheck;
             if (!urlBind.ok) {
                 infoPorCheck = { ok: false, reason: urlBind.reason };
@@ -1466,30 +1474,41 @@
                     leafCount: Number((st.por_proof && st.por_proof.por_leaf_count) || 0),
                     porSeq: Number((st.por_proof && st.por_proof.por_seq) || 1)
                 };
+            } else if (!crossConsistent) {
+                const mismatchReason = "Station /state reserve proof Vault or signing key does not match /info";
+                infoPorCheck = { ok: false, reason: mismatchReason };
+                leafPorCheck = {
+                    ok: false,
+                    reason: mismatchReason,
+                    liabilityNah: balBig,
+                    totalLiabilitiesNah: C.parseNonNegBigInt(st.por_proof && st.por_proof.por_total_liabilities_nah, C.MAX_NAH_SUPPLY) ?? 0n,
+                    leafCount: Number((st.por_proof && st.por_proof.por_leaf_count) || 0),
+                    porSeq: Number((st.por_proof && st.por_proof.por_seq) || 1)
+                };
             } else {
                 [infoPorCheck, leafPorCheck] = await Promise.all([
                     C.verifyPorRootEnvelope(
                         info.por_root,
                         info.station_pubkey_hex,
                         info.vault_address,
-                        urlBind.bindUrl,
-                        info.server_unix_time
+                        urlBind.bindUrl
                     ),
                     C.verifyPorMerkleSumProof(
                         st.por_proof,
                         addr,
-                        st.station_pubkey_hex,
-                        st.vault_address,
+                        info.station_pubkey_hex,
+                        info.vault_address,
                         balBig,
-                        urlBind.bindUrl,
-                        st.server_unix_time
+                        urlBind.bindUrl
                     )
                 ]);
             }
 
-            const reqLiabBig = leafPorCheck.ok
-                ? leafPorCheck.totalLiabilitiesNah
-                : (infoPorCheck.ok ? infoPorCheck.totalLiabilitiesNah : (C.parseNonNegBigInt(info.pocket_liabilities_nahs ?? 0, C.MAX_NAH_SUPPLY) ?? 0n));
+            const infoLiabBig = infoPorCheck.ok
+                ? infoPorCheck.totalLiabilitiesNah
+                : (C.parseNonNegBigInt(info.pocket_liabilities_nahs ?? 0, C.MAX_NAH_SUPPLY) ?? 0n);
+            const leafLiabBig = leafPorCheck.ok ? leafPorCheck.totalLiabilitiesNah : 0n;
+            const reqLiabBig = infoLiabBig > leafLiabBig ? infoLiabBig : leafLiabBig;
             const vaultStatus = await getVerifiedVaultStatus(info.vault_address, reqLiabBig, forceVaultRefresh);
 
             if (mySeq !== pocketSyncSeq || !isUnlockedFor(addr) || stUrl !== activePocketStationUrl) return;
@@ -1503,7 +1522,7 @@
             pocketServerOffsetSec = computeClockOffset(st.server_unix_time);
 
             const reportedVaultBig = C.parseNonNegBigInt(info.vault_nahs ?? 0, C.MAX_NAH_SUPPLY) ?? 0n;
-            if (urlBind.ok && infoPorCheck.ok && leafPorCheck.ok && vaultStatus.coversLiabilities && reportedVaultBig >= reqLiabBig && Boolean(info.proof_of_reserves_solvent)) {
+            if (urlBind.ok && crossConsistent && infoPorCheck.ok && leafPorCheck.ok && vaultStatus.coversLiabilities && reportedVaultBig >= reqLiabBig && Boolean(info.proof_of_reserves_solvent)) {
                 rememberVerifiedShop(stUrl);
             }
 
@@ -1521,7 +1540,7 @@
 
             renderPorVerificationStatus(leafPorCheck, infoPorCheck, vaultStatus, urlBind, st.por_proof);
             renderPendingActivity(st.pending_deposits || [], st.pending_withdrawals || []);
-            await renderVerifiedTransferHistory(st.recent_transfers || [], st.station_pubkey_hex, addr);
+            await renderVerifiedTransferHistory(st.recent_transfers || [], info.station_pubkey_hex || st.station_pubkey_hex, addr);
             renderCommunityZapCircle();
             refreshZapBoard(forceVaultRefresh).catch(() => {});
         } catch (err) {
@@ -1557,7 +1576,7 @@
 
         if (box) {
             const rootHex = (rawProof && rawProof.por_root_hex) || "";
-            const vAddr = (rawProof && rawProof.vault_address) || (pocketStationInfo && pocketStationInfo.vault_address) || "";
+            const vAddr = (pocketStationInfo && pocketStationInfo.vault_address) || (rawProof && rawProof.vault_address) || "";
             const timechainLine = (vaultStatus && vaultStatus.reachable && vaultStatus.confirmedVaultNah !== null)
                 ? `<div>• Direct Bitcoin Timechain Vault Check: <strong style="color:#34d399;">${C.formatNahInt(vaultStatus.confirmedVaultNah)} confirmed</strong>${vaultStatus.netPendingNah !== 0n ? ` (mempool net: ${vaultStatus.netPendingNah > 0n ? "+" : "-"}${C.formatNahInt(vaultStatus.netPendingNah < 0n ? -vaultStatus.netPendingNah : vaultStatus.netPendingNah)})` : ""}</div>`
                 : `<div>• Direct Bitcoin Timechain Vault Check: <span style="color:#f4a261;">Explorer offline — Station Reported ${C.formatNahInt(reportedVaultBig)}</span></div>`;
@@ -2464,6 +2483,8 @@
                 if (mx > 0n) {
                     amtInp.value = mx.toLocaleString("en-US");
                     triggerQuote(true);
+                } else if (quoteEl) {
+                    quoteEl.innerHTML = `<span style="color:#be123c;">⚠️ No 1-tap spendable balance right now (your Pocket balance is <strong>0 nahs</strong>).</span>`;
                 }
             };
         }
@@ -2574,7 +2595,7 @@
         const zeroBalHint = (curBal === 0n && floorBig > 1n)
             ? `
                 <div class="notice-box" style="margin:0 0 9px 0; font-size:11.5px;">
-                    💡 <strong>New Pocket Note:</strong> Your Pocket balance on this Station is currently <strong>0 nahs</strong>, so the first zap or top-up that opens it must be at least <strong>${C.formatNahInt(floorBig)}</strong> (once open, zaps start at <strong>${C.formatNahInt(minTapBig)}</strong>).
+                    💡 <strong>New Pocket Note:</strong> Your Pocket balance on this Station is currently <strong>0 nahs</strong>, so the first zap or top-up that opens it must be at least <strong>${C.formatNahInt(floorBig)}</strong> (once open, zaps start at <strong>${C.formatNahInt(minTapBig)}</strong>; keeping extra above ${C.formatNahInt(floorBig)} lets senders zap partial amounts without sweeping back to 0).
                     <div style="margin-top:5px;">
                         <button type="button" id="btn-prefill-open-recv" class="zap-mini-btn">⚡ PREFILL ${C.formatNahInt(floorBig)} OPENING AMOUNT</button>
                     </div>
@@ -2837,6 +2858,8 @@
                     if (capFit > 0n) {
                         amtInp.value = capFit.toLocaleString("en-US");
                         updatePreview(true);
+                    } else if (prevBox) {
+                        prevBox.innerHTML = `<span style="color:#be123c;">⚠️ No confirmed <strong>nah</strong> coins (3+ confs) available to top up from your <span class="inline-code">bc1p</span> address.</span>`;
                     }
                 };
             }
