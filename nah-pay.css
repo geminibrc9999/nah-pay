@@ -1,5 +1,5 @@
 /* ============================================================================
-   NAH-PAY.CSS (v2.4): 3D NEON SAPPHIRE, SIGNATURE ORANGE & ZAP-GOLD THEME
+   NAH-PAY.CSS (v2.5): 3D NEON SAPPHIRE, SIGNATURE ORANGE & ZAP-GOLD THEME
    Typography: IBM Plex Sans (UI) • IBM Plex Mono (Data) • Orbitron (Nameplate)
    ============================================================================ */
 
@@ -164,7 +164,7 @@ body {
     margin: 0;
 }
 
-/* --- 4-TAB ANALOG MECHANICAL SWITCH BANK --- */
+/* --- UNIFIED ORANGE 4-TAB ANALOG MECHANICAL SWITCH BANK --- */
 .tab-menu {
     width: 100%;
     display: grid;
@@ -175,9 +175,9 @@ body {
 
 .tab-btn {
     position: relative;
-    background: linear-gradient(180deg, #10244a 0%, #081329 100%);
-    color: #cbd5e1;
-    border: 1.5px solid #1e4282;
+    background: linear-gradient(180deg, #f59e0b 0%, #e76f51 100%);
+    color: #ffffff;
+    border: 1.5px solid #fde68a;
     border-radius: 13px;
     padding: 11.5px 5px;
     font-family: var(--font-ui);
@@ -188,34 +188,20 @@ body {
     text-transform: uppercase;
     text-align: center;
     line-height: 1.2;
+    text-shadow: 0 1px 1px rgba(124, 45, 18, 0.50);
     user-select: none;
     -webkit-user-select: none;
     -webkit-tap-highlight-color: transparent;
     box-shadow:
-        inset 0 1.5px 0 rgba(255, 255, 255, 0.16),
-        0 5px 0 #030a18,
-        0 8px 16px rgba(0, 0, 0, 0.45);
-    transition: transform 0.14s cubic-bezier(0.22, 1.25, 0.36, 1), box-shadow 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+        inset 0 1.5px 0 rgba(255, 255, 255, 0.42),
+        0 5px 0 var(--nah-orange-plinth),
+        0 8px 16px rgba(0, 0, 0, 0.42);
+    transition: transform 0.14s cubic-bezier(0.22, 1.25, 0.36, 1), box-shadow 0.14s ease, filter 0.12s ease;
 }
 
-.tab-btn:hover {
-    color: #ffffff;
-    border-color: rgba(0, 240, 255, 0.65);
+.tab-btn:hover:not(.active) {
+    filter: brightness(1.06);
     transform: translateY(-1px);
-}
-
-.tab-btn.zaps-highlight:not(.active) {
-    color: var(--zap-gold);
-    border-color: rgba(250, 218, 94, 0.68);
-}
-
-.tab-btn.pocket-highlight:not(.active) {
-    color: var(--nah-orange);
-    border-color: rgba(244, 162, 97, 0.78);
-    box-shadow:
-        inset 0 1.5px 0 rgba(244, 162, 97, 0.28),
-        0 5px 0 #03152d,
-        0 0 14px rgba(244, 162, 97, 0.18);
 }
 
 .tab-btn:active,
@@ -223,13 +209,11 @@ body {
     transition: transform 0.028s ease-out, box-shadow 0.028s ease-out;
     transform: translateY(4px);
     box-shadow:
-        inset 0 2px 5px rgba(0, 0, 0, 0.45),
-        0 1px 0 #030a18;
+        inset 0 2px 5px rgba(0, 0, 0, 0.35),
+        0 1px 0 var(--nah-orange-plinth);
 }
 
-.tab-btn.active,
-.tab-btn.pocket-highlight.active,
-.tab-btn.zaps-highlight.active {
+.tab-btn.active {
     background: linear-gradient(165deg, #134e9e 0%, #071f46 100%);
     color: #ffffff;
     border-color: var(--neon-cyan);
@@ -469,7 +453,111 @@ body {
     margin: 0;
 }
 
-/* --- 4-WAY ARCHITECTURE MATRIX, SCALING TABLE & ENV TUNING CARDS --- */
+.acquire-strip {
+    margin-top: 10px;
+    padding: 9px 11px;
+    background: #fff9ef;
+    border: 1.5px solid var(--nah-orange);
+    border-radius: 11px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink-primary);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.acquire-links {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    font-weight: 700;
+}
+
+.acquire-links a {
+    color: var(--cobalt);
+    text-decoration: underline;
+    white-space: nowrap;
+}
+
+.acquire-links a:hover {
+    color: var(--nah-orange-plinth);
+}
+
+/* --- SCALING TABLE, 4-WAY COMPARISON & ENV TUNING CARDS --- */
+.scale-table-wrap {
+    width: 100%;
+    border: 1.5px solid var(--cobalt);
+    border-radius: 13px;
+    overflow: hidden;
+    background: #ffffff;
+    margin: 9px 0;
+    box-shadow: 0 4px 0 #c7dbf7;
+}
+
+.scale-table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+}
+
+.scale-table th {
+    background: linear-gradient(180deg, #0e2c61 0%, #07193a 100%);
+    color: var(--neon-cyan);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.3px;
+    text-align: left;
+    padding: 9px 8px;
+}
+
+.scale-table td {
+    padding: 9px 8px;
+    border-top: 1px solid #dbeafe;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink-primary);
+    vertical-align: middle;
+    line-height: 1.38;
+    overflow-wrap: break-word;
+}
+
+.scale-table tr:nth-child(even) td {
+    background: #f8fbff;
+}
+
+.scale-table tr.scale-highlight td {
+    background: linear-gradient(90deg, #071329 0%, #0d234a 100%);
+    color: #ffffff;
+    border-top: 1.5px solid var(--nah-orange);
+    font-weight: 700;
+}
+
+.scale-rate {
+    font-family: var(--font-mono);
+    font-weight: 700;
+    font-size: 11.5px;
+    color: var(--cobalt);
+    font-variant-numeric: tabular-nums;
+}
+
+.scale-table tr.scale-highlight .scale-rate {
+    color: var(--zap-gold);
+}
+
+.scale-count {
+    font-family: var(--font-mono);
+    font-weight: 700;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+}
+
 .compare-stack {
     display: flex;
     flex-direction: column;
@@ -549,80 +637,6 @@ body {
     font-weight: 600;
 }
 
-.scale-table-wrap {
-    width: 100%;
-    border: 1.5px solid var(--cobalt);
-    border-radius: 13px;
-    overflow: hidden;
-    background: #ffffff;
-    margin: 9px 0;
-    box-shadow: 0 4px 0 #c7dbf7;
-}
-
-.scale-table {
-    width: 100%;
-    border-collapse: collapse;
-    table-layout: fixed;
-}
-
-.scale-table th {
-    background: linear-gradient(180deg, #0e2c61 0%, #07193a 100%);
-    color: var(--neon-cyan);
-    font-family: var(--font-mono);
-    font-size: 10px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.3px;
-    text-align: left;
-    padding: 9px 8px;
-}
-
-.scale-table td {
-    padding: 9px 8px;
-    border-top: 1px solid #dbeafe;
-    font-size: 11.5px;
-    font-weight: 500;
-    color: var(--ink-primary);
-    vertical-align: middle;
-    line-height: 1.38;
-    overflow-wrap: break-word;
-}
-
-.scale-table tr:nth-child(even) td {
-    background: #f8fbff;
-}
-
-.scale-table tr.scale-highlight td {
-    background: linear-gradient(90deg, #071329 0%, #0d234a 100%);
-    color: #ffffff;
-    border-top: 1.5px solid var(--nah-orange);
-    font-weight: 700;
-}
-
-.scale-rate {
-    font-family: var(--font-mono);
-    font-weight: 700;
-    font-size: 11px;
-    color: var(--cobalt);
-    font-variant-numeric: tabular-nums;
-}
-
-.scale-table tr.scale-highlight .scale-rate {
-    color: var(--zap-gold);
-}
-
-.scale-sub {
-    display: block;
-    font-size: 10.5px;
-    font-weight: 500;
-    color: var(--ink-muted);
-    margin-top: 1px;
-}
-
-.scale-table tr.scale-highlight .scale-sub {
-    color: var(--champagne);
-}
-
 /* Genesis Station #1 Default Rules & Self-Hoster .env Spec Stack */
 .spec-list,
 .env-spec-stack {
@@ -646,7 +660,7 @@ body {
 }
 
 .spec-row-key {
-    color: #cbd5e1;
+    color: #e2e8f0;
     font-weight: 600;
 }
 
@@ -698,7 +712,7 @@ body {
     margin: 0;
 }
 
-/* --- TYPOGRAPHY & CODE TOKENS --- */
+/* --- TYPOGRAPHY, DARK-CARD CONTRAST OVERRIDES & CODE TOKENS --- */
 .section-heading {
     font-size: 15.5px;
     font-weight: 700;
@@ -753,6 +767,27 @@ body {
 .inline-code.code-wrap {
     white-space: normal;
     overflow-wrap: anywhere;
+}
+
+/* High-Contrast Readability Inside Dark Surfaces */
+.card-dark .prose,
+.holo-core .prose,
+.tier-box.cold-tier .prose {
+    color: #dbeafe;
+}
+
+.card-dark .prose strong,
+.holo-core .prose strong,
+.tier-box.cold-tier .prose strong {
+    color: #ffffff;
+}
+
+.card-dark .inline-code,
+.holo-core .inline-code,
+.tier-box.cold-tier .inline-code {
+    background: rgba(11, 31, 68, 0.92);
+    color: var(--neon-cyan);
+    border-color: rgba(0, 240, 255, 0.45);
 }
 
 .uri-banner {
@@ -987,13 +1022,6 @@ body {
     grid-template-columns: 1fr 1fr;
     gap: 10px;
     margin-top: 9px;
-}
-
-.cta-grid-3 {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 8px;
-    margin-top: 10px;
 }
 
 /* --- STATION HUD, SAVED STATIONS CHIPS & 3-TILE TELEMETRY --- */
@@ -1657,7 +1685,6 @@ body {
     .tier-grid,
     .feature-trio,
     .cta-grid-2,
-    .cta-grid-3,
     .zap-peer-form {
         grid-template-columns: 1fr;
     }
