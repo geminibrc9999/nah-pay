@@ -1,5 +1,5 @@
 // ============================================================================
-// NAH-PAY-CORE.JS (v2.7): CONSTANT-STEP TAPROOT, V80 POR & TIMECHAIN ENGINE
+// NAH-PAY-CORE.JS (v2.8): CONSTANT-STEP TAPROOT, V80 POR & TIMECHAIN ENGINE
 // Design Philosophy: Pure-nah BigInt Precision • Zero-Keyboard • Zero-String RAM
 // Compatibility: BIP-86 (bc1p) & BIP-340 parity with nahkahmotors.com v27.0
 //                and v80 protocol parity with frozen nah-core v8.0.
@@ -46,6 +46,8 @@
     const MAX_MEMO_UTF8_BYTES = 64;
     const POR_MAX_PAST_AGE_SEC = 900n;
     const POR_MAX_FUTURE_SKEW_SEC = 300n;
+    const POR_MAX_ENDPOINT_SEQ_SPREAD = 500;
+    const POR_SEQ_JITTER_TOLERANCE = 2;
 
     const DEFAULT_WEB_PAY_URL = "https://pay.nahkahmotors.com/";
     const NAH_INDEXER_API = "https://api.nahkahmotors.com/api/v1";
@@ -88,6 +90,7 @@
     const TAG_PREFIX_CACHE = new Map();
     const VERIFIED_RECEIPT_CACHE = new Map();
     const SESSION_POR_ROOTS = new Map();
+    const SESSION_POR_SEQ_WATERMARK = new Map();
     const SESSION_SPENT_OUTPOINTS = new Map();
 
     function mod(a, m = P) {
@@ -876,7 +879,10 @@
                 base = DEFAULT_WEB_PAY_URL;
             }
         }
-        base = base.split("#")[0].split("?")[0];
+        base = base.split("#")[0].split("?")[0].replace(/\/index\.html?$/i, "/");
+        if (/^https?:\/\/[^/]+$/i.test(base)) {
+            base += "/";
+        }
         return `${base}#${nahUri}`;
     }
 
@@ -1284,6 +1290,7 @@
         lockSessionRamKey();
         setGuardState(0, 0);
         SESSION_POR_ROOTS.clear();
+        SESSION_POR_SEQ_WATERMARK.clear();
         try {
             localStorage.removeItem(VAULT_STORAGE_KEY);
             localStorage.removeItem(LEGACY_POR_WATERMARK_KEY);
@@ -1675,6 +1682,56 @@
         return h;
     }
 
+    // Guards against per-user por_seq sharding between /info and /state plus SQLite por_seq rollback
+    function verifyPorSeqCoherence({ stationPublicUrl = "", stationPubkeyHex = "", vaultAddress = "", infoPorSeq, statePorSeq = null }) {
+        try {
+            const normPubUrl = normalizeOptionalStationUrl(stationPublicUrl, true);
+            const stPkHex = String(stationPubkeyHex || "").trim().toLowerCase();
+            const cleanV = String(vaultAddress || "").trim().toLowerCase();
+            const infoSeq = Math.floor(Number(infoPorSeq || 0));
+            if (!stPkHex || !cleanV || !Number.isSafeInteger(infoSeq) || infoSeq < 1) {
+                return { ok: false, equivocation: false, reason: "Invalid Station reserve sequence number" };
+            }
+
+            let lowSeq = infoSeq;
+            let highSeq = infoSeq;
+            if (statePorSeq !== null && statePorSeq !== undefined) {
+                const stSeq = Math.floor(Number(statePorSeq || 0));
+                if (!Number.isSafeInteger(stSeq) || stSeq < 1) {
+                    return { ok: false, equivocation: false, reason: "Invalid Pocket reserve sequence number" };
+                }
+                if (Math.abs(stSeq - infoSeq) > POR_MAX_ENDPOINT_SEQ_SPREAD) {
+                    return {
+                        ok: false,
+                        equivocation: true,
+                        reason: `Security Alert: Station served divergent reserve sequences (#${infoSeq} on /info vs. #${stSeq} on /state)`
+                    };
+                }
+                lowSeq = Math.min(infoSeq, stSeq);
+                highSeq = Math.max(infoSeq, stSeq);
+            }
+
+            const key = `${normPubUrl}|${stPkHex}|${cleanV}`;
+            const prevHigh = SESSION_POR_SEQ_WATERMARK.get(key) || 0;
+            if (prevHigh > 0 && (lowSeq + POR_SEQ_JITTER_TOLERANCE) < prevHigh) {
+                return {
+                    ok: false,
+                    equivocation: true,
+                    reason: `Security Alert: Station reserve sequence rolled backward (#${lowSeq} < #${prevHigh})`
+                };
+            }
+            if (highSeq > prevHigh) {
+                if (SESSION_POR_SEQ_WATERMARK.size >= 64 && !SESSION_POR_SEQ_WATERMARK.has(key)) {
+                    SESSION_POR_SEQ_WATERMARK.delete(SESSION_POR_SEQ_WATERMARK.keys().next().value);
+                }
+                SESSION_POR_SEQ_WATERMARK.set(key, highSeq);
+            }
+            return { ok: true, equivocation: false, reason: "Verified" };
+        } catch (e) {
+            return { ok: false, equivocation: false, reason: e.message || "Reserve sequence check failed" };
+        }
+    }
+
     // Verifies dual-signed PoR root envelope strictly against the browser's wall clock (blocks unsigned server_unix_time replay)
     async function verifyPorRootEnvelope(porObj, stationPubkeyHex, vaultAddress, stationPublicUrl = "") {
         try {
@@ -1801,7 +1858,7 @@
                 };
             }
             if (liab > totLiab) return { ok: false, reason: "Leaf balance exceeds root liability sum" };
-            if (leafCnt == 1) {
+            if (leafCnt === 1) {
                 if ((liab > 0n && (steps.length !== 0 || liab !== totLiab)) || (liab === 0n && steps.length !== 1)) {
                     return { ok: false, reason: "Invalid single-leaf Merkle structure" };
                 }
@@ -1859,7 +1916,7 @@
         }
     }
 
-    // Single-Call Independent Bitcoin Timechain Vault Check
+    // Fail-Closed Independent Bitcoin Timechain Vault Check
     async function verifyIndependentVaultL1Nah(vaultAddress, requiredLiabilitiesBig = 0n) {
         const cleanV = String(vaultAddress || "").trim().toLowerCase();
         if (!isValidP2trAddress(cleanV)) {
@@ -1927,31 +1984,72 @@
                 netPendingNah: 0n,
                 mempoolAdjustedNah: null,
                 effectiveVaultNah: null,
-                coversLiabilities: true,
+                coversLiabilities: false,
                 confirmingCovers: false,
-                reason: "Bitcoin timechain explorer unreachable — Station Schnorr proofs verified locally"
+                reason: "Bitcoin timechain explorer temporarily unreachable — live on-chain Vault balance unverified"
             };
         }
     }
 
-    async function snapshotUnconfirmedAddressTxids(address) {
-        const set = new Set();
+    // Locks both confirmed & pre-existing mempool txids + synced block height for replay-proof POS polling
+    async function snapshotColdAddressBaseline(address) {
+        const knownTxids = new Set();
+        const unconfirmedTxids = new Set();
         const cleanA = String(address || "").trim().toLowerCase();
-        if (!isValidP2trAddress(cleanA)) return set;
+        if (!isValidP2trAddress(cleanA)) {
+            return { ok: false, syncedHeight: 0, knownTxids, unconfirmedTxids };
+        }
         try {
-            const data = await fetchExternalJson(`${NAH_INDEXER_API}/address/${encodeURIComponent(cleanA)}`, 5000);
-            const hist = (data && Array.isArray(data.history)) ? data.history : [];
-            for (const tx of hist) {
-                if (tx && (tx.confirmed === false || !tx.height || Number(tx.height) === 0) && isHexStr(tx.txid, 64)) {
-                    set.add(String(tx.txid).trim().toLowerCase());
+            const data = await fetchExternalJson(`${NAH_INDEXER_API}/address/${encodeURIComponent(cleanA)}`, 5500);
+            if (!data || typeof data !== "object" || !Array.isArray(data.history)) {
+                return { ok: false, syncedHeight: 0, knownTxids, unconfirmedTxids };
+            }
+            let syncedHeight = extractNodeTipHeight(data);
+            for (const tx of data.history) {
+                if (!tx || typeof tx !== "object" || !isHexStr(tx.txid, 64)) continue;
+                const txid = String(tx.txid).trim().toLowerCase();
+                const h = Math.floor(Number(tx.height || 0));
+                const isUnconf = (tx.confirmed === false || !tx.height || h <= 0);
+                if (isUnconf) {
+                    unconfirmedTxids.add(txid);
+                } else {
+                    knownTxids.add(txid);
+                    if (h > syncedHeight) syncedHeight = h;
                 }
             }
-        } catch (e) {}
-        return set;
+            if (syncedHeight <= Number(NAH_RUNE_BLOCK)) {
+                try {
+                    const st = await fetchExternalJson(`${NAH_INDEXER_API}/status`, 4000);
+                    syncedHeight = Math.max(syncedHeight, extractNodeTipHeight(st));
+                } catch (e) {}
+            }
+            return {
+                ok: syncedHeight > Number(NAH_RUNE_BLOCK),
+                syncedHeight,
+                knownTxids,
+                unconfirmedTxids
+            };
+        } catch (e) {
+            return { ok: false, syncedHeight: 0, knownTxids, unconfirmedTxids };
+        }
     }
 
-    // Single-Call 0-Conf Mempool Detection on Cold Register (Filters Internal Vault COLD_SWEEP)
-    async function detectColdAddressMempoolNah({ coldAddress, vaultAddress = "", exactAmountNah = 0n, minAmountNah = 1n, baselineTxids = null }) {
+    async function snapshotUnconfirmedAddressTxids(address) {
+        const base = await snapshotColdAddressBaseline(address);
+        return base.unconfirmedTxids;
+    }
+
+    // Detects 0-Conf Mempool & 1-Conf Upgraded Direct Timechain Customer Payments (Filters Internal Vault COLD_SWEEP)
+    async function detectColdAddressMempoolNah({
+        coldAddress,
+        vaultAddress = "",
+        exactAmountNah = 0n,
+        minAmountNah = 1n,
+        baseline = null,
+        baselineTxids = null,
+        watchedMempoolTxids = null,
+        paidTxids = null
+    }) {
         const cleanC = String(coldAddress || "").trim().toLowerCase();
         const cleanV = String(vaultAddress || "").trim().toLowerCase();
         if (!isValidP2trAddress(cleanC)) return null;
@@ -1960,14 +2058,43 @@
 
         try {
             const data = await fetchExternalJson(`${NAH_INDEXER_API}/address/${encodeURIComponent(cleanC)}`, 5500);
-            const hist = (data && Array.isArray(data.history)) ? data.history : [];
+            if (!data || typeof data !== "object" || !Array.isArray(data.history)) return null;
+            const hist = data.history;
+
+            // Lazy baseline initialization if explorer was temporarily unreachable when QR was displayed
+            if (baseline && typeof baseline === "object" && !baseline.ok) {
+                let syncH = extractNodeTipHeight(data);
+                for (const tx of hist) {
+                    if (!tx || typeof tx !== "object" || !isHexStr(tx.txid, 64)) continue;
+                    const txid = String(tx.txid).trim().toLowerCase();
+                    const h = Math.floor(Number(tx.height || 0));
+                    const isUnconf = (tx.confirmed === false || !tx.height || h <= 0);
+                    if (isUnconf) {
+                        baseline.unconfirmedTxids.add(txid);
+                    } else {
+                        baseline.knownTxids.add(txid);
+                        if (h > syncH) syncH = h;
+                    }
+                }
+                if (syncH <= Number(NAH_RUNE_BLOCK)) {
+                    try {
+                        const st = await fetchExternalJson(`${NAH_INDEXER_API}/status`, 4000);
+                        syncH = Math.max(syncH, extractNodeTipHeight(st));
+                    } catch (e) {}
+                }
+                if (syncH > Number(NAH_RUNE_BLOCK)) {
+                    baseline.syncedHeight = syncH;
+                    baseline.ok = true;
+                }
+                return null;
+            }
+
+            let unconfHit = null;
             for (const tx of hist) {
-                if (!tx || typeof tx !== "object") continue;
-                const isUnconf = (tx.confirmed === false || !tx.height || Number(tx.height) === 0);
-                if (!isUnconf || tx.type !== "RECEIVED") continue;
+                if (!tx || typeof tx !== "object" || tx.type !== "RECEIVED") continue;
                 const txid = String(tx.txid || "").trim().toLowerCase();
                 if (!isHexStr(txid, 64)) continue;
-                if (baselineTxids instanceof Set && baselineTxids.has(txid)) continue;
+                if (paidTxids instanceof Set && paidTxids.has(txid)) continue;
 
                 const cp = String(tx.counterparty || "").trim();
                 if (cleanV && cp && cp.toLowerCase() === cleanV) continue;
@@ -1976,12 +2103,51 @@
                 if (amt <= 0n) continue;
                 if (exactBig > 0n ? (amt !== exactBig) : (amt < floorBig)) continue;
 
-                return {
-                    txid,
-                    amountNahBig: amt,
-                    counterparty: cp
-                };
+                const h = Math.floor(Number(tx.height || 0));
+                const isUnconf = (tx.confirmed === false || !tx.height || h <= 0);
+
+                if (!isUnconf) {
+                    const wasWatched = (watchedMempoolTxids instanceof Set && watchedMempoolTxids.has(txid));
+                    const isPostBaselineBlock = Boolean(
+                        baseline &&
+                        baseline.ok &&
+                        baseline.syncedHeight > Number(NAH_RUNE_BLOCK) &&
+                        h > baseline.syncedHeight &&
+                        !(baseline.knownTxids instanceof Set && baseline.knownTxids.has(txid)) &&
+                        !(baseline.unconfirmedTxids instanceof Set && baseline.unconfirmedTxids.has(txid)) &&
+                        !(baselineTxids instanceof Set && baselineTxids.has(txid))
+                    );
+                    if (wasWatched || isPostBaselineBlock) {
+                        return {
+                            txid,
+                            amountNahBig: amt,
+                            counterparty: cp,
+                            confirmed: true,
+                            blockHeight: h
+                        };
+                    }
+                    continue;
+                }
+
+                const preExistingUnconf = Boolean(
+                    (baseline && baseline.unconfirmedTxids instanceof Set && baseline.unconfirmedTxids.has(txid)) ||
+                    (baseline && baseline.knownTxids instanceof Set && baseline.knownTxids.has(txid)) ||
+                    (baselineTxids instanceof Set && baselineTxids.has(txid))
+                );
+                if (preExistingUnconf) continue;
+                if (watchedMempoolTxids instanceof Set && watchedMempoolTxids.has(txid)) continue;
+
+                if (!unconfHit) {
+                    unconfHit = {
+                        txid,
+                        amountNahBig: amt,
+                        counterparty: cp,
+                        confirmed: false,
+                        blockHeight: 0
+                    };
+                }
             }
+            return unconfHit;
         } catch (e) {}
         return null;
     }
@@ -2222,7 +2388,7 @@
         };
     }
 
-    // Zero-Scan 2-of-2 Cross-Quorum Timechain Coin Hydration (Prioritizes >= 1,000-sat 3-Conf Fee Hints Largest-First)
+    // Zero-Scan 2-of-2 Cross-Quorum Timechain Coin Hydration (Steady 0..2 Conf Incoming nah & Largest-First >= 1k-sat Hints)
     async function fetchCrossVerifiedL1Coins(address, stationUrl) {
         const cleanAddr = String(address || "").trim().toLowerCase();
         if (!isValidP2trAddress(cleanAddr)) throw new Error("Invalid wallet bc1p address");
@@ -2285,16 +2451,18 @@
             };
         }
 
-        const unconfHistNahByTxid = new Map();
+        const pendingHistNahByTxid = new Map();
         if (Array.isArray(nahAddrData.history)) {
             for (const h of nahAddrData.history) {
-                if (!h || typeof h !== "object") continue;
-                const isUnconf = (h.confirmed === false || !h.height || Number(h.height) <= 0);
-                if (!isUnconf || h.type !== "RECEIVED") continue;
+                if (!h || typeof h !== "object" || h.type !== "RECEIVED") continue;
+                const hHeight = Math.floor(Number(h.height || 0));
+                const isUnconf = (h.confirmed === false || !h.height || hHeight <= 0);
+                const hConfs = (!isUnconf && hHeight >= 1 && hHeight <= effTip) ? (effTip - hHeight + 1) : 0;
+                if (!isUnconf && hConfs >= MIN_L1_CONFIRMATIONS) continue;
                 const txid = String(h.txid || "").trim().toLowerCase();
                 const amt = parseNonNegBigInt(h.amount ?? 0, MAX_NAH_SUPPLY) ?? 0n;
                 if (isHexStr(txid, 64) && amt > 0n) {
-                    unconfHistNahByTxid.set(txid, (unconfHistNahByTxid.get(txid) || 0n) + amt);
+                    pendingHistNahByTxid.set(txid, (pendingHistNahByTxid.get(txid) || 0n) + amt);
                 }
             }
         }
@@ -2309,17 +2477,13 @@
         const authoritativeNahList = !isPaginatedUtxoEnvelope(nahAddrData, nahAddrData.utxos.length);
 
         const hintCandidates = [];
-        const liveUnconfUtxoTxids = new Set();
         let fallbackHintOp = "";
         for (const u of rawBtcUtxos) {
             const norm = normalizeCoinItem(u);
             if (!norm || isSessionOutpointSpent(norm.outpoint)) continue;
             if (!fallbackHintOp) fallbackHintOp = norm.outpoint;
             const isConf = Boolean(u.status && u.status.confirmed);
-            if (!isConf) {
-                liveUnconfUtxoTxids.add(norm.txid);
-                continue;
-            }
+            if (!isConf) continue;
             if (indepNahMap.has(norm.outpoint) || norm.sats < MIN_WITHDRAW_FEE_COIN_SATS) continue;
             const bh = Math.floor(Number((u.status && u.status.block_height) || 0));
             const confs = (bh >= 1 && bh <= effTip) ? (effTip - bh + 1) : 0;
@@ -2366,6 +2530,7 @@
         const btcFeeCoins = [];
         const depositFeeCoins = [];
         const confirmingCoins = [];
+        const confirmingUtxoTxids = new Set();
         const countedConfirmingTxids = new Set();
         let confirmingUtxoNahTotal = 0n;
         let lockedNahCoinsCount = 0;
@@ -2380,6 +2545,7 @@
             const confs = (isConf && bh >= 1 && bh <= effTip) ? (effTip - bh + 1) : 0;
 
             if (!isConf || confs < MIN_L1_CONFIRMATIONS || bh > nahSyncedBlock) {
+                confirmingUtxoTxids.add(norm.txid);
                 const knownNah = indepNahMap.get(op) || 0n;
                 if (knownNah > 0n) {
                     confirmingUtxoNahTotal += knownNah;
@@ -2451,8 +2617,8 @@
         }
 
         let incomingConfirmingNah = confirmingUtxoNahTotal;
-        for (const [txid, amt] of unconfHistNahByTxid.entries()) {
-            if (!countedConfirmingTxids.has(txid) && liveUnconfUtxoTxids.has(txid)) {
+        for (const [txid, amt] of pendingHistNahByTxid.entries()) {
+            if (!countedConfirmingTxids.has(txid) && confirmingUtxoTxids.has(txid)) {
                 incomingConfirmingNah += amt;
             }
         }
@@ -2474,7 +2640,7 @@
         };
     }
 
-    // Parallelized Prevout Verifier for 2-Round Withdrawals (Tolerates Unconfirmed Depth-1..3 Internal Vault Splits)
+    // Parallelized Prevout Verifier for 2-Round Withdrawals (Authoritative inNah strictly from nah_core-indexed blocks)
     async function fetchWithdrawalVaultPrevouts(vaultInputs, vaultAddress) {
         const cleanV = String(vaultAddress || "").trim().toLowerCase();
         const vaultSpk = p2trAddressToSpk(cleanV);
@@ -2490,6 +2656,7 @@
         ]);
 
         let confirmedVaultNahMap = null;
+        const addrSyncedHeight = extractNodeTipHeight(addrData);
         if (addrData && Array.isArray(addrData.utxos) && !isPaginatedUtxoEnvelope(addrData, addrData.utxos.length)) {
             confirmedVaultNahMap = new Map();
             for (const u of addrData.utxos) {
@@ -2535,21 +2702,22 @@
             const mpConf = Boolean(mpTx && mpTx.status && mpTx.status.confirmed);
             const mpBh = Math.floor(Number((mpTx && mpTx.status && mpTx.status.block_height) || 0));
             const nahTxHeight = Math.floor(Number((nahTx && (nahTx.height ?? nahTx.block_height)) || 0));
-            const isConfirmedTx = Boolean((mpConf && mpBh >= 1) || (nahTx && nahTx.confirmed !== false && nahTxHeight >= 1));
-            const effBh = mpBh >= 1 ? mpBh : nahTxHeight;
+            const nahTxConfirmed = Boolean(nahTx && nahTx.confirmed !== false && nahTxHeight >= 1);
 
-            if (isConfirmedTx && effBh >= 1 && effBh < Number(NAH_RUNE_BLOCK)) {
+            if ((mpConf && mpBh >= 1 && mpBh < Number(NAH_RUNE_BLOCK)) || (nahTxConfirmed && nahTxHeight < Number(NAH_RUNE_BLOCK))) {
                 inNah = 0n;
-            } else if (nahTx && Array.isArray(nahTx.outputs)) {
+            } else if (nahTxConfirmed && Array.isArray(nahTx.outputs)) {
                 const o = matchIndexedOutput(nahTx.outputs, vin.vout);
                 if (o && (o.nah !== undefined || o.nah_amount !== undefined)) {
                     const parsedNah = parseNonNegBigInt(o.nah ?? o.nah_amount, MAX_NAH_SUPPLY);
-                    if (parsedNah !== null && (parsedNah > 0n || isConfirmedTx)) {
+                    if (parsedNah !== null) {
                         inNah = parsedNah;
                     }
                 }
-            } else if (mpConf && confirmedVaultNahMap) {
-                inNah = confirmedVaultNahMap.get(vin.outpoint) || 0n;
+            } else if (confirmedVaultNahMap && confirmedVaultNahMap.has(vin.outpoint)) {
+                inNah = confirmedVaultNahMap.get(vin.outpoint);
+            } else if (mpConf && mpBh >= Number(NAH_RUNE_BLOCK) && confirmedVaultNahMap && addrSyncedHeight >= mpBh) {
+                inNah = 0n;
             }
 
             outMap.set(vin.outpoint, { ...prev, nah: inNah });
@@ -3457,7 +3625,7 @@
         return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${view} ${view}" shape-rendering="crispEdges" role="img" aria-label="nah payment QR"><rect width="100%" height="100%" fill="#ffffff"/><path d="${paths.join("")}" fill="#050a14"/></svg>`;
     }
 
-    // --- 11. STARTUP MATHEMATICAL, NUMS BURN GUARD, POR WALL-CLOCK, QR & RUNESTONE SELF-TEST ---
+    // --- 11. STARTUP MATHEMATICAL, NUMS BURN GUARD, POR COHERENCE, QR & RUNESTONE SELF-TEST ---
     let selfTestPassed = false;
 
     async function runSelfTest() {
@@ -3498,7 +3666,7 @@
             if (mat.address !== "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr") {
                 throw new Error("BIP-86 Taproot vector check failed");
             }
-            const msg32 = await sha256(utf8Bytes("nah_pay_v80_v27_selftest"));
+            const msg32 = await sha256(utf8Bytes("nah_pay_v80_v28_selftest"));
             const sig64 = await signSchnorrBip340(msg32, mat.tweakedPriv32);
             if (!(await verifySchnorrBip340(msg32, mat.outputKey32, sig64))) {
                 throw new Error("BIP-340 Schnorr verify self-test failed");
@@ -3509,7 +3677,7 @@
                 throw new Error("BIP-340 Schnorr negative self-test failed");
             }
 
-            // Verify wall-clock PoR freshness & stale replay rejection
+            // Verify wall-clock PoR freshness, stale replay rejection & por_seq sharding/rollback guard
             vaultPriv = bigIntTo32Bytes(7n);
             const [vx] = pointMulG(7n);
             const vaultAddr = encodeBech32mP2tr(bigIntTo32Bytes(vx), "bc");
@@ -3523,7 +3691,7 @@
             const freshRootDigest = await taggedHash(POR_ROOT_DOMAIN_TAG, utf8Bytes(formatProtocolTranscript("por_root", vaultAddr, freshEmptyHex, "0", "0", String(nowSec))));
             const freshBindDigest = await taggedHash(VAULT_BIND_DOMAIN_TAG, utf8Bytes(formatProtocolTranscript("vault_bind", testStUrl, stPkHex, vaultAddr, freshEmptyHex, String(nowSec))));
             const freshPor = {
-                por_seq: 1,
+                por_seq: 20,
                 vault_address: vaultAddr,
                 por_root_hex: freshEmptyHex,
                 por_total_liabilities_nah: 0,
@@ -3536,9 +3704,15 @@
             const staleTs = nowSec - 1800;
             const staleEmptyHex = bytesToHex(await taggedHash(POR_ROOT_DOMAIN_TAG, utf8Bytes(`${PROTOCOL_TAG_V}|EMPTY|${vaultAddr}|${staleTs}`)));
             const staleCheck = await verifyPorRootEnvelope({ ...freshPor, por_root_hex: staleEmptyHex, por_root_ts: staleTs }, stPkHex, vaultAddr, testStUrl);
-            SESSION_POR_ROOTS.delete(`${testStUrl}|${stPkHex}|${vaultAddr}|1`);
-            if (!porOk.ok || staleCheck.ok) {
-                throw new Error("Wall-clock PoR freshness & replay guard self-test failed");
+
+            const seqCoherent = verifyPorSeqCoherence({ stationPublicUrl: testStUrl, stationPubkeyHex: stPkHex, vaultAddress: vaultAddr, infoPorSeq: 20, statePorSeq: 21 });
+            const seqShard = verifyPorSeqCoherence({ stationPublicUrl: testStUrl, stationPubkeyHex: stPkHex, vaultAddress: vaultAddr, infoPorSeq: 20, statePorSeq: 10020 });
+            const seqRollback = verifyPorSeqCoherence({ stationPublicUrl: testStUrl, stationPubkeyHex: stPkHex, vaultAddress: vaultAddr, infoPorSeq: 5, statePorSeq: 5 });
+
+            SESSION_POR_ROOTS.delete(`${testStUrl}|${stPkHex}|${vaultAddr}|20`);
+            SESSION_POR_SEQ_WATERMARK.delete(`${testStUrl}|${stPkHex}|${vaultAddr}`);
+            if (!porOk.ok || staleCheck.ok || !seqCoherent.ok || seqShard.ok || seqRollback.ok) {
+                throw new Error("Wall-clock PoR freshness & sequence coherence self-test failed");
             }
 
             const webQr = encodeNahWebQrUrl({
@@ -3546,10 +3720,10 @@
                 amountNah: 250000n,
                 stationUrl: "https://station.nahkahmotors.com",
                 memo: "Tea & Cake (Iced) = #1!"
-            }, DEFAULT_WEB_PAY_URL);
+            }, "https://pay.nahkahmotors.com/index.html");
             const hashPart = webQr.split("#")[1] || "";
-            if (/[!'()*]/.test(hashPart)) {
-                throw new Error("CommonMark-safe URI encoding self-test failed");
+            if (!webQr.startsWith("https://pay.nahkahmotors.com/#nah:") || /[!'()*]/.test(hashPart)) {
+                throw new Error("CommonMark-safe & clean root URL QR encoding self-test failed");
             }
             const decWeb = decodeNahPaymentUri(webQr, "https://station.nahkahmotors.com", true);
             const decSchemeless = decodeNahPaymentUri(webQr.replace(/^https:\/\//i, ""), "https://station.nahkahmotors.com", true);
@@ -3703,7 +3877,9 @@
         verifyPaymentReceipt,
         verifyPorRootEnvelope,
         verifyPorMerkleSumProof,
+        verifyPorSeqCoherence,
         verifyIndependentVaultL1Nah,
+        snapshotColdAddressBaseline,
         snapshotUnconfirmedAddressTxids,
         detectColdAddressMempoolNah,
         fetchCrossVerifiedL1Coins,
