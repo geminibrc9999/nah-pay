@@ -1,5 +1,5 @@
 /* ============================================================================
-   NAH-PAY.CSS (v2.6): 3D NEON SAPPHIRE, SIGNATURE ORANGE & ZAP-GOLD THEME
+   NAH-PAY.CSS (v2.7): 3D NEON SAPPHIRE, SIGNATURE ORANGE & ZAP-GOLD THEME
    Typography: IBM Plex Sans (UI) • IBM Plex Mono (Data) • Orbitron (Nameplate)
    ============================================================================ */
 
@@ -157,11 +157,24 @@ body {
 
 .slogan {
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: 11.5px;
     font-weight: 600;
-    color: var(--champagne);
-    letter-spacing: 0.25px;
-    margin: 0;
+    color: #f1f5f9;
+    letter-spacing: 0.15px;
+    line-height: 1.45;
+    margin: 2px 0 0 0;
+    text-wrap: balance;
+}
+
+.slogan-cyan {
+    color: var(--neon-cyan);
+    font-weight: 700;
+    text-shadow: 0 0 12px rgba(0, 240, 255, 0.35);
+}
+
+.slogan-gold {
+    color: var(--zap-gold);
+    font-weight: 700;
 }
 
 /* --- UNIFIED ORANGE 4-TAB ANALOG MECHANICAL SWITCH BANK --- */
@@ -1679,6 +1692,9 @@ body {
     }
     .title {
         font-size: 24px;
+    }
+    .slogan {
+        font-size: 11px;
     }
     .tab-menu {
         grid-template-columns: repeat(2, 1fr);
