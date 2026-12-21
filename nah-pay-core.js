@@ -1,5 +1,5 @@
 // ============================================================================
-// NAH-PAY-CORE.JS (v2.5): CONSTANT-STEP TAPROOT, V80 POR & TIMECHAIN ENGINE
+// NAH-PAY-CORE.JS (v2.6): CONSTANT-STEP TAPROOT, V80 POR & TIMECHAIN ENGINE
 // Design Philosophy: Pure-nah BigInt Precision • Zero-Keyboard • Zero-String RAM
 // Compatibility: BIP-86 (bc1p) & BIP-340 parity with nahkahmotors.com v27.0
 //                and v80 protocol parity with frozen nah-core v8.0.
@@ -30,7 +30,7 @@
 
     const OFFICIAL_BIP39_SHA256 = "2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda";
 
-    // NAH•SOVEREIGN•DIAMOND (946855:118) & v8.0 Protocol Constants
+    // NAH•SOVEREIGN•DIAMOND & v8.0 Protocol Constants
     const PROTOCOL_TAG_V = "v80";
     const NAH_RUNE_BLOCK = 946855n;
     const NAH_RUNE_TX = 118n;
@@ -318,6 +318,13 @@
             used += byteLen;
         }
         return out;
+    }
+
+    // Escapes RFC 3986 sub-delims [!'()*] so #nah: links paste cleanly inside CommonMark / Stacker News [label](url) links
+    function encodeUriParamSafe(str) {
+        return encodeURIComponent(String(str || "")).replace(/[!'()*]/g, ch =>
+            "%" + ch.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")
+        );
     }
 
     function zeroize(...buffers) {
@@ -710,7 +717,7 @@
         }
         let cleanPath = (parsed.pathname || "").replace(/\/+$/, "");
         if (cleanPath.split("/").includes("..")) throw new Error("Invalid Station URL path");
-        if (cleanPath.endsWith("/station/v1")) cleanPath = cleanPath.slice(0, -11);
+        cleanPath = cleanPath.replace(/\/(?:station\/v1(?:\/(?:info|healthz))?|info|healthz)$/i, "");
         const defPort = scheme === "https" ? "443" : "80";
         const portPart = (parsed.port && parsed.port !== defPort) ? `:${parsed.port}` : "";
         return `${scheme}://${host}${portPart}${cleanPath}`;
@@ -794,19 +801,19 @@
         }
         if (stationUrl) {
             const normSt = normalizeStationUrl(stationUrl, true);
-            params.push("station=" + encodeURIComponent(normSt));
+            params.push("station=" + encodeUriParamSafe(normSt));
         }
         if (rail) {
-            params.push("rail=" + encodeURIComponent(String(rail).trim().toUpperCase().slice(0, 32)));
+            params.push("rail=" + encodeUriParamSafe(String(rail).trim().toUpperCase().slice(0, 32)));
         }
         const cleanMemo = truncateUtf8Str(String(memo || "").trim(), MAX_MEMO_UTF8_BYTES);
         if (cleanMemo) {
-            params.push("memo=" + encodeURIComponent(cleanMemo));
+            params.push("memo=" + encodeUriParamSafe(cleanMemo));
         }
         return "nah:" + cleanRecip + (params.length ? "?" + params.join("&") : "");
     }
 
-    // Unwraps https://.../#nah:... or ?uri=nah:... without double-decoding %26 / %3D inside query values
+    // Unwraps https://.../#nah:..., scheme-less domain/#nah:..., or ?uri=nah:... without double-decoding %26 / %3D inside query values
     function unwrapNahPaymentInput(rawInput) {
         let s = String(rawInput || "").trim();
         if (!s || s.length > 1400) return "";
@@ -818,20 +825,32 @@
             return val;
         };
 
+        const extractFromUrlObj = (parsed) => {
+            const rawHash = parsed.hash ? parsed.hash.slice(1).trim() : "";
+            const unHash = decodeOuterIfPercentEncoded(rawHash);
+            if (/^(nah:|bitcoin:|bc1p)/i.test(unHash)) {
+                return unHash;
+            }
+            const qp = parsed.searchParams.get("uri") || parsed.searchParams.get("qr") || parsed.searchParams.get("nah") || "";
+            if (qp && /^(nah:|bitcoin:|bc1p)/i.test(qp.trim())) {
+                return qp.trim();
+            }
+            return "";
+        };
+
         if (/^https?:\/\//i.test(s)) {
             try {
-                const parsed = new URL(s);
-                const rawHash = parsed.hash ? parsed.hash.slice(1).trim() : "";
-                const unHash = decodeOuterIfPercentEncoded(rawHash);
-                if (/^(nah:|bitcoin:|bc1p)/i.test(unHash)) {
-                    return unHash;
-                }
-                const qp = parsed.searchParams.get("uri") || parsed.searchParams.get("qr") || parsed.searchParams.get("nah") || "";
-                if (qp && /^(nah:|bitcoin:|bc1p)/i.test(qp.trim())) {
-                    return qp.trim();
-                }
+                const hit = extractFromUrlObj(new URL(s));
+                if (hit) return hit;
             } catch (e) {}
             return s;
+        }
+
+        if (/^(?:[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+|localhost|127\.0\.0\.1|\[::1\])(?::\d+)?[/?#]/i.test(s)) {
+            try {
+                const hit = extractFromUrlObj(new URL("https://" + s));
+                if (hit) return hit;
+            } catch (e) {}
         }
 
         if (s.startsWith("#")) {
@@ -1870,7 +1889,6 @@
                 }
             }
 
-            const syncedBlock = extractNodeTipHeight(data);
             const rawAdjusted = confirmedNah + netPendingNah;
             const mempoolAdjusted = rawAdjusted >= 0n ? rawAdjusted : 0n;
             const effectiveVaultNah = mempoolAdjusted < confirmedNah ? mempoolAdjusted : confirmedNah;
@@ -1892,7 +1910,6 @@
                 netPendingNah,
                 mempoolAdjustedNah: mempoolAdjusted,
                 effectiveVaultNah,
-                syncedBlock,
                 coversLiabilities: covers,
                 confirmingCovers,
                 reason
@@ -1904,7 +1921,6 @@
                 netPendingNah: 0n,
                 mempoolAdjustedNah: null,
                 effectiveVaultNah: null,
-                syncedBlock: 0,
                 coversLiabilities: true,
                 confirmingCovers: false,
                 reason: "Bitcoin timechain explorer unreachable — Station Schnorr proofs verified locally"
@@ -2200,7 +2216,7 @@
         };
     }
 
-    // Zero-Scan 2-of-2 Cross-Quorum Timechain Coin Hydration (Always Passes ?sat_hints= to Avoid Sovereign scantxoutset Locks)
+    // Zero-Scan 2-of-2 Cross-Quorum Timechain Coin Hydration (Prioritizes >= 1,000-sat 3-Conf Fee Hints Largest-First)
     async function fetchCrossVerifiedL1Coins(address, stationUrl) {
         const cleanAddr = String(address || "").trim().toLowerCase();
         if (!isValidP2trAddress(cleanAddr)) throw new Error("Invalid wallet bc1p address");
@@ -2222,12 +2238,15 @@
                     .map(normalizeCoinItem)
                     .filter(c => c && !isSessionOutpointSpent(c.outpoint));
                 const btcList = normList(loopCoins.btc_fee_coins);
+                const confList = normList(loopCoins.confirming_coins);
+                const confNahSum = confList.reduce((acc, c) => acc + c.nah, 0n);
                 return {
                     ...loopCoins,
                     nah_coins: normList(loopCoins.nah_coins),
                     btc_fee_coins: btcList,
                     deposit_btc_fee_coins: btcList,
-                    confirming_coins: normList(loopCoins.confirming_coins),
+                    confirming_coins: confList,
+                    incoming_confirming_nah: confNahSum,
                     locked_nah_coins_count: 0,
                     locked_nah_total: 0n
                 };
@@ -2242,9 +2261,25 @@
         const nahSyncedBlock = Math.max(extractNodeTipHeight(nahStatusData), extractNodeTipHeight(nahAddrData));
         const cleanBtcTip = extractNodeTipHeight(btcTip);
         if (nahSyncedBlock <= Number(NAH_RUNE_BLOCK) || cleanBtcTip <= Number(NAH_RUNE_BLOCK)) {
-            throw new Error("Bitcoin timechain or nah-core indexer block height is unavailable.");
+            throw new Error("Bitcoin timechain or nah-core indexer sync status is temporarily unavailable.");
         }
         const effTip = Math.min(nahSyncedBlock, cleanBtcTip);
+
+        const unconfHistNahByTxid = new Map();
+        if (Array.isArray(nahAddrData.history)) {
+            for (const h of nahAddrData.history) {
+                if (!h || typeof h !== "object") continue;
+                const isUnconf = (h.confirmed === false || !h.height || Number(h.height) <= 0);
+                if (!isUnconf || h.type !== "RECEIVED") continue;
+                const txid = String(h.txid || "").trim().toLowerCase();
+                const amt = parseNonNegBigInt(h.amount ?? 0, MAX_NAH_SUPPLY) ?? 0n;
+                if (isHexStr(txid, 64) && amt > 0n) {
+                    unconfHistNahByTxid.set(txid, (unconfHistNahByTxid.get(txid) || 0n) + amt);
+                }
+            }
+        }
+        let unconfHistTotal = 0n;
+        for (const amt of unconfHistNahByTxid.values()) unconfHistTotal += amt;
 
         if (rawBtcUtxos.length === 0) {
             return {
@@ -2254,6 +2289,7 @@
                 btc_fee_coins: [],
                 deposit_btc_fee_coins: [],
                 confirming_coins: [],
+                incoming_confirming_nah: unconfHistTotal,
                 locked_nah_coins_count: 0,
                 locked_nah_total: 0n
             };
@@ -2274,11 +2310,15 @@
             const norm = normalizeCoinItem(u);
             if (!norm || isSessionOutpointSpent(norm.outpoint)) continue;
             if (!fallbackHintOp) fallbackHintOp = norm.outpoint;
-            if (indepNahMap.has(norm.outpoint) || norm.sats < INTERNAL_CARRIER_SATS) continue;
+            if (indepNahMap.has(norm.outpoint) || norm.sats < MIN_WITHDRAW_FEE_COIN_SATS) continue;
             const isConf = Boolean(u.status && u.status.confirmed);
-            hintCandidates.push({ outpoint: norm.outpoint, sats: norm.sats, confirmed: isConf ? 1 : 0 });
+            const bh = Math.floor(Number((u.status && u.status.block_height) || 0));
+            const confs = (isConf && bh >= 1 && bh <= effTip) ? (effTip - bh + 1) : 0;
+            if (isConf && confs >= MIN_L1_CONFIRMATIONS && bh <= nahSyncedBlock) {
+                hintCandidates.push({ outpoint: norm.outpoint, sats: norm.sats });
+            }
         }
-        hintCandidates.sort((a, b) => (b.confirmed !== a.confirmed ? (b.confirmed - a.confirmed) : (b.sats > a.sats ? 1 : (b.sats < a.sats ? -1 : 0))));
+        hintCandidates.sort((a, b) => (b.sats > a.sats ? 1 : (b.sats < a.sats ? -1 : 0)));
         const satHints = hintCandidates.slice(0, 32).map(c => c.outpoint);
         const queryHints = satHints.length > 0 ? satHints : (fallbackHintOp ? [fallbackHintOp] : []);
 
@@ -2290,6 +2330,7 @@
                 btc_fee_coins: [],
                 deposit_btc_fee_coins: [],
                 confirming_coins: [],
+                incoming_confirming_nah: unconfHistTotal,
                 locked_nah_coins_count: 0,
                 locked_nah_total: 0n
             };
@@ -2316,6 +2357,8 @@
         const btcFeeCoins = [];
         const depositFeeCoins = [];
         const confirmingCoins = [];
+        const countedConfirmingTxids = new Set();
+        let confirmingUtxoNahTotal = 0n;
         let lockedNahCoinsCount = 0;
         let lockedNahTotal = 0n;
 
@@ -2329,6 +2372,10 @@
 
             if (!isConf || confs < MIN_L1_CONFIRMATIONS || bh > nahSyncedBlock) {
                 const knownNah = indepNahMap.get(op) || 0n;
+                if (knownNah > 0n) {
+                    confirmingUtxoNahTotal += knownNah;
+                    countedConfirmingTxids.add(norm.txid);
+                }
                 confirmingCoins.push({
                     outpoint: op,
                     txid: norm.txid,
@@ -2394,6 +2441,13 @@
             }
         }
 
+        let incomingConfirmingNah = confirmingUtxoNahTotal;
+        for (const [txid, amt] of unconfHistNahByTxid.entries()) {
+            if (!countedConfirmingTxids.has(txid)) {
+                incomingConfirmingNah += amt;
+            }
+        }
+
         nahCoins.sort((a, b) => (b.nah > a.nah ? 1 : (b.nah < a.nah ? -1 : Number(b.sats - a.sats))));
         btcFeeCoins.sort((a, b) => (b.sats > a.sats ? 1 : (b.sats < a.sats ? -1 : 0)));
         depositFeeCoins.sort((a, b) => (b.sats > a.sats ? 1 : (b.sats < a.sats ? -1 : 0)));
@@ -2405,6 +2459,7 @@
             btc_fee_coins: btcFeeCoins,
             deposit_btc_fee_coins: depositFeeCoins,
             confirming_coins: confirmingCoins,
+            incoming_confirming_nah: incomingConfirmingNah,
             locked_nah_coins_count: lockedNahCoinsCount,
             locked_nah_total: lockedNahTotal
         };
@@ -2626,7 +2681,7 @@
         const shortfall = Number((reqCarrierSats + BigInt(Math.ceil(estimateTaprootVsize(totalInputs + 1, baseOutsNoChg) * rate))) - totInSats);
         return {
             ok: false,
-            reason: `Need ~${Math.max(1000, shortfall).toLocaleString("en-US")} confirmed plain Bitcoin fee sats on your Bitcoin address to cover the top-up miner fee.`
+            reason: `Need ~${Math.max(1000, shortfall).toLocaleString("en-US")} confirmed plain Bitcoin fee sats on your Pocket bc1p address above to cover the top-up miner fee.`
         };
     }
 
@@ -2677,7 +2732,10 @@
             .map(normalizeCoinItem)
             .filter(c => c && !isSessionOutpointSpent(c.outpoint) && c.nah === 0n && c.sats >= MIN_WITHDRAW_FEE_COIN_SATS);
         if (!pool.length) {
-            return { ok: false, reason: "No confirmed plain Bitcoin fee coins (1,000+ sats, 3+ confirmations) found." };
+            return {
+                ok: false,
+                reason: "No confirmed plain Bitcoin fee coin (1,000+ sats, 3+ confirmations) found on your Pocket bc1p address — send a small BTC fee balance (e.g. 5,000–10,000 sats) to your bc1p address above, wait 3 confirmations, and tap ↻ SYNC."
+            };
         }
 
         const rate = Math.max(0.1, Number(feerateSatVb) || 1.5);
@@ -2737,7 +2795,10 @@
                 }
             }
         }
-        return { ok: false, reason: "Confirmed Bitcoin fee coins do not have enough sats to cover the Bitcoin timechain withdrawal fee." };
+        return {
+            ok: false,
+            reason: "Confirmed Bitcoin fee coins on your Pocket bc1p address do not have enough sats to cover the withdrawal miner fee — send a small BTC fee top-up (e.g. 5,000–10,000 sats) to your bc1p address above."
+        };
     }
 
     // Slot-by-Slot Output, Satoshi & Tag-0 Runestone Verifier
@@ -3407,7 +3468,8 @@
         }
         if (
             coerceStationInputUrl("station.nahkahmotors.com") !== "https://station.nahkahmotors.com" ||
-            coerceStationInputUrl("127.0.0.1:8090") !== "http://127.0.0.1:8090"
+            coerceStationInputUrl("https://station.nahkahmotors.com/station/v1/info") !== "https://station.nahkahmotors.com" ||
+            coerceStationInputUrl("127.0.0.1:8090/info") !== "http://127.0.0.1:8090"
         ) {
             throw new Error("Station URL input coercion self-test failed");
         }
@@ -3419,7 +3481,7 @@
             if (mat.address !== "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr") {
                 throw new Error("BIP-86 Taproot vector check failed");
             }
-            const msg32 = await sha256(utf8Bytes("nah_pay_v80_v25_selftest"));
+            const msg32 = await sha256(utf8Bytes("nah_pay_v80_v26_selftest"));
             const sig64 = await signSchnorrBip340(msg32, mat.tweakedPriv32);
             if (!(await verifySchnorrBip340(msg32, mat.outputKey32, sig64))) {
                 throw new Error("BIP-340 Schnorr verify self-test failed");
@@ -3434,11 +3496,21 @@
                 recipientAddress: mat.address,
                 amountNah: 250000n,
                 stationUrl: "https://station.nahkahmotors.com",
-                memo: "Tea & Cake = #1"
+                memo: "Tea & Cake (Iced) = #1!"
             }, DEFAULT_WEB_PAY_URL);
+            const hashPart = webQr.split("#")[1] || "";
+            if (/[!'()*]/.test(hashPart)) {
+                throw new Error("CommonMark-safe URI encoding self-test failed");
+            }
             const decWeb = decodeNahPaymentUri(webQr, "https://station.nahkahmotors.com", true);
-            if (decWeb.memo !== "Tea & Cake = #1" || decWeb.amount_nah_big !== 250000n || !decWeb.is_local_station) {
-                throw new Error("Universal Web-Camera QR codec self-test failed");
+            const decSchemeless = decodeNahPaymentUri(webQr.replace(/^https:\/\//i, ""), "https://station.nahkahmotors.com", true);
+            if (
+                decWeb.memo !== "Tea & Cake (Iced) = #1!" ||
+                decWeb.amount_nah_big !== 250000n ||
+                !decWeb.is_local_station ||
+                decSchemeless.amount_nah_big !== 250000n
+            ) {
+                throw new Error("Universal Web-Camera & scheme-less QR codec self-test failed");
             }
 
             const tierPick = selectFeeCoinsForWithdrawal({
