@@ -1,5 +1,5 @@
 /* ============================================================================
-   NAH-PAY.CSS (v2.2): 3D NEON SAPPHIRE & SIGNATURE ORANGE HARDWARE THEME
+   NAH-PAY.CSS (v2.3): 3D NEON SAPPHIRE & SIGNATURE ORANGE HARDWARE THEME
    Typography: Plus Jakarta Sans (UI) • JetBrains Mono (Data) • Orbitron (Brand)
    ============================================================================ */
 
@@ -40,6 +40,10 @@
     --ink-primary: #0b192c;
     --ink-secondary: #334155;
     --ink-muted: #64748b;
+
+    --font-ui: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+    --font-brand: 'Orbitron', 'Avenir Next', 'Segoe UI', system-ui, sans-serif;
 }
 
 * {
@@ -49,7 +53,7 @@
 body {
     background-color: var(--bg-void);
     color: var(--ink-primary);
-    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    font-family: var(--font-ui);
     font-size: 14px;
     line-height: 1.5;
     margin: 0;
@@ -116,7 +120,7 @@ body {
 
 .header-eyebrow {
     display: inline-block;
-    font-family: 'JetBrains Mono', monospace;
+    font-family: var(--font-mono);
     font-size: 10px;
     font-weight: 700;
     letter-spacing: 0.9px;
@@ -131,7 +135,7 @@ body {
 }
 
 .title {
-    font-family: 'Orbitron', sans-serif;
+    font-family: var(--font-brand);
     font-size: 29px;
     font-weight: 900;
     text-transform: uppercase;
@@ -142,7 +146,7 @@ body {
         0 4px 0 var(--cobalt-deep),
         0 0 20px rgba(0, 240, 255, 0.45);
     margin: 0 0 5px 0;
-    line-height: 1.15;
+    line-height: 1.22;
     text-wrap: balance;
 }
 
@@ -155,33 +159,59 @@ body {
     text-wrap: balance;
 }
 
-/* Isolated from parent text-shadow so the diamond emits a true neon halo */
+/* Hardware-composited radial light disc behind sbix/vector emoji (no WebKit CAFilter clipping) */
 .diamond {
     position: relative;
     display: inline-block;
-    margin-left: 3px;
-    text-shadow: none;
-    filter:
-        brightness(1.22)
-        drop-shadow(0 0 8px rgba(0, 240, 255, 0.96))
-        drop-shadow(0 0 18px rgba(244, 162, 97, 0.65));
-    animation: diamondPulse 1.6s ease-in-out infinite alternate;
+    isolation: isolate;
+    z-index: 1;
+    margin-left: 6px;
+    padding: 0 3px;
+    text-shadow:
+        0 0 8px rgba(255, 255, 255, 0.95),
+        0 0 20px rgba(0, 240, 255, 0.95);
+    animation: diamondFloat 1.5s ease-in-out infinite alternate;
 }
 
-@keyframes diamondPulse {
+.diamond::before {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 1.32em;
+    height: 1.32em;
+    transform: translate(-50%, -50%);
+    border-radius: 50%;
+    z-index: -1;
+    pointer-events: none;
+    background: radial-gradient(
+        circle,
+        rgba(255, 255, 255, 0.98) 0%,
+        rgba(0, 240, 255, 0.92) 32%,
+        rgba(0, 240, 255, 0.42) 62%,
+        rgba(244, 162, 97, 0.25) 82%,
+        rgba(0, 240, 255, 0) 100%
+    );
+    box-shadow:
+        0 0 14px 4px rgba(0, 240, 255, 0.88),
+        0 0 28px 8px rgba(0, 240, 255, 0.42),
+        0 0 38px 10px rgba(255, 153, 0, 0.34);
+    animation: diamondHalo 1.5s ease-in-out infinite alternate;
+}
+
+@keyframes diamondFloat {
+    0% { transform: translateY(0) scale(1); }
+    100% { transform: translateY(-2px) scale(1.13); }
+}
+
+@keyframes diamondHalo {
     0% {
-        transform: translateY(0) scale(1);
-        filter:
-            brightness(1.18)
-            drop-shadow(0 0 7px rgba(0, 240, 255, 0.88))
-            drop-shadow(0 0 16px rgba(244, 162, 97, 0.50));
+        opacity: 0.82;
+        transform: translate(-50%, -50%) scale(0.88);
     }
     100% {
-        transform: translateY(-2px) scale(1.15);
-        filter:
-            brightness(1.44)
-            drop-shadow(0 0 14px rgba(0, 240, 255, 1))
-            drop-shadow(0 0 28px rgba(255, 153, 0, 0.88));
+        opacity: 1;
+        transform: translate(-50%, -50%) scale(1.20);
     }
 }
 
@@ -201,7 +231,7 @@ body {
     border: 1.5px solid #1e4282;
     border-radius: 14px;
     padding: 12px 6px;
-    font-family: 'Plus Jakarta Sans', sans-serif;
+    font-family: var(--font-ui);
     font-size: 12px;
     font-weight: 800;
     letter-spacing: 0.35px;
@@ -340,7 +370,7 @@ body {
 }
 
 .hero-kicker {
-    font-family: 'JetBrains Mono', monospace;
+    font-family: var(--font-mono);
     font-size: 10px;
     font-weight: 700;
     letter-spacing: 1px;
@@ -459,7 +489,7 @@ body {
 }
 
 .og-showcase-title {
-    font-family: 'Orbitron', sans-serif;
+    font-family: var(--font-brand);
     font-size: 12.5px;
     font-weight: 800;
     color: var(--neon-cyan);
@@ -606,7 +636,7 @@ body {
 }
 
 .scale-tps {
-    font-family: 'JetBrains Mono', monospace;
+    font-family: var(--font-mono);
     font-weight: 700;
     font-size: 11px;
     color: var(--cobalt);
@@ -670,7 +700,7 @@ body {
 
 /* Keeps short tokens like nah, sats, fsync(), python3, pypy3 intact on one line */
 .inline-code {
-    font-family: 'JetBrains Mono', ui-monospace, monospace;
+    font-family: var(--font-mono);
     font-size: 11px;
     font-weight: 700;
     background: #eef5ff;
@@ -690,7 +720,7 @@ body {
 }
 
 .uri-banner {
-    font-family: 'JetBrains Mono', ui-monospace, monospace;
+    font-family: var(--font-mono);
     font-size: 11px;
     font-weight: 600;
     background: var(--obsidian);
@@ -709,7 +739,7 @@ body {
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    font-family: 'JetBrains Mono', monospace;
+    font-family: var(--font-mono);
     font-size: 9.5px;
     font-weight: 700;
     letter-spacing: 0.3px;
@@ -756,7 +786,7 @@ body {
     padding: 10px 12px;
     border: 1.5px solid #93b8eb;
     border-radius: 11px;
-    font-family: 'Plus Jakarta Sans', sans-serif;
+    font-family: var(--font-ui);
     font-size: 14px;
     font-weight: 700;
     color: var(--ink-primary);
@@ -786,7 +816,7 @@ body {
     width: 100%;
     border-radius: 12px;
     padding: 11.5px 12px;
-    font-family: 'Plus Jakarta Sans', sans-serif;
+    font-family: var(--font-ui);
     font-size: 12px;
     font-weight: 800;
     letter-spacing: 0.35px;
@@ -907,7 +937,7 @@ body {
     margin-top: 10px;
 }
 
-/* --- STATION HUD & 3-TILE TELEMETRY --- */
+/* --- STATION HUD, SAVED SHOPS CHIPS & 3-TILE TELEMETRY --- */
 .status-bar {
     background: linear-gradient(90deg, #060e1f 0%, #0c1e40 100%);
     color: var(--neon-cyan);
@@ -915,7 +945,7 @@ body {
     border-radius: 11px;
     padding: 7.5px 11px;
     margin-bottom: 11px;
-    font-family: 'JetBrains Mono', monospace;
+    font-family: var(--font-mono);
     font-size: 10px;
     font-weight: 700;
     display: flex;
@@ -941,6 +971,71 @@ body {
     display: flex;
     gap: 8px;
     align-items: center;
+}
+
+.saved-shops-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin-top: 8px;
+    padding-top: 7px;
+    border-top: 1px dashed #bfd6f6;
+}
+
+.saved-shops-label {
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    font-weight: 700;
+    color: var(--ink-muted);
+    text-transform: uppercase;
+}
+
+.shop-chip-wrap {
+    display: inline-flex;
+    align-items: center;
+    border-radius: 999px;
+    border: 1px solid #93b8eb;
+    background: #f5f9ff;
+    overflow: hidden;
+}
+
+.shop-chip-wrap.active {
+    background: var(--cobalt-deep);
+    border-color: var(--neon-cyan);
+}
+
+.shop-chip-btn {
+    border: none;
+    background: transparent;
+    color: var(--cobalt-deep);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 700;
+    padding: 3.5px 8px;
+    cursor: pointer;
+    line-height: 1.2;
+}
+
+.shop-chip-wrap.active .shop-chip-btn {
+    color: var(--neon-cyan);
+}
+
+.shop-chip-del {
+    border: none;
+    border-left: 1px solid rgba(147, 184, 235, 0.45);
+    background: transparent;
+    color: var(--ink-muted);
+    font-size: 10px;
+    font-weight: 800;
+    padding: 3.5px 6px;
+    cursor: pointer;
+    line-height: 1.2;
+}
+
+.shop-chip-wrap.active .shop-chip-del {
+    color: var(--nah-orange);
+    border-left-color: rgba(0, 240, 255, 0.28);
 }
 
 .telemetry-grid {
@@ -971,7 +1066,7 @@ body {
 }
 
 .telemetry-val {
-    font-family: 'JetBrains Mono', monospace;
+    font-family: var(--font-mono);
     font-size: 11.5px;
     font-weight: 700;
     color: var(--neon-cyan);
@@ -1011,7 +1106,7 @@ body {
 
 .seed-word-chip {
     display: inline-block;
-    font-family: 'JetBrains Mono', monospace;
+    font-family: var(--font-mono);
     background: linear-gradient(180deg, #132852 0%, #09152e 100%);
     color: var(--champagne);
     border: 1px solid var(--neon-cyan);
@@ -1042,7 +1137,7 @@ body {
     border: 1px solid #6ee7b7;
     border-radius: 8px;
     padding: 5.5px 11px;
-    font-family: 'JetBrains Mono', monospace;
+    font-family: var(--font-mono);
     font-size: 11.5px;
     font-weight: 700;
     cursor: pointer;
@@ -1075,7 +1170,7 @@ body {
     border: 1.5px solid #7aa7e8;
     border-radius: 9px;
     padding: 9px 0;
-    font-family: 'JetBrains Mono', monospace;
+    font-family: var(--font-mono);
     font-size: 13px;
     font-weight: 800;
     cursor: pointer;
@@ -1119,7 +1214,7 @@ body {
     line-height: 1.45;
 }
 
-/* --- HOLOGRAPHIC POCKET REACTOR & POS QR STAGE --- */
+/* --- HOLOGRAPHIC POCKET REACTOR, QR FORMAT TOGGLE & POS QR STAGE --- */
 .pocket-hero-box {
     position: relative;
     overflow: hidden;
@@ -1137,7 +1232,7 @@ body {
 }
 
 .pocket-nah-amount {
-    font-family: 'Orbitron', sans-serif;
+    font-family: var(--font-brand);
     font-size: 27px;
     font-weight: 900;
     color: var(--neon-cyan);
@@ -1156,6 +1251,35 @@ body {
     margin-bottom: 12px;
 }
 
+.qr-mode-toggle {
+    display: inline-flex;
+    background: #eaf2ff;
+    border: 1.5px solid #93b8eb;
+    border-radius: 999px;
+    padding: 3px;
+    gap: 3px;
+    margin: 4px auto 7px auto;
+}
+
+.qr-mode-btn {
+    border: none;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--cobalt-deep);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 700;
+    padding: 5px 11px;
+    cursor: pointer;
+    transition: background 0.12s ease, color 0.12s ease;
+}
+
+.qr-mode-btn.active {
+    background: var(--cobalt-deep);
+    color: var(--neon-cyan);
+    box-shadow: 0 2px 6px rgba(5, 34, 77, 0.25);
+}
+
 .qr-frame {
     position: relative;
     background: #ffffff;
@@ -1165,7 +1289,7 @@ body {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    margin: 9px auto;
+    margin: 6px auto 9px auto;
     max-width: 258px;
     width: 100%;
     box-shadow:
@@ -1207,7 +1331,7 @@ body {
 
 .match-code-chip {
     display: inline-block;
-    font-family: 'JetBrains Mono', monospace;
+    font-family: var(--font-mono);
     font-size: 13.5px;
     font-weight: 800;
     letter-spacing: 1px;
@@ -1240,7 +1364,7 @@ body {
 
 .step-num {
     display: inline-block;
-    font-family: 'JetBrains Mono', monospace;
+    font-family: var(--font-mono);
     background: var(--cobalt);
     color: #ffffff;
     border-bottom: 2px solid var(--nah-orange);
@@ -1259,7 +1383,7 @@ body {
     border: 1.5px solid #1e4282;
     border-radius: 11px;
     padding: 11px 12px;
-    font-family: 'JetBrains Mono', ui-monospace, monospace;
+    font-family: var(--font-mono);
     font-size: 11px;
     line-height: 1.52;
     white-space: pre-wrap;
@@ -1299,6 +1423,7 @@ body {
 
 @media (prefers-reduced-motion: reduce) {
     .diamond,
+    .diamond::before,
     .holo-core::after,
     .pocket-hero-box::after {
         animation: none;
