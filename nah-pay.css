@@ -1,5 +1,5 @@
 /* ============================================================================
-   NAH-PAY.CSS (v2.5): 3D NEON SAPPHIRE, SIGNATURE ORANGE & ZAP-GOLD THEME
+   NAH-PAY.CSS (v2.6): 3D NEON SAPPHIRE, SIGNATURE ORANGE & ZAP-GOLD THEME
    Typography: IBM Plex Sans (UI) • IBM Plex Mono (Data) • Orbitron (Nameplate)
    ============================================================================ */
 
@@ -972,6 +972,15 @@ body {
     border: 1.5px solid #93b8eb;
 }
 
+.btn-primary.btn-switch-station {
+    width: auto;
+    min-width: 164px;
+    padding: 12px 18px;
+    font-size: 12.5px;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
 .btn-primary:hover:not(:disabled),
 .btn-orange:hover:not(:disabled),
 .btn-dark:hover:not(:disabled),
@@ -1681,6 +1690,13 @@ body {
     }
     .sovereign-input {
         font-size: 16px;
+    }
+    .pocket-station-row {
+        flex-direction: column;
+        align-items: stretch;
+    }
+    .btn-primary.btn-switch-station {
+        width: 100%;
     }
     .tier-grid,
     .feature-trio,
