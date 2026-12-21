@@ -1,7 +1,7 @@
 // ============================================================================
-// NAH-PAY-APP.JS (v2.8): POCKET ACTION DRAWERS, KEYLESS POS & BOOT CONTROLLER
-// Design Philosophy: Pure Whole-Number nah • Verify On-Chain • Strict CSP
-// Load Order: nah-pay-core.js -> nah-pay-pocket.js -> nah-pay-app.js
+// NAH-PAY-APP.JS (v2.9): LAYER 3 DRAWERS, KEYLESS POS, ROUTER & BOOT
+// Design Philosophy: Pure Whole-Number nah • Verify On-Chain • Strict 1-Way DAG
+// Load Order: nah-pay-core.js (Layer 1) -> nah-pay-pocket.js (Layer 2) -> nah-pay-app.js (Layer 3)
 // ============================================================================
 
 (function () {
@@ -10,9 +10,16 @@
     const POS_POLL_MS = 2200;
     const POS_IDLE_POLL_MS = 5500;
 
+    const TAB_BUTTON_MAP = {
+        "tab-intro": "tab-btn-intro",
+        "tab-zaps": "tab-btn-zaps",
+        "tab-pocket": "tab-btn-pocket",
+        "tab-merchant": "tab-btn-merchant"
+    };
+
     function core() {
         if (!window.NahPayCore) {
-            throw new Error("Core module (nah-pay-core.js) has not finished loading — refresh the page.");
+            throw new Error("Core Taproot module (nah-pay-core.js) has not finished loading — refresh the page.");
         }
         return window.NahPayCore;
     }
@@ -24,8 +31,8 @@
         return window.NahPayPocket;
     }
 
-    const byId = (id) => document.getElementById(id);
-    const esc = (v) => (window.NahPayCore ? window.NahPayCore.escapeHtml(v) : String(v ?? "").replace(/[&<>"']/g, ""));
+    const byId = (id) => pocket().byId(id);
+    const esc = (v) => pocket().esc(v);
 
     // --- DRAWER, SCANNER & QUOTE STATE ---
     let activeDrawerMode = "";       // "scan" | "send" | "recv" | "deposit" | "withdraw"
@@ -49,7 +56,29 @@
     let posLoadedOnce = false;
     let posAudioCtx = null;
 
-    // --- 1. POCKET DRAWER SHELL & URI ROUTER ---
+    // --- 1. TOP-LEVEL TAB ROUTER, DRAWER SHELL & SHARED TEMPLATES ---
+    function openPayTab(tabId) {
+        if (!TAB_BUTTON_MAP[tabId]) return;
+        const P = pocket();
+        for (const [paneId, btnId] of Object.entries(TAB_BUTTON_MAP)) {
+            const pane = byId(paneId);
+            const btn = byId(btnId);
+            const isTarget = (paneId === tabId);
+            if (pane) pane.classList.toggle("active", isTarget);
+            if (btn) btn.classList.toggle("active", isTarget);
+        }
+        if (tabId !== "tab-pocket") {
+            stopCameraStream();
+            P.maskImportChips();
+            P.resetPasswordFields();
+        }
+        if (tabId === "tab-merchant") {
+            onMerchantTabActivated();
+        } else {
+            stopPosPolling();
+        }
+    }
+
     function stopCameraStream() {
         if (scanLoopTimer) {
             clearTimeout(scanLoopTimer);
@@ -88,15 +117,53 @@
         if (!box) return null;
         box.style.display = "block";
         box.innerHTML = `
-            <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1.5px solid #dbeafe; padding-bottom:7px; margin-bottom:10px;">
+            <div class="drawer-head">
                 <span class="sub-heading" style="margin:0;">${esc(titleText)}</span>
-                <button type="button" id="btn-close-pocket-drawer" class="btn-cream" style="width:auto; padding:3px 9px; font-size:11px;">✕</button>
+                <button type="button" id="btn-close-pocket-drawer" class="btn-cream btn-compact" style="padding:3px 9px; font-size:11px;">✕</button>
             </div>
             <div id="pocket-drawer-body"></div>
         `;
         const closeBtn = byId("btn-close-pocket-drawer");
         if (closeBtn) closeBtn.onclick = closePocketDrawer;
         return byId("pocket-drawer-body");
+    }
+
+    function renderTimechainBroadcastCard({ headline, detailHtml, txid }) {
+        return `
+            <div class="card-dark" style="margin:0; border-color:#10b981;">
+                <div style="color:#34d399; font-weight:700; margin-bottom:4px;">${esc(headline)}</div>
+                <div style="font-size:11px; color:#cbd5e1; word-break:break-all;">
+                    ${detailHtml}<br>
+                    TxID: <a href="https://mempool.space/tx/${esc(txid)}" target="_blank" rel="noopener noreferrer" style="color:#fada5e; text-decoration:underline;">${esc(txid)} ↗</a>
+                </div>
+            </div>
+        `;
+    }
+
+    function renderPosPaidBannerHtml({ headline, matchCode = "", detailHtml }) {
+        const codeHtml = matchCode
+            ? `<div style="margin-bottom:6px;"><span class="match-code-chip">RECEIPT CODE ${esc(matchCode)}</span></div>`
+            : "";
+        return `
+            <div style="font-family:var(--font-mono); font-size:16px; margin-bottom:5px;">
+                ${esc(headline)}
+            </div>
+            ${codeHtml}
+            <div style="font-size:11.5px; font-weight:500;">
+                ${detailHtml}
+            </div>
+        `;
+    }
+
+    function renderPosMempoolBannerHtml({ headline, bodyHtml }) {
+        return `
+            <div style="color:#fada5e; font-family:var(--font-mono); font-size:11.5px; font-weight:700; margin-bottom:4px;">
+                ${esc(headline)}
+            </div>
+            <div style="font-weight:500; color:#fceea7;">
+                ${bodyHtml}
+            </div>
+        `;
     }
 
     function routeDecodedUriOrSend(rawVal, scrollToDrawer = false) {
@@ -116,6 +183,13 @@
             return;
         } catch (e) {}
         openSendDrawer(val, true, scrollToDrawer);
+    }
+
+    async function handleBoardCheckIn() {
+        const uri = await pocket().prepareBoardCheckInUri();
+        if (uri) {
+            await openSendDrawer(uri, true, true);
+        }
     }
 
     // --- 2. DRAWER A: CAMERA QR SCANNER + PASTE ---
@@ -157,7 +231,7 @@
             `}
             <div style="display:flex; gap:7px; margin-bottom:8px;">
                 <input type="text" id="scan-manual-input" class="sovereign-input" placeholder="Paste #nah: link, nah:... or bc1p... address" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" style="flex:1;">
-                <button type="button" id="btn-scan-paste" class="btn-cream" style="width:auto; padding:0 12px; white-space:nowrap;">📋 PASTE</button>
+                <button type="button" id="btn-scan-paste" class="btn-cream btn-auto" style="padding:0 12px;">📋 PASTE</button>
             </div>
             <button type="button" id="btn-scan-continue" class="btn-orange">⚡ REVIEW ZAP / PAYMENT &rarr;</button>
         `;
@@ -238,10 +312,11 @@
 
     // --- 3. DRAWER B: ZAP / PAY PURE NAH ---
     function computeQuickZapPresets(infoObj) {
+        const C = core();
         const P = pocket();
         const minTap = P.getPolicyBound(infoObj, "min_transfer_nah", 100n);
         const openFl = P.getEffectiveOpenFloor(infoObj);
-        const maxPay = P.getPolicyBound(infoObj, "max_payment_nahs", core().MAX_NAH_SUPPLY);
+        const maxPay = P.getPolicyBound(infoObj, "max_payment_nahs", C.MAX_NAH_SUPPLY);
 
         let rawList;
         if (minTap <= 1n && openFl <= 10n) {
@@ -265,7 +340,7 @@
             if (next > maxPay || unique.includes(next)) break;
             unique.push(next);
         }
-        unique.sort((a, b) => (a < b ? -1 : (a > b ? 1 : 0)));
+        unique.sort(C.cmpBigAsc);
         return unique.slice(0, 4);
     }
 
@@ -336,18 +411,18 @@
             <div class="sub-heading" style="margin-bottom:4px;">RECIPIENT bc1p ADDRESS OR #nah: ZAP LINK</div>
             <div style="display:flex; gap:6px; margin-bottom:7px;">
                 <input type="text" id="send-recip-input" class="sovereign-input" value="${esc(initAddr)}" placeholder="Paste #nah: link, nah:... or bc1p..." autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" style="flex:1;">
-                <button type="button" id="btn-send-max" class="btn-cream" style="width:auto; padding:0 11px; font-size:10.5px; white-space:nowrap;">MAX</button>
+                <button type="button" id="btn-send-max" class="btn-cream btn-auto" style="padding:0 11px; font-size:10.5px;">MAX</button>
             </div>
-            <div id="send-recip-badge" style="display:none; background:#f8fbff; border:1px solid #bfd6f6; border-radius:8px; padding:6px 9px; margin-bottom:8px; font-family:var(--font-mono); font-size:10.5px; font-weight:700; word-break:break-all;"></div>
+            <div id="send-recip-badge" class="checksum-box"></div>
             <div id="send-cross-station-box" style="display:none; margin-bottom:9px;"></div>
 
             <div class="sub-heading" style="margin-bottom:5px;">QUICK-ZAP PRESETS OR ENTER AMOUNT (MIN ${C.formatNahInt(minTapBig)})</div>
             <div id="send-zap-chips" class="zap-chip-row">
                 ${presets.map(v => `<button type="button" class="zap-chip" data-zap-preset="${v.toString()}">${esc("⚡ " + v.toLocaleString("en-US"))}</button>`).join("")}
             </div>
-            <input type="text" inputmode="numeric" maxlength="21" id="send-amt-input" class="sovereign-input" value="${esc(initAmt)}" placeholder="e.g. 100,000" style="font-family:var(--font-mono); font-size:17px; font-weight:700; text-align:right; margin-bottom:9px;">
+            <input type="text" inputmode="numeric" maxlength="21" id="send-amt-input" class="sovereign-input mono-input-lg" value="${esc(initAmt)}" placeholder="e.g. 100,000" style="margin-bottom:9px;">
 
-            <div id="send-quote-box" style="background:#f8fbff; border:1.5px solid #bfd6f6; border-radius:10px; padding:10px; margin-bottom:9px; font-size:11.5px; font-weight:500; line-height:1.5;">
+            <div id="send-quote-box" class="quote-box">
                 Enter recipient and whole-number <strong>nah</strong> amount to quote fee.
             </div>
             <button type="button" id="btn-exec-pocket-send" class="btn-orange" disabled>
@@ -385,11 +460,9 @@
         };
 
         const parseRecipientField = () => {
-            const curStation = P.getActivePocketStationUrl();
-            const raw = String(recipInp.value || "").trim();
-            const unwrapped = C.unwrapNahPaymentInput(raw);
-            if (unwrapped && (/^(nah|bitcoin):/i.test(unwrapped) || unwrapped !== raw)) {
-                const dec = C.decodeNahPaymentUri(unwrapped, curStation, true);
+            const parsed = C.tryParseNahInput(recipInp.value, P.getActivePocketStationUrl(), true);
+            if (parsed.isUri && parsed.decoded) {
+                const dec = parsed.decoded;
                 if (P.isTimechainRailPreference(dec.preferred_rail)) {
                     const amtStr = dec.amount_nah_big > 0n ? dec.amount_nah_big.toLocaleString("en-US") : amtInp.value;
                     const destSt = (!dec.is_local_station && dec.station_url) ? dec.station_url : "";
@@ -404,7 +477,7 @@
                 activeMemo = dec.memo || "";
                 activeDestStation = (!dec.is_local_station && dec.station_url) ? dec.station_url : "";
             }
-            const cleanAddr = String(recipInp.value || "").trim().toLowerCase();
+            const cleanAddr = parsed.address;
             if (boundUriAddr && cleanAddr !== boundUriAddr) {
                 boundUriAddr = "";
                 activeDestStation = "";
@@ -447,7 +520,7 @@
                         : (savedName ? `⚡ ${esc(savedName)}: ` : "✓ Recipient Checksum: ");
                     const memoLine = activeMemo ? `<div style="color:#059669; font-family:var(--font-ui); margin-top:3px;">📝 Note: ${esc(activeMemo)}</div>` : "";
                     badgeEl.style.display = "block";
-                    badgeEl.innerHTML = `${prefixTxt}${C.formatAddressHighlight(cleanR)}${memoLine}`;
+                    badgeEl.innerHTML = `${prefixTxt}${P.formatAddressHighlight(cleanR)}${memoLine}`;
                 } else {
                     badgeEl.style.display = "none";
                 }
@@ -470,7 +543,7 @@
                         : "";
                     crossEl.style.display = "block";
                     crossEl.innerHTML = `
-                        <div class="notice-box" style="margin:0;">
+                        <div class="notice-box notice-tight">
                             🌐 This link belongs to Station <strong>${esc(activeDestStation)}</strong>.<br>
                             <div class="${(switchBtnHtml && tcCrossBtn) ? "cta-grid-2" : ""}" style="margin-top:7px;">
                                 ${switchBtnHtml}
@@ -550,11 +623,8 @@
                     const totBig = C.parseNonNegBigInt(q.total_debit_nah ?? (qAmtBig + feeBig), C.MAX_NAH_SUPPLY) ?? (qAmtBig + feeBig);
 
                     const curBal = P.resolveQuotedPocketBalance(q);
-                    const enough = curBal >= totBig;
-                    const rem = enough ? (curBal - totBig) : 0n;
-                    const minFl = P.getPolicyBound(liveInfo, "min_pocket_balance_nah", 1n);
+                    const debitCheck = P.checkPocketDebitFeasibility(curBal, totBig, liveInfo, "total debit");
                     const openFl = P.getEffectiveOpenFloor(liveInfo);
-                    const floorErr = enough && rem > 0n && rem < minFl;
 
                     latestQuote = { raw: q, qAmtBig, feeBig, totBig };
 
@@ -566,17 +636,15 @@
                             ? `<div style="margin-top:6px;"><button type="button" id="btn-set-open-floor" class="zap-inline-btn">⚡ SET ${C.formatNahInt(openFl)} TO OPEN THEIR POCKET</button></div>`
                             : "";
                         warnLine = `<div style="color:#be123c; margin-top:4px;">⚠️ ${esc(rNote)}${openBtnHtml}</div>`;
-                    } else if (!enough) {
-                        warnLine = `<div style="color:#be123c; margin-top:4px;">⚠️ Pocket balance (${C.formatNahInt(curBal)}) is below total debit.</div>`;
-                    } else if (floorErr) {
-                        warnLine = P.formatPocketFloorWarning(rem, minFl);
+                    } else {
+                        warnLine = debitCheck.balWarnHtml || debitCheck.floorWarnHtml;
                     }
 
                     quoteEl.innerHTML = `
-                        <div style="display:flex; justify-content:space-between;"><span>• Rail:</span><strong style="color:#059669;">${q.direct_to_cold_register ? "KEYLESS COUNTER REGISTER (&lt; 0.1s)" : "INSTANT POCKET ZAP (&lt; 0.1s)"}</strong></div>
-                        <div style="display:flex; justify-content:space-between;"><span>• Amount:</span><strong>${C.formatNahInt(qAmtBig)}</strong></div>
-                        <div style="display:flex; justify-content:space-between;"><span>• Fee:</span><strong>${C.formatNahInt(feeBig)}</strong></div>
-                        <div style="display:flex; justify-content:space-between; border-top:1px solid #dbeafe; margin-top:4px; padding-top:4px;"><span>• Total Pocket Debit:</span><strong style="color:#05224d;">${C.formatNahInt(totBig)}</strong></div>
+                        <div class="quote-row"><span>• Rail:</span><strong style="color:#059669;">${q.direct_to_cold_register ? "KEYLESS COUNTER REGISTER (&lt; 0.1s)" : "INSTANT POCKET ZAP (&lt; 0.1s)"}</strong></div>
+                        <div class="quote-row"><span>• Amount:</span><strong>${C.formatNahInt(qAmtBig)}</strong></div>
+                        <div class="quote-row"><span>• Fee:</span><strong>${C.formatNahInt(feeBig)}</strong></div>
+                        <div class="quote-row quote-row-total"><span>• Total Pocket Debit:</span><strong style="color:#05224d;">${C.formatNahInt(totBig)}</strong></div>
                         ${warnLine}
                     `;
 
@@ -588,7 +656,7 @@
                             triggerQuote(true);
                         };
                     }
-                    if (sendBtn) sendBtn.disabled = !(P.getPocketStationGate().urlOk && q.recipient_eligible && enough && !floorErr);
+                    if (sendBtn) sendBtn.disabled = !(P.getPocketStationGate().urlOk && q.recipient_eligible && debitCheck.ok);
                 } catch (err) {
                     if (myQuoteSeq !== sendQuoteSeq || activeDrawerMode !== "send") return;
                     quoteEl.innerHTML = `<span style="color:#be123c;">⚠️ ${esc(err.message)}</span>`;
@@ -659,22 +727,21 @@
             try {
                 sendBtn.disabled = true;
                 sendBtn.textContent = "🔐 SIGNING IN ~3MS RAM...";
-                const auth = await C.buildSignedStationAuth({
-                    stationPubkeyHex: curInfo.station_pubkey_hex,
+                const resp = await P.postSignedPocketAction({
+                    path: "/station/v1/pocket/send",
                     action: "pocket_send",
                     parts: [senderAddr, cleanR, amtBig.toString(), feeBig.toString(), String(nonce)],
-                    serverTimeOffsetSec: P.getPocketServerOffsetSec(),
+                    payload: {
+                        sender_address: senderAddr,
+                        recipient_address: cleanR,
+                        amount_nah: C.toJsonSafeInt(amtBig),
+                        signed_fee_nah: C.toJsonSafeInt(feeBig),
+                        auth_nonce: nonce
+                    },
+                    stationUrl: curStation,
+                    stationPubkeyHex: curInfo.station_pubkey_hex,
                     expectedAddress: senderAddr
                 });
-                const resp = await P.postStationJson(curStation, "/station/v1/pocket/send", {
-                    sender_address: senderAddr,
-                    recipient_address: cleanR,
-                    amount_nah: C.toJsonSafeInt(amtBig),
-                    signed_fee_nah: C.toJsonSafeInt(feeBig),
-                    auth_nonce: nonce,
-                    ...auth
-                });
-                P.applyImmediatePocketSync(resp);
                 if (!P.isUnlockedFor(senderAddr)) return;
 
                 const rcptOk = await C.verifyPaymentReceipt(resp.receipt, curInfo.station_pubkey_hex);
@@ -784,21 +851,21 @@
         const render = () => {
             const curAcc = P.getUnlockedAccount();
             if (!curAcc) return;
-            const rawA = (aInp && aInp.value) || "";
-            const rawM = (mInp && mInp.value) || "";
-            const amtBig = C.parseStrictNahAmount(rawA);
+            const amtBig = C.parseStrictNahAmount((aInp && aInp.value) || "");
             const rawNahUri = C.encodeNahPaymentUri({
                 recipientAddress: curAcc.address,
                 amountNah: amtBig ? amtBig : 0n,
                 stationUrl: P.getActivePocketStationUrl(),
-                memo: rawM
+                memo: (mInp && mInp.value) || ""
             });
-            curDisplayedUri = recvQrFormat === "web" ? C.encodeNahWebQrUrl(rawNahUri) : rawNahUri;
-            if (btnWeb) btnWeb.classList.toggle("active", recvQrFormat === "web");
-            if (btnRaw) btnRaw.classList.toggle("active", recvQrFormat === "raw");
-            P.renderSafeQrSvg(byId("recv-qr-slot"), curDisplayedUri);
-            const uBox = byId("recv-uri-box");
-            if (uBox) uBox.textContent = curDisplayedUri;
+            curDisplayedUri = P.renderQrModeStage({
+                format: recvQrFormat,
+                webBtn: btnWeb,
+                rawBtn: btnRaw,
+                svgSlot: byId("recv-qr-slot"),
+                uriEl: byId("recv-uri-box"),
+                rawNahUri
+            });
         };
 
         const prefillBtn = byId("btn-prefill-open-recv");
@@ -869,20 +936,20 @@
             const initDepBig = initNah > initCap && initCap > 0n ? initCap : initNah;
 
             body.innerHTML = `
-                <div style="font-size:11px; font-weight:500; color:#334155; background:#fff9ef; border:1px solid #f4a261; border-radius:9px; padding:7px 10px; margin-bottom:9px; line-height:1.45;">
+                <div class="notice-box" style="margin:0 0 9px 0; font-size:11px; padding:7px 10px;">
                     💡 <strong>At a shop counter right now?</strong> You can pay their QR directly on the Bitcoin timechain today, and top up this Pocket (3 confirmations) for instant taps next visit.
                 </div>
                 <div id="dep-summary-card" class="card-dark" style="margin:0 0 10px 0; padding:11px 12px; font-size:11px; line-height:1.52;"></div>
                 <div class="sub-heading" style="margin-bottom:4px;">TOP-UP AMOUNT IN WHOLE-NUMBER nah</div>
                 <div style="display:flex; gap:6px; margin-bottom:8px;">
-                    <input type="text" inputmode="numeric" maxlength="21" id="dep-amt-input" class="sovereign-input" value="${initDepBig > 0n ? initDepBig.toLocaleString("en-US") : ""}" placeholder="Enter nah amount" style="flex:1; font-family:var(--font-mono); font-size:15px; font-weight:700; text-align:right;">
-                    <button type="button" id="btn-dep-max" class="btn-cream" style="width:auto; padding:0 11px; font-size:10.5px;">MAX</button>
+                    <input type="text" inputmode="numeric" maxlength="21" id="dep-amt-input" class="sovereign-input mono-input-lg" value="${initDepBig > 0n ? initDepBig.toLocaleString("en-US") : ""}" placeholder="Enter nah amount" style="flex:1; font-size:15px;">
+                    <button type="button" id="btn-dep-max" class="btn-cream btn-auto" style="padding:0 11px; font-size:10.5px;">MAX</button>
                 </div>
-                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; font-size:11.5px; font-weight:600;">
+                <div class="flex-between" style="margin-bottom:8px; font-size:11.5px; font-weight:600;">
                     <span>Bitcoin Miner Feerate (sat/vB):</span>
                     <input type="text" inputmode="decimal" id="dep-rate-input" class="sovereign-input" value="${defRate}" style="width:88px; text-align:right; padding:7px; font-family:var(--font-mono);">
                 </div>
-                <div id="dep-preview-box" style="background:#f8fbff; border:1.5px solid #bfd6f6; border-radius:10px; padding:10px; margin-bottom:9px; font-size:11.5px; font-weight:500; line-height:1.5;"></div>
+                <div id="dep-preview-box" class="quote-box"></div>
                 <button type="button" id="btn-exec-deposit" class="btn-green" disabled>📥 SIGN &amp; SUBMIT TIMECHAIN TOP-UP</button>
                 <div id="dep-result-box" style="display:none; margin-top:9px;"></div>
             `;
@@ -1000,9 +1067,9 @@
                     return;
                 }
                 prevBox.innerHTML = `
-                    <div style="display:flex; justify-content:space-between;"><span>• Credited to Pocket (after 3 confs):</span><strong style="color:#059669;">${C.formatNahInt(plan.wantNah)}</strong></div>
-                    <div style="display:flex; justify-content:space-between;"><span>• Timechain nah Change Returned:</span><strong>${C.formatNahInt(plan.changeNah)}</strong></div>
-                    <div style="display:flex; justify-content:space-between; border-top:1px solid #dbeafe; margin-top:4px; padding-top:4px;"><span>• Bitcoin Miner Fee (${plan.vsize} vB):</span><strong>${plan.feeSats.toLocaleString("en-US")} sats</strong></div>
+                    <div class="quote-row"><span>• Credited to Pocket (after 3 confs):</span><strong style="color:#059669;">${C.formatNahInt(plan.wantNah)}</strong></div>
+                    <div class="quote-row"><span>• Timechain nah Change Returned:</span><strong>${C.formatNahInt(plan.changeNah)}</strong></div>
+                    <div class="quote-row quote-row-total"><span>• Bitcoin Miner Fee (${plan.vsize} vB):</span><strong>${plan.feeSats.toLocaleString("en-US")} sats</strong></div>
                 `;
                 depBtn.disabled = false;
             };
@@ -1053,24 +1120,23 @@
                         btcFeeCoins: availDepFeeCoins,
                         feerateSatVb: rate
                     });
-                    const auth = await C.buildSignedStationAuth({
-                        stationPubkeyHex: liveInfo.station_pubkey_hex,
+                    await P.postSignedPocketAction({
+                        path: "/station/v1/pocket/deposit",
                         action: "pocket_deposit",
                         parts: [myAddr, `${signed.txid}:${signed.vout}`, signed.amountNahStr],
-                        serverTimeOffsetSec: P.getPocketServerOffsetSec(),
+                        payload: {
+                            depositor_address: myAddr,
+                            txid: signed.txid,
+                            vout: signed.vout,
+                            amount_nah: signed.amountNah,
+                            raw_tx_hex: signed.rawHex
+                        },
+                        stationUrl: liveStUrl,
+                        stationPubkeyHex: liveInfo.station_pubkey_hex,
                         expectedAddress: myAddr
-                    });
-                    const depResp = await P.postStationJson(liveStUrl, "/station/v1/pocket/deposit", {
-                        depositor_address: myAddr,
-                        txid: signed.txid,
-                        vout: signed.vout,
-                        amount_nah: signed.amountNah,
-                        raw_tx_hex: signed.rawHex,
-                        ...auth
                     });
 
                     C.markSessionOutpointsSpent(signed.spentOutpoints);
-                    P.applyImmediatePocketSync(depResp);
                     const spentSet = new Set((signed.spentOutpoints || []).map(s => String(s).toLowerCase()));
                     availNahCoins = availNahCoins.filter(c => !spentSet.has(String(c.outpoint || "").toLowerCase()));
                     availDepFeeCoins = availDepFeeCoins.filter(c => !spentSet.has(String(c.outpoint || "").toLowerCase()));
@@ -1080,15 +1146,11 @@
                     if (!P.isUnlockedFor(myAddr)) return;
                     if (resBox) {
                         resBox.style.display = "block";
-                        resBox.innerHTML = `
-                            <div class="card-dark" style="margin:0; border-color:#10b981;">
-                                <div style="color:#34d399; font-weight:700; margin-bottom:4px;">✅ TIMECHAIN TOP-UP BROADCASTED!</div>
-                                <div style="font-size:11px; color:#cbd5e1; word-break:break-all;">
-                                    Credits automatically after 3 Bitcoin confirmations.<br>
-                                    TxID: <a href="https://mempool.space/tx/${esc(signed.txid)}" target="_blank" rel="noopener noreferrer" style="color:#fada5e; text-decoration:underline;">${esc(signed.txid)} ↗</a>
-                                </div>
-                            </div>
-                        `;
+                        resBox.innerHTML = renderTimechainBroadcastCard({
+                            headline: "✅ TIMECHAIN TOP-UP BROADCASTED!",
+                            detailHtml: "Credits automatically after 3 Bitcoin confirmations.",
+                            txid: signed.txid
+                        });
                     }
                     depBtn.textContent = "✓ TOP-UP SUBMITTED";
                     await P.refreshPocketState(false);
@@ -1113,6 +1175,14 @@
     }
 
     // --- 6. DRAWER E: WITHDRAW TO BITCOIN TIMECHAIN (UPFRONT LOCK/COOLDOWN BANNERS) ---
+    function resolveSponsoredWithdrawFeeBig(sq, amtBig) {
+        const C = core();
+        const maxWdBig = C.parseNonNegBigInt(sq && sq.max_withdraw_nah, C.MAX_NAH_SUPPLY) ?? 0n;
+        const maxWdFeeBig = C.parseNonNegBigInt(sq && sq.max_withdraw_fee_nah, C.MAX_NAH_SUPPLY) ?? 0n;
+        const sponsFeeBig = C.parseNonNegBigInt(sq && sq.sponsored_fee_nah, C.MAX_NAH_SUPPLY) ?? 0n;
+        return (amtBig === maxWdBig && maxWdFeeBig > 0n) ? maxWdFeeBig : sponsFeeBig;
+    }
+
     async function openWithdrawDrawer(prefillRecip = "", prefillAmt = "", prefillDestStation = "", preferredRail = "", forceOpen = false, scrollToDrawer = false) {
         const C = core();
         const P = pocket();
@@ -1138,7 +1208,7 @@
         const gate = P.getPocketStationGate();
 
         const reserveWarnHtml = (!gate.reserveHealthy && gate.reason)
-            ? `<div class="notice-box" style="margin:0 0 9px 0; background:#fff1f2; border-color:#fb7185; color:#be123c; font-size:11px;">⚠️ <strong>Station Reserve Alert:</strong> ${esc(gate.reason)} — Bitcoin timechain exit verification remains active.</div>`
+            ? `<div class="notice-box notice-error" style="margin:0 0 9px 0; font-size:11px;">⚠️ <strong>Station Reserve Alert:</strong> ${esc(gate.reason)} — Bitcoin timechain exit verification remains active.</div>`
             : "";
 
         const sponsConfigured = (C.parseNonNegBigInt(stInfo.fee_schedule && stInfo.fee_schedule.sponsored_nah_per_ksat, C.MAX_NAH_SUPPLY) ?? 0n) > 0n;
@@ -1154,6 +1224,7 @@
         }
 
         let activeQuote = null;
+        let hasPreparedLock = false;
         const amtLabelHint = (snapBalInit > 0n && snapBalInit < minWdBig)
             ? `FULL BALANCE SWEEP (${C.formatNahInt(snapBalInit)})`
             : `MIN ${C.formatNahInt(minWdBig)}`;
@@ -1178,16 +1249,16 @@
             <div class="sub-heading" style="margin-bottom:4px;">DESTINATION BITCOIN ADDRESS (bc1p...)</div>
             <div style="display:flex; gap:6px; margin-bottom:7px;">
                 <input type="text" id="wd-recip-input" class="sovereign-input" value="${esc(prefillRecip || myAddr)}" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" style="flex:1;">
-                <button type="button" id="btn-wd-self" class="btn-cream" style="width:auto; padding:0 10px; font-size:10px;">SELF</button>
+                <button type="button" id="btn-wd-self" class="btn-cream btn-auto" style="padding:0 10px; font-size:10px;">SELF</button>
             </div>
-            <div id="wd-recip-badge" style="display:none; background:#f8fbff; border:1px solid #bfd6f6; border-radius:8px; padding:6px 9px; margin-bottom:8px; font-family:var(--font-mono); font-size:10.5px; font-weight:700; word-break:break-all;"></div>
+            <div id="wd-recip-badge" class="checksum-box"></div>
 
             <div class="sub-heading" style="margin-bottom:4px;">AMOUNT IN WHOLE-NUMBER nah (${esc(amtLabelHint)})</div>
             <div style="display:flex; gap:6px; margin-bottom:9px;">
-                <input type="text" inputmode="numeric" maxlength="21" id="wd-amt-input" class="sovereign-input" value="${esc(prefillAmt)}" placeholder="Enter whole-number nah" style="flex:1; font-family:var(--font-mono); font-size:16px; font-weight:700; text-align:right;">
-                <button type="button" id="btn-wd-max" class="btn-cream" style="width:auto; padding:0 11px; font-size:10.5px;">MAX</button>
+                <input type="text" inputmode="numeric" maxlength="21" id="wd-amt-input" class="sovereign-input mono-input-lg" value="${esc(prefillAmt)}" placeholder="Enter whole-number nah" style="flex:1; font-size:16px;">
+                <button type="button" id="btn-wd-max" class="btn-cream btn-auto" style="padding:0 11px; font-size:10.5px;">MAX</button>
             </div>
-            <div id="wd-quote-box" style="background:#f8fbff; border:1.5px solid #bfd6f6; border-radius:10px; padding:10px; margin-bottom:9px; font-size:11.5px; font-weight:500; line-height:1.5;">
+            <div id="wd-quote-box" class="quote-box">
                 Enter withdrawal amount to calculate Bitcoin timechain settlement details.
             </div>
             <button type="button" id="btn-exec-withdraw" class="btn-primary" disabled>
@@ -1206,6 +1277,21 @@
         const execBtn = byId("btn-exec-withdraw");
         const resBox = byId("wd-result-box");
 
+        const bindInflightRefreshBtn = (btnId) => {
+            const rBtn = byId(btnId);
+            if (!rBtn) return;
+            rBtn.onclick = async () => {
+                P.touchActivity();
+                rBtn.disabled = true;
+                rBtn.textContent = "SYNCING...";
+                await P.refreshPocketState(false);
+                if (activeDrawerMode === "withdraw") {
+                    renderWdInflightStatus();
+                    refreshWdQuote(false);
+                }
+            };
+        };
+
         const renderWdInflightStatus = () => {
             if (!inflightBox) return;
             const snap = P.getWalletStateSnap();
@@ -1214,11 +1300,13 @@
             const inflightW = pendWds.find(w => w && (w.status === "BROADCASTING" || (w.status === "COMPLETED" && !w.is_sponsored)));
             const cdSec = snap ? Math.max(Number(snap.cooldown_remaining_sec || 0), Number(snap.withdraw_cooldown_remaining_sec || 0)) : 0;
 
+            hasPreparedLock = Boolean(prepW);
+
             if (prepW) {
                 const expTxt = Number(prepW.expires_in_seconds || 0) > 0 ? ` (${Number(prepW.expires_in_seconds)}s left)` : "";
                 inflightBox.style.display = "block";
                 inflightBox.innerHTML = `
-                    <div class="notice-box" style="margin:0; background:#fff1f2; border-color:#fb7185; color:#be123c; font-size:11.5px;">
+                    <div class="notice-box notice-error notice-tight" style="font-size:11.5px;">
                         <div style="font-weight:700; margin-bottom:5px;">
                             ⏳ Unfinished Prepared Withdrawal Lock (-${C.formatNahInt(prepW.amount_nah)}${esc(expTxt)})
                         </div>
@@ -1247,8 +1335,8 @@
             if (inflightW) {
                 inflightBox.style.display = "block";
                 inflightBox.innerHTML = `
-                    <div class="notice-box" style="margin:0; font-size:11.5px;">
-                        <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:4px;">
+                    <div class="notice-box notice-tight" style="font-size:11.5px;">
+                        <div class="flex-between" style="margin-bottom:4px;">
                             <strong style="color:#0b4594;">⏳ Previous Withdrawal Confirming (-${C.formatNahInt(inflightW.amount_nah)})</strong>
                             <button type="button" id="btn-wd-refresh-inflight" class="zap-mini-btn">↻ SYNC STATUS</button>
                         </div>
@@ -1257,43 +1345,19 @@
                         </div>
                     </div>
                 `;
-                const rBtn = byId("btn-wd-refresh-inflight");
-                if (rBtn) {
-                    rBtn.onclick = async () => {
-                        P.touchActivity();
-                        rBtn.disabled = true;
-                        rBtn.textContent = "SYNCING...";
-                        await P.refreshPocketState(false);
-                        if (activeDrawerMode === "withdraw") {
-                            renderWdInflightStatus();
-                            refreshWdQuote(false);
-                        }
-                    };
-                }
+                bindInflightRefreshBtn("btn-wd-refresh-inflight");
                 return;
             }
 
             if (cdSec > 0) {
                 inflightBox.style.display = "block";
                 inflightBox.innerHTML = `
-                    <div class="notice-box" style="margin:0; font-size:11.5px; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+                    <div class="notice-box notice-tight flex-between" style="font-size:11.5px;">
                         <span>⏳ <strong>Withdrawal Cooldown:</strong> ~${cdSec}s remaining before next broadcast.</span>
                         <button type="button" id="btn-wd-refresh-cd" class="zap-mini-btn">↻ REFRESH</button>
                     </div>
                 `;
-                const cdBtn = byId("btn-wd-refresh-cd");
-                if (cdBtn) {
-                    cdBtn.onclick = async () => {
-                        P.touchActivity();
-                        cdBtn.disabled = true;
-                        cdBtn.textContent = "SYNCING...";
-                        await P.refreshPocketState(false);
-                        if (activeDrawerMode === "withdraw") {
-                            renderWdInflightStatus();
-                            refreshWdQuote(false);
-                        }
-                    };
-                }
+                bindInflightRefreshBtn("btn-wd-refresh-cd");
                 return;
             }
 
@@ -1323,9 +1387,7 @@
             refreshWdQuote(true);
         };
         if (btnStd) btnStd.onclick = () => setRail("POCKET_WITHDRAW");
-        if (btnSp && sponsConfigured) {
-            btnSp.onclick = () => setRail("SPONSORED_WITHDRAW");
-        }
+        if (btnSp && sponsConfigured) btnSp.onclick = () => setRail("SPONSORED_WITHDRAW");
 
         byId("btn-wd-self").onclick = () => {
             recipInp.value = myAddr;
@@ -1341,23 +1403,20 @@
             const curStation = P.getActivePocketStationUrl();
             const curInfo = P.getPocketStationInfo();
 
-            const rawRecipVal = String(recipInp.value || "").trim();
-            const unwrapped = C.unwrapNahPaymentInput(rawRecipVal);
-            if (unwrapped && (/^(nah|bitcoin):/i.test(unwrapped) || unwrapped !== rawRecipVal)) {
-                try {
-                    const dec = C.decodeNahPaymentUri(unwrapped, curStation, true);
-                    recipInp.value = dec.recipient_address;
-                    if (dec.amount_nah_big > 0n) {
-                        amtInp.value = dec.amount_nah_big.toLocaleString("en-US");
-                    }
-                    if (dec.preferred_rail === "POCKET_WITHDRAW" || (dec.preferred_rail === "SPONSORED_WITHDRAW" && sponsConfigured)) {
-                        selectedRail = dec.preferred_rail;
-                        syncRailButtons();
-                    }
-                } catch (e) {}
+            const parsedIn = C.tryParseNahInput(recipInp.value, curStation, false);
+            if (parsedIn.isUri && parsedIn.decoded) {
+                const dec = parsedIn.decoded;
+                recipInp.value = dec.recipient_address;
+                if (dec.amount_nah_big > 0n) {
+                    amtInp.value = dec.amount_nah_big.toLocaleString("en-US");
+                }
+                if (dec.preferred_rail === "POCKET_WITHDRAW" || (dec.preferred_rail === "SPONSORED_WITHDRAW" && sponsConfigured)) {
+                    selectedRail = dec.preferred_rail;
+                    syncRailButtons();
+                }
             }
 
-            const cleanR = String(recipInp.value || "").trim().toLowerCase();
+            const cleanR = parsedIn.address;
             const forbiddenReason = C.isValidP2trAddress(cleanR)
                 ? C.getForbiddenRecipientReason(cleanR, curInfo)
                 : "";
@@ -1365,7 +1424,7 @@
             if (badgeEl) {
                 if (C.isValidP2trAddress(cleanR) && !forbiddenReason) {
                     badgeEl.style.display = "block";
-                    badgeEl.innerHTML = `${cleanR === myAddr ? "✓ Your Bitcoin Wallet Checksum: " : "✓ Destination Checksum: "}${C.formatAddressHighlight(cleanR)}`;
+                    badgeEl.innerHTML = `${cleanR === myAddr ? "✓ Your Bitcoin Wallet Checksum: " : "✓ Destination Checksum: "}${P.formatAddressHighlight(cleanR)}`;
                 } else {
                     badgeEl.style.display = "none";
                 }
@@ -1395,9 +1454,7 @@
                     });
                     if (myWdSeq !== withdrawQuoteSeq || activeDrawerMode !== "withdraw") return;
 
-                    activeQuote = q;
                     const curBal = P.resolveQuotedPocketBalance(q);
-                    const minFl = P.getPolicyBound(liveInfo, "min_pocket_balance_nah", 1n);
                     const liveMinWd = P.getPolicyBound(liveInfo, "min_l1_withdraw_nah", 1n);
 
                     if (selectedRail === "SPONSORED_WITHDRAW") {
@@ -1406,59 +1463,47 @@
                             qBox.innerHTML = `<span style="color:#be123c;">⚠️ nah-paid withdrawals are temporarily paused on this Station — switch to <strong>MY BTC FEE COIN</strong> above.</span>`;
                             return;
                         }
-                        const maxWdBig = C.parseNonNegBigInt(sq.max_withdraw_nah ?? 0, C.MAX_NAH_SUPPLY) ?? 0n;
-                        const maxWdFeeBig = C.parseNonNegBigInt(sq.max_withdraw_fee_nah ?? 0, C.MAX_NAH_SUPPLY) ?? 0n;
-                        const sponsFeeBig = C.parseNonNegBigInt(sq.sponsored_fee_nah ?? 0, C.MAX_NAH_SUPPLY) ?? 0n;
-                        const feeNah = (amtBig === maxWdBig && maxWdFeeBig > 0n) ? maxWdFeeBig : sponsFeeBig;
+                        const feeNah = resolveSponsoredWithdrawFeeBig(sq, amtBig);
                         const totDebit = amtBig + feeNah;
-                        const okBal = curBal >= totDebit;
-                        const rem = okBal ? (curBal - totDebit) : 0n;
-                        const floorErr = okBal && rem > 0n && rem < minFl;
+                        const debitCheck = P.checkPocketDebitFeasibility(curBal, totDebit, liveInfo, "total debit");
 
-                        let warnHtml = "";
-                        if (!okBal) {
-                            warnHtml = `<div style="color:#be123c; margin-top:4px;">⚠️ Pocket balance (${C.formatNahInt(curBal)}) is below total debit.</div>`;
-                        } else if (floorErr) {
-                            warnHtml = P.formatPocketFloorWarning(rem, minFl);
-                        }
+                        activeQuote = { ...q, resolvedSponsoredFeeBig: feeNah };
 
                         qBox.innerHTML = `
-                            <div style="display:flex; justify-content:space-between;"><span>• Timechain Payout to Recipient:</span><strong style="color:#059669;">${C.formatNahInt(amtBig)}</strong></div>
-                            <div style="display:flex; justify-content:space-between;"><span>• Station Exit Fee (paid in nah):</span><strong>${C.formatNahInt(feeNah)}</strong></div>
-                            <div style="display:flex; justify-content:space-between; border-top:1px solid #dbeafe; margin-top:4px; padding-top:4px;"><span>• Total Pocket Debit:</span><strong>${C.formatNahInt(totDebit)}</strong></div>
-                            ${warnHtml}
+                            <div class="quote-row"><span>• Timechain Payout to Recipient:</span><strong style="color:#059669;">${C.formatNahInt(amtBig)}</strong></div>
+                            <div class="quote-row"><span>• Station Exit Fee (paid in nah):</span><strong>${C.formatNahInt(feeNah)}</strong></div>
+                            <div class="quote-row quote-row-total"><span>• Total Pocket Debit:</span><strong>${C.formatNahInt(totDebit)}</strong></div>
+                            ${debitCheck.balWarnHtml || debitCheck.floorWarnHtml}
                         `;
-                        execBtn.disabled = !(okBal && !floorErr);
+                        execBtn.disabled = !debitCheck.ok || hasPreparedLock;
                     } else {
                         const std = q.standard_withdraw || {};
                         const netSats = Number(std.recommended_fee_sats || 0);
                         const stSats = Number(std.station_fee_sats || 0);
                         const totSats = netSats + stSats;
-                        const okBal = curBal >= amtBig;
-                        const tooSmallNonSweep = amtBig < liveMinWd && amtBig !== curBal;
-                        const rem = okBal ? (curBal - amtBig) : 0n;
-                        const floorErr = okBal && rem > 0n && rem < minFl;
+                        const debitCheck = P.checkPocketDebitFeasibility(curBal, amtBig, liveInfo, "withdrawal amount");
+                        const tooSmallNonSweep = debitCheck.enough && amtBig < liveMinWd && amtBig !== curBal;
                         const highFeeNote = totSats > P.HIGH_MINER_FEE_WARN_SATS
                             ? `<div style="color:#b45309; margin-top:4px;">⚠️ High Bitcoin fee notice: Miner + exit fee is ${totSats.toLocaleString("en-US")} sats.</div>`
                             : "";
 
-                        let warnHtml = "";
-                        if (!okBal) {
-                            warnHtml = `<div style="color:#be123c; margin-top:4px;">⚠️ Pocket balance (${C.formatNahInt(curBal)}) is below withdrawal amount.</div>`;
-                        } else if (tooSmallNonSweep) {
-                            warnHtml = `<div style="color:#be123c; margin-top:4px;">⚠️ Minimum withdrawal is ${C.formatNahInt(liveMinWd)} (or tap MAX to sweep your full ${C.formatNahInt(curBal)} balance).</div>`;
-                        } else if (floorErr) {
-                            warnHtml = P.formatPocketFloorWarning(rem, minFl);
+                        let warnHtml = debitCheck.balWarnHtml;
+                        if (!warnHtml) {
+                            warnHtml = tooSmallNonSweep
+                                ? `<div style="color:#be123c; margin-top:4px;">⚠️ Minimum withdrawal is ${C.formatNahInt(liveMinWd)} (or tap MAX to sweep your full ${C.formatNahInt(curBal)} balance).</div>`
+                                : debitCheck.floorWarnHtml;
                         }
 
+                        activeQuote = q;
+
                         qBox.innerHTML = `
-                            <div style="display:flex; justify-content:space-between;"><span>• Timechain Payout to Recipient:</span><strong style="color:#059669;">${C.formatNahInt(amtBig)} (0 nah fee)</strong></div>
-                            <div style="display:flex; justify-content:space-between;"><span>• Bitcoin Miner + Exit Fee:</span><strong>${totSats.toLocaleString("en-US")} sats (from your BTC fee coin)</strong></div>
+                            <div class="quote-row"><span>• Timechain Payout to Recipient:</span><strong style="color:#059669;">${C.formatNahInt(amtBig)} (0 nah fee)</strong></div>
+                            <div class="quote-row"><span>• Bitcoin Miner + Exit Fee:</span><strong>${totSats.toLocaleString("en-US")} sats (from your BTC fee coin)</strong></div>
                             <div style="font-size:10.5px; color:#64748b; margin-top:4px;">🛡️ Browser verifies Vault inputs on the Bitcoin timechain, pins exact sat outputs &amp; recomputes BIP-341 TapSighash locally.</div>
                             ${highFeeNote}
                             ${warnHtml}
                         `;
-                        execBtn.disabled = !(okBal && !tooSmallNonSweep && !floorErr);
+                        execBtn.disabled = !(debitCheck.ok && !tooSmallNonSweep) || hasPreparedLock;
                     }
                 } catch (err) {
                     if (myWdSeq !== withdrawQuoteSeq || activeDrawerMode !== "withdraw") return;
@@ -1534,26 +1579,21 @@
 
                 let finalResp;
                 if (selectedRail === "SPONSORED_WITHDRAW") {
-                    const sq = activeQuote.sponsored_withdraw || {};
-                    const maxWdBig = C.parseNonNegBigInt(sq.max_withdraw_nah ?? 0, C.MAX_NAH_SUPPLY) ?? 0n;
-                    const maxWdFeeBig = C.parseNonNegBigInt(sq.max_withdraw_fee_nah ?? 0, C.MAX_NAH_SUPPLY) ?? 0n;
-                    const sponsFeeBig = C.parseNonNegBigInt(sq.sponsored_fee_nah ?? 0, C.MAX_NAH_SUPPLY) ?? 0n;
-                    const maxFeeBig = (amtBig === maxWdBig && maxWdFeeBig > 0n) ? maxWdFeeBig : sponsFeeBig;
-
-                    const auth = await C.buildSignedStationAuth({
-                        stationPubkeyHex: liveInfo.station_pubkey_hex,
+                    const maxFeeBig = activeQuote.resolvedSponsoredFeeBig ?? resolveSponsoredWithdrawFeeBig(activeQuote.sponsored_withdraw, amtBig);
+                    finalResp = await P.postSignedPocketAction({
+                        path: "/station/v1/pocket/withdraw/sponsored",
                         action: "withdraw_spons",
                         parts: [myAddr, cleanR, amtBig.toString(), maxFeeBig.toString(), String(nonce)],
-                        serverTimeOffsetSec: P.getPocketServerOffsetSec(),
+                        payload: {
+                            user_address: myAddr,
+                            recipient_address: cleanR,
+                            amount_nah: C.toJsonSafeInt(amtBig),
+                            max_sponsored_fee_nah: C.toJsonSafeInt(maxFeeBig),
+                            auth_nonce: nonce
+                        },
+                        stationUrl: liveStation,
+                        stationPubkeyHex: liveInfo.station_pubkey_hex,
                         expectedAddress: myAddr
-                    });
-                    finalResp = await P.postStationJson(liveStation, "/station/v1/pocket/withdraw/sponsored", {
-                        user_address: myAddr,
-                        recipient_address: cleanR,
-                        amount_nah: C.toJsonSafeInt(amtBig),
-                        max_sponsored_fee_nah: C.toJsonSafeInt(maxFeeBig),
-                        auth_nonce: nonce,
-                        ...auth
                     });
                 } else {
                     const coins = await C.fetchCrossVerifiedL1Coins(myAddr, liveStation);
@@ -1568,21 +1608,21 @@
                     if (!pick.ok) throw new Error(pick.reason);
 
                     const reqOps = pick.selected.map(c => c.outpoint);
-                    const authPrep = await C.buildSignedStationAuth({
-                        stationPubkeyHex: liveInfo.station_pubkey_hex,
+                    const prepResp = await P.postSignedPocketAction({
+                        path: "/station/v1/pocket/withdraw/prepare",
                         action: "withdraw_prep",
                         parts: [myAddr, cleanR, amtBig.toString(), String(pick.feeSats), reqOps.join(","), String(nonce)],
-                        serverTimeOffsetSec: P.getPocketServerOffsetSec(),
+                        payload: {
+                            user_address: myAddr,
+                            recipient_address: cleanR,
+                            amount_nah: C.toJsonSafeInt(amtBig),
+                            fee_sats: pick.feeSats,
+                            user_sat_outpoints: reqOps,
+                            auth_nonce: nonce
+                        },
+                        stationUrl: liveStation,
+                        stationPubkeyHex: liveInfo.station_pubkey_hex,
                         expectedAddress: myAddr
-                    });
-                    const prepResp = await P.postStationJson(liveStation, "/station/v1/pocket/withdraw/prepare", {
-                        user_address: myAddr,
-                        recipient_address: cleanR,
-                        amount_nah: C.toJsonSafeInt(amtBig),
-                        fee_sats: pick.feeSats,
-                        user_sat_outpoints: reqOps,
-                        auth_nonce: nonce,
-                        ...authPrep
                     });
 
                     let signedConf;
@@ -1602,34 +1642,29 @@
                         throw verifyErr;
                     }
 
-                    const authConf = await C.buildSignedStationAuth({
-                        stationPubkeyHex: liveInfo.station_pubkey_hex,
+                    finalResp = await P.postSignedPocketAction({
+                        path: "/station/v1/pocket/withdraw/confirm",
                         action: "withdraw_conf",
                         parts: [signedConf.withdrawal_id, signedConf.txid],
-                        serverTimeOffsetSec: P.getPocketServerOffsetSec(),
+                        payload: {
+                            withdrawal_id: signedConf.withdrawal_id,
+                            user_sat_sigs_hex: signedConf.user_sat_sigs_hex
+                        },
+                        stationUrl: liveStation,
+                        stationPubkeyHex: liveInfo.station_pubkey_hex,
                         expectedAddress: myAddr
-                    });
-                    finalResp = await P.postStationJson(liveStation, "/station/v1/pocket/withdraw/confirm", {
-                        withdrawal_id: signedConf.withdrawal_id,
-                        user_sat_sigs_hex: signedConf.user_sat_sigs_hex,
-                        ...authConf
                     });
                     C.markSessionOutpointsSpent(signedConf.spent_user_outpoints);
                 }
 
-                P.applyImmediatePocketSync(finalResp);
                 if (!P.isUnlockedFor(myAddr)) return;
                 if (resBox) {
                     resBox.style.display = "block";
-                    resBox.innerHTML = `
-                        <div class="card-dark" style="margin:0; border-color:#10b981;">
-                            <div style="color:#34d399; font-weight:700; margin-bottom:4px;">✅ BITCOIN TIMECHAIN PAYOUT BROADCASTED!</div>
-                            <div style="font-size:11px; color:#cbd5e1; word-break:break-all;">
-                                Sent <strong>${C.formatNahInt(amtBig)}</strong> to ${esc(cleanR)}<br>
-                                TxID: <a href="https://mempool.space/tx/${esc(finalResp.txid)}" target="_blank" rel="noopener noreferrer" style="color:#fada5e; text-decoration:underline;">${esc(finalResp.txid)} ↗</a>
-                            </div>
-                        </div>
-                    `;
+                    resBox.innerHTML = renderTimechainBroadcastCard({
+                        headline: "✅ BITCOIN TIMECHAIN PAYOUT BROADCASTED!",
+                        detailHtml: `Sent <strong>${C.formatNahInt(amtBig)}</strong> to ${esc(cleanR)}`,
+                        txid: finalResp.txid
+                    });
                 }
                 execBtn.textContent = "✓ BROADCASTED ON BITCOIN";
                 await P.refreshPocketState(false);
@@ -1712,13 +1747,20 @@
         const P = pocket();
         const btnWeb = byId("btn-pos-mode-web");
         const btnRaw = byId("btn-pos-mode-raw");
-        if (btnWeb) btnWeb.classList.toggle("active", posQrFormat === "web");
-        if (btnRaw) btnRaw.classList.toggle("active", posQrFormat === "raw");
-        if (!posActiveSale) return;
-        const payload = getActivePosQrPayload();
-        P.renderSafeQrSvg(byId("pos-qr-svg-slot"), payload);
-        const uriEl = byId("pos-uri-text");
-        if (uriEl) uriEl.textContent = payload;
+        if (!posActiveSale) {
+            if (btnWeb) btnWeb.classList.toggle("active", posQrFormat === "web");
+            if (btnRaw) btnRaw.classList.toggle("active", posQrFormat === "raw");
+            return;
+        }
+        P.renderQrModeStage({
+            format: posQrFormat,
+            webBtn: btnWeb,
+            rawBtn: btnRaw,
+            svgSlot: byId("pos-qr-svg-slot"),
+            uriEl: byId("pos-uri-text"),
+            rawNahUri: posActiveSale.rawUri,
+            webUri: posActiveSale.webUri
+        });
     }
 
     async function loadMerchantPosStation(rawUrl) {
@@ -1750,6 +1792,7 @@
         try {
             const bundle = await P.fetchAndVerifyStationBundle(normUrl, false);
             const info = bundle.info;
+            const health = bundle.health;
             const coldAddr = String(info.cold_address || "").trim().toLowerCase();
             if (!C.isValidP2trAddress(coldAddr)) {
                 throw new Error("Station has not configured a valid bc1p STATION_COLD_ADDRESS yet.");
@@ -1774,19 +1817,16 @@
 
             const privateNote = bundle.urlBind.privateUnbound ? " • Private/Unbound URL" : "";
             const posFixBtn = P.buildSafeBoundSwitchBtn(normUrl, bundle.urlBind, "data-switch-pos-station", "LOAD BOUND POS URL");
-            const errReason = !bundle.urlBind.ok
-                ? bundle.urlBind.reason
-                : (!bundle.porRes.ok ? bundle.porRes.reason : (!bundle.vaultStatus.coversLiabilities ? bundle.vaultStatus.reason : (info.status_note || "Reserve deficit detected")));
 
             let headColor = "#be123c";
-            let headLine = `⚠️ ${esc(errReason)}`;
-            if (bundle.reserveHealthy) {
+            let headLine = `⚠️ ${esc(health.reason)}`;
+            if (health.reserveHealthy) {
                 headColor = "#059669";
                 headLine = `✓ Register Ready • Bitcoin Vault Verified${esc(privateNote)}`;
-            } else if (bundle.confirmingOnly) {
+            } else if (health.confirmingOnly) {
                 headColor = "#0b4594";
                 headLine = `⏳ Register Ready • ${esc(bundle.vaultStatus.reason)}${esc(privateNote)}`;
-            } else if (bundle.explorerOfflineOnly) {
+            } else if (health.explorerOfflineOnly) {
                 headColor = "#b45309";
                 headLine = `⏳ Register Ready • Schnorr Proof OK (Timechain Explorer Offline)${esc(privateNote)}`;
             }
@@ -1798,7 +1838,7 @@
                     </div>
                     ${posFixBtn}
                     <div style="word-break:break-all; font-family:var(--font-mono); font-size:11px;">
-                        ❄️ Cold Wallet Target: <strong>${C.formatAddressHighlight(coldAddr)}</strong>
+                        ❄️ Cold Wallet Target: <strong>${P.formatAddressHighlight(coldAddr)}</strong>
                     </div>
                     <div style="font-size:11px; color:#64748b; margin-top:3px;">
                         Min counter sale / check-in: <strong>${C.formatNahInt(minTr)}</strong> • Fee: <strong>${esc(P.formatFeeRatePlain(feePpm))}</strong>
@@ -1843,7 +1883,7 @@
         posPollInFlight = true;
 
         try {
-            const st = await P.fetchJson(`${pollUrl}/station/v1/state/${encodeURIComponent(pollCold)}`);
+            const st = await P.fetchStationJson(pollUrl, `/station/v1/state/${encodeURIComponent(pollCold)}`);
             if (pollUrl !== activePosStationUrl || pollCold !== posColdAddress || !posStationInfo) {
                 return;
             }
@@ -1888,17 +1928,11 @@
                         if (posActiveSale.isStatic) {
                             if (banner) {
                                 banner.style.display = "block";
-                                banner.innerHTML = `
-                                    <div style="font-family:var(--font-mono); font-size:16px; margin-bottom:5px;">
-                                        ✅ TAP #${posActiveSale.tapCount}: +${C.formatNahInt(txAmtBig)} PAID!
-                                    </div>
-                                    <div style="margin-bottom:6px;">
-                                        <span class="match-code-chip">RECEIPT CODE ${esc(matchCode)}</span>
-                                    </div>
-                                    <div style="font-size:11.5px; font-weight:500;">
-                                        BIP-340 Schnorr Verified • Payer: ${C.shortAddress(tx.sender_address)} • ${esc(P.formatLocalTime(tx.created_at))}
-                                    </div>
-                                `;
+                                banner.innerHTML = renderPosPaidBannerHtml({
+                                    headline: `✅ TAP #${posActiveSale.tapCount}: +${C.formatNahInt(txAmtBig)} PAID!`,
+                                    matchCode,
+                                    detailHtml: `BIP-340 Schnorr Verified • Payer: ${P.shortAddress(tx.sender_address)} • ${esc(P.formatLocalTime(tx.created_at))}`
+                                });
                             }
                             if (pollSt) {
                                 pollSt.style.color = "#059669";
@@ -1909,17 +1943,11 @@
                             if (memBanner) memBanner.style.display = "none";
                             if (banner) {
                                 banner.style.display = "block";
-                                banner.innerHTML = `
-                                    <div style="font-family:var(--font-mono); font-size:16.5px; margin-bottom:5px;">
-                                        ✅ PAID ${C.formatNahInt(txAmtBig)}!
-                                    </div>
-                                    <div style="margin-bottom:6px;">
-                                        <span class="match-code-chip">RECEIPT CODE ${esc(matchCode)}</span>
-                                    </div>
-                                    <div style="font-size:11.5px; font-weight:500;">
-                                        BIP-340 Schnorr Signature Verified • Payer: ${C.shortAddress(tx.sender_address)}
-                                    </div>
-                                `;
+                                banner.innerHTML = renderPosPaidBannerHtml({
+                                    headline: `✅ PAID ${C.formatNahInt(txAmtBig)}!`,
+                                    matchCode,
+                                    detailHtml: `BIP-340 Schnorr Signature Verified • Payer: ${P.shortAddress(tx.sender_address)}`
+                                });
                             }
                             if (pollSt) {
                                 pollSt.style.color = "#059669";
@@ -1933,14 +1961,10 @@
                         const memBanner = byId("pos-mempool-banner");
                         if (memBanner && (posActiveSale.isStatic || !posActiveSale.mempoolSeenTxid)) {
                             memBanner.style.display = "block";
-                            memBanner.innerHTML = `
-                                <div style="color:#fada5e; font-family:var(--font-mono); font-size:11.5px; font-weight:700; margin-bottom:4px;">
-                                    ⏳ BITCOIN TIMECHAIN PAYOUT BROADCAST (0 CONFS • ${esc(matchCode)})
-                                </div>
-                                <div style="font-weight:500; color:#fceea7;">
-                                    Buyer broadcast <strong>${C.formatNahInt(txAmtBig)}</strong> on the Bitcoin timechain. Wait for Bitcoin confirmation on larger orders (<a href="https://mempool.space/address/${esc(pollCold)}" target="_blank" rel="noopener noreferrer" style="color:#00f0ff; text-decoration:underline;">View Cold Address on Bitcoin ↗</a>).
-                                </div>
-                            `;
+                            memBanner.innerHTML = renderPosMempoolBannerHtml({
+                                headline: `⏳ BITCOIN TIMECHAIN PAYOUT BROADCAST (0 CONFS • ${matchCode})`,
+                                bodyHtml: `Buyer broadcast <strong>${C.formatNahInt(txAmtBig)}</strong> on the Bitcoin timechain. Wait for Bitcoin confirmation on larger orders (<a href="https://mempool.space/address/${esc(pollCold)}" target="_blank" rel="noopener noreferrer" style="color:#00f0ff; text-decoration:underline;">View Cold Address on Bitcoin ↗</a>).`
+                            });
                         }
                     }
                 }
@@ -1967,8 +1991,9 @@
                             posActiveSale.tapCount = (posActiveSale.tapCount || 0) + 1;
                             playPosSuccessTone();
 
-                            const payerTxt = hit.counterparty ? ` • Payer: ${C.shortAddress(hit.counterparty)}` : "";
+                            const payerTxt = hit.counterparty ? ` • Payer: ${P.shortAddress(hit.counterparty)}` : "";
                             const blkTxt = Number(hit.blockHeight || 0) > 0 ? `Block #${Number(hit.blockHeight).toLocaleString("en-US")}` : "Confirmed";
+                            const detailHtml = `${esc(blkTxt)}${payerTxt} • <a href="https://mempool.space/tx/${esc(hit.txid)}" target="_blank" rel="noopener noreferrer" style="color:#fef08a; text-decoration:underline;">View Tx ↗</a>`;
 
                             if (posActiveSale.isStatic) {
                                 if (posActiveSale.mempoolSeenTxid === hit.txid) {
@@ -1977,28 +2002,20 @@
                                 }
                                 if (banner) {
                                     banner.style.display = "block";
-                                    banner.innerHTML = `
-                                        <div style="font-family:var(--font-mono); font-size:15.5px; margin-bottom:5px;">
-                                            ✅ TAP #${posActiveSale.tapCount}: +${C.formatNahInt(hit.amountNahBig)} CONFIRMED ON BITCOIN!
-                                        </div>
-                                        <div style="font-size:11.5px; font-weight:500;">
-                                            ${esc(blkTxt)}${payerTxt} • <a href="https://mempool.space/tx/${esc(hit.txid)}" target="_blank" rel="noopener noreferrer" style="color:#fef08a; text-decoration:underline;">View Tx ↗</a>
-                                        </div>
-                                    `;
+                                    banner.innerHTML = renderPosPaidBannerHtml({
+                                        headline: `✅ TAP #${posActiveSale.tapCount}: +${C.formatNahInt(hit.amountNahBig)} CONFIRMED ON BITCOIN!`,
+                                        detailHtml
+                                    });
                                 }
                             } else {
                                 posActiveSale.paid = true;
                                 if (memBanner) memBanner.style.display = "none";
                                 if (banner) {
                                     banner.style.display = "block";
-                                    banner.innerHTML = `
-                                        <div style="font-family:var(--font-mono); font-size:16px; margin-bottom:5px;">
-                                            ✅ CONFIRMED ${C.formatNahInt(hit.amountNahBig)} ON BITCOIN!
-                                        </div>
-                                        <div style="font-size:11.5px; font-weight:500;">
-                                            ${esc(blkTxt)}${payerTxt} • <a href="https://mempool.space/tx/${esc(hit.txid)}" target="_blank" rel="noopener noreferrer" style="color:#fef08a; text-decoration:underline;">View Tx ↗</a>
-                                        </div>
-                                    `;
+                                    banner.innerHTML = renderPosPaidBannerHtml({
+                                        headline: `✅ CONFIRMED ${C.formatNahInt(hit.amountNahBig)} ON BITCOIN!`,
+                                        detailHtml
+                                    });
                                 }
                                 if (pollSt) {
                                     pollSt.style.color = "#059669";
@@ -2010,14 +2027,10 @@
                             posActiveSale.mempoolSeenTxid = hit.txid;
                             if (memBanner) {
                                 memBanner.style.display = "block";
-                                memBanner.innerHTML = `
-                                    <div style="color:#fada5e; font-family:var(--font-mono); font-size:11.5px; font-weight:700; margin-bottom:4px;">
-                                        ⏳ BITCOIN TIMECHAIN MEMPOOL DETECTED (0 CONFS)
-                                    </div>
-                                    <div style="font-weight:500; color:#fceea7;">
-                                        Buyer broadcast <strong>${C.formatNahInt(hit.amountNahBig)}</strong> directly on the Bitcoin timechain — auto-upgrades to green once confirmed (<a href="https://mempool.space/tx/${esc(hit.txid)}" target="_blank" rel="noopener noreferrer" style="color:#00f0ff; text-decoration:underline;">View Mempool Tx ↗</a>).
-                                    </div>
-                                `;
+                                memBanner.innerHTML = renderPosMempoolBannerHtml({
+                                    headline: "⏳ BITCOIN TIMECHAIN MEMPOOL DETECTED (0 CONFS)",
+                                    bodyHtml: `Buyer broadcast <strong>${C.formatNahInt(hit.amountNahBig)}</strong> directly on the Bitcoin timechain — auto-upgrades to green once confirmed (<a href="https://mempool.space/tx/${esc(hit.txid)}" target="_blank" rel="noopener noreferrer" style="color:#00f0ff; text-decoration:underline;">View Mempool Tx ↗</a>).`
+                                });
                             }
                         }
                     }
@@ -2043,27 +2056,26 @@
         const el = byId("pos-recent-list");
         if (!el) return;
         if (!incomingList.length) {
-            el.innerHTML = `No payments recorded yet for ${C.shortAddress(posColdAddress)}.`;
+            el.innerHTML = `No payments recorded yet for ${P.shortAddress(posColdAddress)}.`;
             return;
         }
         const rows = [];
         for (const tx of incomingList.slice(0, 12)) {
             const ok = await C.verifyPaymentReceipt(tx, stationPubkeyHex);
             const matchCode = C.formatReceiptMatchCode(tx.transfer_id);
-            const rail = String(tx.rail || "").trim().toUpperCase();
-            const isInstantPocket = rail === "POCKET_TO_POCKET";
+            const isInstantPocket = String(tx.rail || "").trim().toUpperCase() === "POCKET_TO_POCKET";
             const railBadge = isInstantPocket
                 ? `<span style="color:#059669; font-size:10.5px; font-weight:700; margin-left:4px;">⚡ INSTANT</span>`
                 : `<span style="background:#fff7ed; color:#9a3412; border:1px solid #f4a261; border-radius:4px; padding:1px 5px; font-size:9.5px; font-weight:700; margin-left:4px;">⛓️ TIMECHAIN (CHECK CONFS)</span>`;
 
             rows.push(`
-                <div style="padding:8px 0; border-bottom:1px solid #e2e8f0; display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                <div class="receipt-row flex-between" style="gap:8px;">
                     <div>
                         <strong style="font-family:var(--font-mono); color:${isInstantPocket ? "#059669" : "#9a3412"};">+${C.formatNahInt(tx.amount_nah)}</strong>
                         <span style="background:#060d1c; color:#fada5e; border-radius:4px; padding:1px 6px; font-family:var(--font-mono); font-size:10px; font-weight:700; margin-left:4px;">${esc(matchCode)}</span>
                         ${railBadge}
                         ${ok ? '<span style="color:#059669; font-size:11px; font-weight:700;"> ✓</span>' : '<span style="color:#be123c;"> ⚠️</span>'}
-                        <div style="font-size:10.5px; color:#64748b; margin-top:2px;">From: ${C.shortAddress(tx.sender_address)}</div>
+                        <div style="font-size:10.5px; color:#64748b; margin-top:2px;">From: ${P.shortAddress(tx.sender_address)}</div>
                     </div>
                     <span style="font-size:10.5px; color:#64748b; white-space:nowrap;">${esc(P.formatLocalTime(tx.created_at))}</span>
                 </div>
@@ -2122,7 +2134,7 @@
             if (staticBtn) staticBtn.disabled = true;
             if (activeBtn) activeBtn.textContent = "⏳ LOCKING BASELINE...";
             [snap, coldBaseline] = await Promise.all([
-                P.fetchJson(`${activePosStationUrl}/station/v1/state/${encodeURIComponent(posColdAddress)}`),
+                P.fetchStationJson(activePosStationUrl, `/station/v1/state/${encodeURIComponent(posColdAddress)}`),
                 C.snapshotColdAddressBaseline(posColdAddress)
             ]);
         } catch (err) {
@@ -2243,8 +2255,7 @@
                 if (qp) cand = C.unwrapNahPaymentInput(qp);
             }
             if (!cand) return "";
-            const dec = C.decodeNahPaymentUri(cand, P.getActivePocketStationUrl(), true);
-            return dec.nah_uri;
+            return C.decodeNahPaymentUri(cand, P.getActivePocketStationUrl(), true).nah_uri;
         } catch (e) {
             return "";
         }
@@ -2255,7 +2266,7 @@
         if (!foundUri) return;
         const C = core();
         const P = pocket();
-        P.openPayTab("tab-pocket");
+        openPayTab("tab-pocket");
         if (P.getUnlockedAccount() && C.isSessionUnlocked()) {
             P.setPendingDeepLinkUri("");
             P.clearAddressBarDeepLink();
@@ -2271,6 +2282,13 @@
         const C = core();
         const P = pocket();
 
+        window.addEventListener(P.EVT_TEARDOWN_DRAWERS, closePocketDrawer);
+        window.addEventListener(P.EVT_UNLOCK_DEEPLINK, (e) => {
+            if (e && e.detail && e.detail.uri) {
+                routeDecodedUriOrSend(e.detail.uri, true);
+            }
+        });
+
         document.addEventListener("click", (e) => {
             if (!e.target || typeof e.target.closest !== "function") return;
 
@@ -2280,9 +2298,9 @@
                 const target = tabBtn.getAttribute("data-open-tab");
                 if (!target) return;
                 if (tabBtn.classList.contains("tab-btn")) {
-                    P.openPayTab(target);
+                    openPayTab(target);
                 } else {
-                    setTimeout(() => P.openPayTab(target), 75);
+                    setTimeout(() => openPayTab(target), 75);
                 }
                 return;
             }
@@ -2326,22 +2344,19 @@
                 return;
             }
 
-            const openDepBtn = e.target.closest("[data-open-deposit]");
-            if (openDepBtn) {
+            if (e.target.closest("[data-open-deposit]")) {
                 e.preventDefault();
                 openDepositDrawer();
                 return;
             }
 
-            const openRecvBtn = e.target.closest("[data-open-recv]");
-            if (openRecvBtn) {
+            if (e.target.closest("[data-open-recv]")) {
                 e.preventDefault();
                 openReceiveQrDrawer();
                 return;
             }
 
-            const wdBtn = e.target.closest("[data-open-withdraw]");
-            if (wdBtn) {
+            if (e.target.closest("[data-open-withdraw]")) {
                 e.preventDefault();
                 openWithdrawDrawer("", "", "", "", true, true);
                 return;
@@ -2486,17 +2501,12 @@
         if (peerAddrInp) {
             peerAddrInp.oninput = () => {
                 P.touchActivity();
-                const raw = String(peerAddrInp.value || "").trim();
-                if (!raw) return;
-                const unwrapped = C.unwrapNahPaymentInput(raw);
-                if (unwrapped && (/^(nah|bitcoin):/i.test(unwrapped) || unwrapped !== raw)) {
-                    try {
-                        const dec = C.decodeNahPaymentUri(unwrapped, P.getActivePocketStationUrl(), true);
-                        peerAddrInp.value = dec.recipient_address;
-                        if (peerNameInp && !peerNameInp.value.trim() && dec.memo) {
-                            peerNameInp.value = C.truncateUtf8Str(dec.memo, 28);
-                        }
-                    } catch (err) {}
+                const parsed = C.tryParseNahInput(peerAddrInp.value, P.getActivePocketStationUrl(), false);
+                if (parsed.isUri && parsed.decoded) {
+                    peerAddrInp.value = parsed.decoded.recipient_address;
+                    if (peerNameInp && !peerNameInp.value.trim() && parsed.decoded.memo) {
+                        peerNameInp.value = C.truncateUtf8Str(parsed.decoded.memo, 28);
+                    }
                 }
             };
         }
@@ -2504,7 +2514,7 @@
         P.bindEnterKey("zap-peer-addr-input", P.handleAddZapPeerForm);
         P.bindEnterKey("zap-peer-name-input", P.handleAddZapPeerForm);
         bindClick("btn-refresh-zap-board", () => { P.touchActivity(); P.refreshZapBoard(true); });
-        bindClick("btn-board-checkin", P.handleBoardCheckIn);
+        bindClick("btn-board-checkin", handleBoardCheckIn);
 
         // Merchant POS Events
         bindClick("btn-pos-connect", () => loadMerchantPosStation((byId("pos-station-input") || {}).value));
@@ -2529,16 +2539,6 @@
     async function bootNahPayApp() {
         const C = core();
         const P = pocket();
-
-        P.registerAppHooks({
-            stopCameraStream,
-            closePocketDrawer,
-            hasActiveDrawer: () => Boolean(activeDrawerMode),
-            openSendDrawer,
-            routeDecodedUriOrSend,
-            onMerchantTabActivated,
-            stopPosPolling
-        });
 
         P.initTactilePressEngine();
         await C.ensureNumsColdAddress().catch(() => {});
@@ -2571,7 +2571,7 @@
         P.showPocketEntryOrUnlockScreen();
 
         if (P.getPendingDeepLinkUri() || C.hasStoredVault()) {
-            P.openPayTab("tab-pocket");
+            openPayTab("tab-pocket");
         }
 
         if (navigator.onLine) {
