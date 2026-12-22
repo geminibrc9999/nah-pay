@@ -1,5 +1,5 @@
 // ============================================================================
-// NAH-PAY-KEYS.JS (v3.5): LAYER 1A SECP256K1, BIP-86/340, URI & AES-GCM VAULT
+// NAH-PAY-KEYS.JS (v3.6): LAYER 1A SECP256K1, BIP-86/340, URI & AES-GCM VAULT
 // Design Philosophy: Pure-nah BigInt Precision • Zero-Keyboard • Zero-String RAM
 // Load Order: nah-pay-keys.js (1A) -> nah-pay-core.js (1B) -> pocket (2) -> app (3)
 // ============================================================================
@@ -12,7 +12,7 @@
 
     function assertWebSubtleReady() {
         if (!webBtcApi || !webBtcApi.subtle || typeof webBtcApi.getRandomValues !== "function") {
-            throw new Error("Secure Context Required: Hardware Web Cryptography API is unavailable. Open nah pay over HTTPS.");
+            throw new Error("Secure HTTPS Connection Required: Browser encryption is unavailable on insecure pages. Open nah pay over https://.");
         }
     }
 
@@ -42,6 +42,8 @@
     const MIN_WITHDRAW_FEE_COIN_SATS = 1000n;
     const MIN_WITHDRAW_FEE_SATS = 30n;
     const MAX_SAFE_MINER_FEE_SATS = 50000n;
+    const MIN_RELAY_FEERATE_SAT_VB = 0.1;
+    const MAX_FEERATE_SAT_VB = 500;
     const MIN_L1_CONFIRMATIONS = 3;
     const MAX_VAULT_MEMPOOL_DEPTH = 4;
     const MAX_DEPOSIT_PACKETS_PER_TX = 12;
@@ -285,6 +287,7 @@
                 }
                 const httpErr = new Error(errMsg);
                 httpErr.httpStatus = res.status;
+                httpErr.isClientReject = (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429);
                 throw httpErr;
             }
 
@@ -297,7 +300,9 @@
             }
         } catch (err) {
             if (err && err.name === "AbortError") {
-                throw new Error(`Timed out after ${Math.round(effTimeout / 1000)}s`);
+                const timeoutErr = new Error(`Timed out after ${Math.round(effTimeout / 1000)}s`);
+                timeoutErr.isTransient = true;
+                throw timeoutErr;
             }
             throw err;
         } finally {
@@ -662,20 +667,20 @@
         if (!s) return "";
         const low = s.toLowerCase();
         if (low.startsWith("bc1q")) {
-            return "Native SegWit (bc1q...) address detected — Station Pockets and nah Runestone carriers require a Taproot bc1p... address.";
+            return "SegWit (bc1q...) address detected — nah pay Pockets require a Taproot bc1p... Bitcoin address (switch to Taproot bc1p at nahkahmotors.com).";
         }
         if (/^[13][a-km-zA-HJ-NP-Z1-9]{24,35}$/.test(s)) {
-            return "Legacy Bitcoin (1... / 3...) address detected — Station Pockets and nah Runestone carriers require a Taproot bc1p... address.";
+            return "Legacy Bitcoin (1... / 3...) address detected — nah pay Pockets require a Taproot bc1p... Bitcoin address.";
         }
         if (low.startsWith("tb1") || low.startsWith("bcrt1")) {
-            return "Testnet / Regtest address detected — enter a Bitcoin mainnet Taproot bc1p... address.";
+            return "Testnet / Regtest address detected — enter a main-network Bitcoin Taproot bc1p... address.";
         }
         if (low.startsWith("bc1p") && s !== low && s !== s.toUpperCase()) {
-            return "Taproot bc1p... address cannot mix uppercase and lowercase characters — check for a copy/paste typo.";
+            return "Taproot bc1p... address cannot mix uppercase and lowercase letters — check for a copy/paste typo.";
         }
         if (!isValidP2trAddress(s)) {
             return low.startsWith("bc1p")
-                ? "Invalid Taproot bc1p... address — Bech32m checksum failed (check for a missing or mistyped character)."
+                ? "Invalid Taproot bc1p... address — address checksum failed (check for a missing or mistyped character)."
                 : "Enter a valid Bitcoin Taproot bc1p... address (or paste a #nah: payment link).";
         }
         return getForbiddenRecipientReason(low, stationInfo);
@@ -830,15 +835,18 @@
         }
         if (!s || s.length > 1400) return "";
 
-        if (/^(?:nah|bitcoin):/i.test(s)) {
-            if (/\s(?:#?(?:nah|bitcoin):|https?:\/\/)/i.test(s)) return MULTIPLE_LINKS_SENTINEL;
-        } else if (/\s/.test(s)) {
-            const tokens = s.match(EMBEDDED_PAY_TOKEN_RE) || [];
-            const payHits = tokens
-                .map(tok => tok.replace(/[.,;:!?]+$/, ""))
-                .filter(tok => /(?:#|[?&](?:uri|qr|nah)=|^#?)(?:nah|bitcoin)(?::|%3a)/i.test(tok));
-            if (payHits.length > 1) return MULTIPLE_LINKS_SENTINEL;
-            if (payHits.length === 1) s = payHits[0];
+        if (/\s/.test(s)) {
+            const hasSecondLink = /\s(?:#?(?:nah|bitcoin):|https?:\/\/[^\s]*#(?:nah|bitcoin)(?::|%3a))/i.test(s);
+            if (/^(?:nah|bitcoin):[^\s?]+\?/i.test(s)) {
+                if (hasSecondLink) return MULTIPLE_LINKS_SENTINEL;
+            } else {
+                const tokens = s.match(EMBEDDED_PAY_TOKEN_RE) || [];
+                const payHits = tokens
+                    .map(tok => tok.replace(/[.,;:!?]+$/, ""))
+                    .filter(tok => /(?:#|[?&](?:uri|qr|nah)=|^#?)(?:nah|bitcoin)(?::|%3a)/i.test(tok));
+                if (payHits.length > 1) return MULTIPLE_LINKS_SENTINEL;
+                if (payHits.length === 1) s = payHits[0];
+            }
         }
 
         const decodeOuterIfPercentEncoded = (val) => {
@@ -1648,7 +1656,7 @@
                 if (mat.address !== "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr" || explainInvalidRecipientAddress(mat.address) !== "") {
                     throw new Error("BIP-86 Taproot vector check failed");
                 }
-                const msg32 = await sha256(utf8Bytes("nah_pay_v80_v35_keys_selftest"));
+                const msg32 = await sha256(utf8Bytes("nah_pay_v80_v36_keys_selftest"));
                 const sig64 = await signSchnorrBip340(msg32, mat.tweakedPriv32);
                 if (!(await verifySchnorrBip340(msg32, mat.outputKey32, sig64))) {
                     throw new Error("BIP-340 Schnorr verify self-test failed");
@@ -1672,7 +1680,10 @@
                 const parsedLink = tryParseNahInput(webQr, "https://station.nahkahmotors.com", true);
                 const parsedAngle = tryParseNahInput(`<${webQr}>`, "https://station.nahkahmotors.com", true);
                 const parsedMd = tryParseNahInput(`[Zap Me](${webQr})`, "https://station.nahkahmotors.com", true);
+                const parsedMdChat = tryParseNahInput(`Check [Zap Me](${webQr}) on SN!`, "https://station.nahkahmotors.com", true);
                 const parsedChat = tryParseNahInput(`Read https://nahkahmotors.com and zap me: ${webQr}!`, "https://station.nahkahmotors.com", true);
+                const parsedRawTrail = tryParseNahInput(`nah:${mat.address} thanks!`, "https://station.nahkahmotors.com", true);
+                const parsedRawMemoSpace = decodeNahPaymentUri(`nah:${mat.address}?amount=100&memo=Iced Latte`, "https://station.nahkahmotors.com", true);
                 const decSchemeless = decodeNahPaymentUri(webQr.replace(/^https:\/\//i, ""), "https://station.nahkahmotors.com", true);
                 const decBtcSlash = decodeNahPaymentUri(`bitcoin://${mat.address}?amount=0.01`, "https://station.nahkahmotors.com", true);
                 const plainAddrParse = tryParseNahInput(mat.address.toUpperCase(), "https://station.nahkahmotors.com", true);
@@ -1692,9 +1703,14 @@
                     parsedAngle.decoded.amount_nah_big !== 250000n ||
                     !parsedMd.isUri ||
                     parsedMd.decoded.amount_nah_big !== 250000n ||
+                    !parsedMdChat.isUri ||
+                    parsedMdChat.decoded.amount_nah_big !== 250000n ||
                     !parsedChat.isUri ||
                     parsedChat.decoded.memo !== "Tea & Cake (Iced) = #1!" ||
                     parsedChat.decoded.amount_nah_big !== 250000n ||
+                    !parsedRawTrail.isUri ||
+                    parsedRawTrail.address !== mat.address ||
+                    parsedRawMemoSpace.memo !== "Iced Latte" ||
                     !blockedMultiLinks ||
                     decSchemeless.amount_nah_big !== 250000n ||
                     decBtcSlash.recipient_address !== mat.address ||
@@ -1751,6 +1767,8 @@
         MIN_WITHDRAW_FEE_COIN_SATS,
         MIN_WITHDRAW_FEE_SATS,
         MAX_SAFE_MINER_FEE_SATS,
+        MIN_RELAY_FEERATE_SAT_VB,
+        MAX_FEERATE_SAT_VB,
         MIN_L1_CONFIRMATIONS,
         MAX_VAULT_MEMPOOL_DEPTH,
         MAX_DEPOSIT_PACKETS_PER_TX,
