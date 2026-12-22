@@ -11,7 +11,7 @@
     <meta name="description" content="nah pay — Instant counter checkout, community zaps, and keyless Merchant Register with 1-for-1 reserve proofs verified live on the Bitcoin timechain for NAH•SOVEREIGN•DIAMOND.">
     <title>NAH PAY 💎 — Instant Counter Checkout &amp; Community Zaps on Bitcoin</title>
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23060e20' stroke='%2300f0ff' stroke-width='4'/%3E%3Cpolygon points='32,10 52,26 32,54 12,26' fill='%2300f0ff'/%3E%3Cpolygon points='32,10 52,26 32,26' fill='%237df9ff'/%3E%3Cpolygon points='12,26 32,26 32,54' fill='%230b4594'/%3E%3C/svg%3E">
-    <link rel="stylesheet" href="nah-pay.css?v=31">
+    <link rel="stylesheet" href="nah-pay.css?v=32">
 </head>
 <body>
     <div class="mainframe">
@@ -593,7 +593,7 @@
                             Spendable in 1 tap: 0 nahs
                         </div>
                         <div style="display: flex; justify-content: center; gap: 8px; flex-wrap: wrap;">
-                            <button type="button" id="pocket-por-badge" class="pill-badge pill-green" style="cursor: pointer; border: none; margin: 0;">
+                            <button type="button" id="pocket-por-badge" class="pill-badge pill-amber" style="cursor: pointer; border: none; margin: 0;">
                                 🛡️ BITCOIN VAULT PROOF: VERIFYING...
                             </button>
                             <button type="button" id="btn-pocket-recv-qr" class="pill-badge pill-zap" style="cursor: pointer; border: none; margin: 0;">
@@ -683,6 +683,9 @@
                         Register Cold Wallet (<span class="inline-code">STATION_COLD_ADDRESS</span>) loads automatically from <span class="inline-code">/station/v1/info</span>.
                     </div>
                 </div>
+
+                <!-- INLINE POS STATUS BANNER (ZERO BLOCKING ALERTS ON PWA TABLETS) -->
+                <div id="pos-status-msg" class="notice-box notice-error" style="display: none; margin: 0 0 12px 0;"></div>
 
                 <!-- PURE NAH SALE ENTRY + STATIC COUNTER QR -->
                 <div class="card-cream">
@@ -945,8 +948,8 @@ COLD_SWEEP_MAX_FEERATE=5.0</div>
 
     </div>
 
-    <script src="nah-pay-core.js?v=31" defer></script>
-    <script src="nah-pay-pocket.js?v=31" defer></script>
-    <script src="nah-pay-app.js?v=31" defer></script>
+    <script src="nah-pay-core.js?v=32" defer></script>
+    <script src="nah-pay-pocket.js?v=32" defer></script>
+    <script src="nah-pay-app.js?v=32" defer></script>
 </body>
 </html>
