@@ -1,5 +1,5 @@
 // ============================================================================
-// NAH-PAY-POCKET.JS (v3.0): LAYER 2 UI/QR TOOLKIT, STATION VERIFIER & POCKET
+// NAH-PAY-POCKET.JS (v3.1): LAYER 2 UI/QR TOOLKIT, STATION VERIFIER & POCKET
 // Design Philosophy: Pure Whole-Number nah • Fail-Closed PoR • Strict 1-Way DAG
 // Load Order: nah-pay-core.js (Layer 1) -> nah-pay-pocket.js (Layer 2) -> nah-pay-app.js (Layer 3)
 // ============================================================================
@@ -601,6 +601,13 @@
         return r === "L1" || r === "TIMECHAIN" || r === "WITHDRAW" || r === "POCKET_WITHDRAW" || r === "SPONSORED_WITHDRAW";
     }
 
+    function isColdRegisterUnlocked() {
+        if (!unlockedAccount) return false;
+        if (walletStateSnap && walletStateSnap.is_cold_register) return true;
+        const coldAddr = String((pocketStationInfo && pocketStationInfo.cold_address) || "").trim().toLowerCase();
+        return Boolean(coldAddr && unlockedAccount.address === coldAddr);
+    }
+
     function applyImmediatePocketSync(respObj) {
         if (walletStateSnap && respObj && respObj.pocket_sync && typeof respObj.pocket_sync === "object") {
             walletStateSnap.pocket_sync = { ...walletStateSnap.pocket_sync, ...respObj.pocket_sync };
@@ -860,6 +867,15 @@
         return core().postApiJson(`${stationUrl}${path}`, payloadObj, timeoutMs);
     }
 
+    async function withPocketActionBusy(fn) {
+        pocketActionBusyCount++;
+        try {
+            return await fn();
+        } finally {
+            pocketActionBusyCount = Math.max(0, pocketActionBusyCount - 1);
+        }
+    }
+
     async function postSignedPocketAction({
         path,
         action,
@@ -875,8 +891,7 @@
         if (!accAddr || !pubHex) {
             throw new Error("Pocket wallet or Station connection is not ready.");
         }
-        pocketActionBusyCount++;
-        try {
+        return await withPocketActionBusy(async () => {
             const auth = await C.buildSignedStationAuth({
                 stationPubkeyHex: pubHex,
                 action,
@@ -892,9 +907,7 @@
                 applyImmediatePocketSync(resp);
             }
             return resp;
-        } finally {
-            pocketActionBusyCount = Math.max(0, pocketActionBusyCount - 1);
-        }
+        });
     }
 
     async function getVerifiedVaultStatus(vaultAddress, requiredLiabilitiesBig, forceRefresh = false) {
@@ -1096,6 +1109,15 @@
             await refreshPocketState(false);
         }
 
+        if ((mode === "deposit" || mode === "send" || mode === "withdraw") && isColdRegisterUnlocked()) {
+            emitPocketEvent(EVT_TEARDOWN_DRAWERS);
+            showPocketNotice(
+                `❄️ <strong>Station Cold Register Wallet:</strong> This <span class="inline-code">bc1p</span> address is configured as <span class="inline-code">STATION_COLD_ADDRESS</span> on this Station, so it cannot open a spending Pocket here. Import a separate daily Cool Wallet to zap or top up, or manage your Cold Wallet UTXOs at <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer" style="color:#be123c; font-weight:700; text-decoration:underline;">nahkahmotors.com ↗</a>.`,
+                true
+            );
+            return false;
+        }
+
         const gate = getPocketStationGate();
         if (mode === "deposit" && !gate.allowDeposit) {
             emitPocketEvent(EVT_TEARDOWN_DRAWERS);
@@ -1147,6 +1169,15 @@
         box.classList.toggle("notice-error", Boolean(isError));
         box.style.display = "block";
         box.innerHTML = htmlMsg;
+        if (isError) {
+            try {
+                const rect = box.getBoundingClientRect();
+                const vh = window.innerHeight || document.documentElement.clientHeight || 800;
+                if (rect.top < 0 || rect.top > (vh - 40)) {
+                    scrollElementIntoViewSmooth(box);
+                }
+            } catch (e) {}
+        }
     }
 
     function hidePocketNotice() {
@@ -1281,6 +1312,9 @@
         lastPorCheck = null;
         lastPocketSyncAt = 0;
         zapBoardCache = { stationUrl: "", coldAddr: "", ts: 0, peers: [] };
+        if (!pendingDeepLinkUri) {
+            hidePocketNotice();
+        }
         const balEl = byId("pocket-nah-bal");
         const subEl = byId("pocket-bounds-sub");
         const porBadge = byId("pocket-por-badge");
@@ -1940,14 +1974,30 @@
 
             applyStationHudUI(info, infoPorCheck.ok ? infoPorCheck : leafPorCheck, vaultStatus, urlBind);
 
+            const isColdReg = isColdRegisterUnlocked();
             const balEl = byId("pocket-nah-bal");
             const subEl = byId("pocket-bounds-sub");
             if (balEl) balEl.textContent = C.formatNahInt(balBig);
             if (subEl) {
-                const cd = Math.max(Number(st.cooldown_remaining_sec || 0), Number(st.withdraw_cooldown_remaining_sec || 0));
-                subEl.textContent = cd > 0
-                    ? `Spendable in 1 tap: ${C.formatNahInt(maxSendBig)} • Cooldown: ${cd}s`
-                    : `Spendable in 1 tap: ${C.formatNahInt(maxSendBig)} • Step #${(st.pocket_sync && st.pocket_sync.next_auth_nonce) || 1}`;
+                if (isColdReg) {
+                    subEl.textContent = "❄️ Station Cold Register (net counter sales sweep to Bitcoin Cold Storage)";
+                } else {
+                    const cd = Math.max(Number(st.cooldown_remaining_sec || 0), Number(st.withdraw_cooldown_remaining_sec || 0));
+                    subEl.textContent = cd > 0
+                        ? `Spendable in 1 tap: ${C.formatNahInt(maxSendBig)} • Cooldown: ${cd}s`
+                        : `Spendable in 1 tap: ${C.formatNahInt(maxSendBig)} • Step #${(st.pocket_sync && st.pocket_sync.next_auth_nonce) || 1}`;
+                }
+            }
+
+            if (isColdReg) {
+                const msgBox = byId("pocket-status-msg");
+                const hasVisibleError = Boolean(msgBox && msgBox.style.display !== "none" && msgBox.classList.contains("notice-error"));
+                if (!hasVisibleError) {
+                    showPocketNotice(
+                        `❄️ <strong>Station Cold Register Imported:</strong> This <span class="inline-code">bc1p</span> address is this Station's <span class="inline-code">STATION_COLD_ADDRESS</span>. Counter sales to it sweep automatically to Bitcoin Cold Storage — use <strong>🏪 MERCHANT</strong> for counter QRs, <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer" style="color:#0b4594; font-weight:700;">nahkahmotors.com ↗</a> to spend on-chain Cold UTXOs, and a separate daily Cool Wallet for Pocket zapping.`,
+                        false
+                    );
+                }
             }
 
             renderPorVerificationStatus(health, leafPorCheck, vaultStatus, urlBind, st.por_proof);
@@ -2103,6 +2153,7 @@
 
         const myAddr = unlockedAccount ? unlockedAccount.address : "";
         const coldAddr = String((pocketStationInfo && pocketStationInfo.cold_address) || "").trim().toLowerCase();
+        const myIsColdReg = isColdRegisterUnlocked();
         const merged = [];
         const seen = new Set();
 
@@ -2145,10 +2196,13 @@
             const auxBtn = item.isSaved
                 ? `<button type="button" class="zap-mini-btn" data-name-peer="${esc(item.address)}" title="Rename peer">✎</button><button type="button" class="zap-mini-btn" data-remove-peer="${esc(item.address)}" title="Remove saved peer">✕</button>`
                 : `<button type="button" class="zap-mini-btn" data-name-peer="${esc(item.address)}" title="Save nickname">+ NAME</button>`;
+            const zapBtn = myIsColdReg
+                ? ""
+                : `<button type="button" class="zap-inline-btn" data-zap-addr="${esc(item.address)}">⚡ ZAP</button>`;
             return renderZapPeerRowHtml({
                 handle: item.handle,
                 subHtml: `${shortAddress(item.address)} • ${esc(item.subNote)}`,
-                actionHtml: `<button type="button" class="zap-inline-btn" data-zap-addr="${esc(item.address)}">⚡ ZAP</button>${auxBtn}`
+                actionHtml: `${zapBtn}${auxBtn}`
             });
         }).join("");
     }
@@ -2157,6 +2211,7 @@
         const box = byId("pocket-zap-board-list");
         if (!box) return;
         const myAddr = unlockedAccount ? unlockedAccount.address : "";
+        const myIsColdReg = isColdRegisterUnlocked();
 
         if (!peersList || !peersList.length) {
             box.innerHTML = `<div style="padding:4px 0; color:#64748b;">No public check-ins yet on this Station — tap <strong>📣 CHECK IN ON BOARD</strong> above to list your Pocket.</div>`;
@@ -2170,7 +2225,9 @@
                 : (findSavedPeerHandle(item.address) || "Active Station Member");
             const actionHtml = isMe
                 ? `<span class="pill-badge pill-green" style="margin:0; font-size:9px; padding:3px 8px;">✓ ON BOARD</span>`
-                : `<button type="button" class="zap-inline-btn" data-zap-addr="${esc(item.address)}">⚡ ZAP</button>`;
+                : (myIsColdReg
+                    ? `<button type="button" class="zap-mini-btn" data-copy-text="${esc(item.address)}">📋 COPY</button>`
+                    : `<button type="button" class="zap-inline-btn" data-zap-addr="${esc(item.address)}">⚡ ZAP</button>`);
             return renderZapPeerRowHtml({
                 handle,
                 subHtml: `${shortAddress(item.address)} • Checked in ${esc(formatLocalTime(item.lastTs))}`,
@@ -2283,6 +2340,10 @@
             return;
         }
         const coldAddr = String((pocketStationInfo && pocketStationInfo.cold_address) || "").trim().toLowerCase();
+        const myIsColdReg = Boolean(
+            (walletStateSnap && walletStateSnap.is_cold_register) ||
+            (coldAddr && myAddress === coldAddr)
+        );
         const rows = [];
 
         for (const tx of txs.slice(0, 20)) {
@@ -2296,6 +2357,7 @@
             const col = isIncoming ? "#059669" : "#be123c";
             const peer = isIncoming ? sAddr : rAddr;
             const isColdPeer = Boolean(coldAddr && peer === coldAddr);
+            const isColdCounterSale = Boolean(isColdPeer || (myIsColdReg && rAddr === myAddress));
             const savedHandle = !isDeposit && !isColdPeer ? findSavedPeerHandle(peer) : "";
             const peerLabel = isDeposit
                 ? "Bitcoin Timechain Top-Up"
@@ -2305,7 +2367,7 @@
             const feeNote = opFeeBig > 0n ? ` (fee: ${C.formatNahInt(opFeeBig)})` : "";
             const matchCode = C.formatReceiptMatchCode(tx.transfer_id);
 
-            const canZapPeer = railUpper === "POCKET_TO_POCKET" &&
+            const canZapPeer = !myIsColdReg && railUpper === "POCKET_TO_POCKET" &&
                 peer && peer !== myAddress && !isColdPeer &&
                 C.isValidP2trAddress(peer) && !C.getForbiddenRecipientReason(peer, pocketStationInfo);
             const zapBtnHtml = canZapPeer
@@ -2315,7 +2377,7 @@
             rows.push(`
                 <div class="receipt-row">
                     <div class="flex-between" style="font-weight:700;">
-                        <span style="color:#05224d;">${esc(formatRailLabel(railUpper, isColdPeer))} <span class="receipt-code-tag">${esc(matchCode)}</span> ${sigOk ? '<span style="color:#059669;">✓</span>' : '<span style="color:#be123c;">⚠️</span>'}</span>
+                        <span style="color:#05224d;">${esc(formatRailLabel(railUpper, isColdCounterSale))} <span class="receipt-code-tag">${esc(matchCode)}</span> ${sigOk ? '<span style="color:#059669;">✓</span>' : '<span style="color:#be123c;">⚠️</span>'}</span>
                         <span style="font-family:var(--font-mono); color:${col}; white-space:nowrap;">${sign}${C.formatNahInt(tx.amount_nah)}</span>
                     </div>
                     <div class="flex-between" style="color:#64748b; font-size:10.5px; margin-top:3px;">
@@ -2394,6 +2456,7 @@
         getPolicyBound,
         getEffectiveOpenFloor,
         isTimechainRailPreference,
+        isColdRegisterUnlocked,
         checkPocketDebitFeasibility,
         resolveQuotedPocketBalance,
         formatPocketFloorWarning,
@@ -2402,6 +2465,7 @@
         copyTextWithFeedback,
         fetchStationJson,
         postStationJson,
+        withPocketActionBusy,
         postSignedPocketAction,
         evaluateStationReserveHealth,
         fetchAndVerifyStationBundle,
