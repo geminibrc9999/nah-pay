@@ -1,7 +1,7 @@
 // ============================================================================
-// NAH-PAY-APP.JS (v3.2): LAYER 3 DRAWERS, KEYLESS POS, ROUTER & BOOT
+// NAH-PAY-APP.JS (v3.3): LAYER 3 DRAWERS, KEYLESS POS, ROUTER & BOOT
 // Design Philosophy: Pure Whole-Number nah • Verify On-Chain • Strict 1-Way DAG
-// Load Order: nah-pay-core.js (Layer 1) -> nah-pay-pocket.js (Layer 2) -> nah-pay-app.js (Layer 3)
+// Load Order: keys (1A) -> core (1B) -> pocket (2) -> nah-pay-app.js (3)
 // ============================================================================
 
 (function () {
@@ -36,14 +36,16 @@
     const byId = (id) => pocket().byId(id);
     const esc = (v) => pocket().esc(v);
 
-    // --- DRAWER, SCANNER & QUOTE STATE ---
+    // --- DRAWER, SCANNER, COOLDOWN & QUOTE STATE ---
     let activeDrawerMode = "";       // "scan" | "send" | "recv" | "deposit" | "withdraw"
     let activeDrawerSyncFn = null;
     let recvQrFormat = "web";        // "web" | "raw"
     let activeMediaStream = null;
     let scanLoopTimer = null;
+    let drawerCooldownTimer = null;
     let quoteDebounceTimer = null;
     let sendQuoteSeq = 0;
+    let depositLoadSeq = 0;
     let withdrawQuoteSeq = 0;
 
     // --- KEYLESS MERCHANT POS STATE ---
@@ -55,6 +57,7 @@
     let posActiveSale = null;
     let posPollTimer = null;
     let posPollInFlight = false;
+    let posConnectSeq = 0;
     let posSaleSeq = 0;
     let posLoadedOnce = false;
     let posAudioCtx = null;
@@ -136,13 +139,22 @@
         }
     }
 
+    function stopDrawerCooldownTimer() {
+        if (drawerCooldownTimer) {
+            clearInterval(drawerCooldownTimer);
+            drawerCooldownTimer = null;
+        }
+    }
+
     function closePocketDrawer() {
         stopCameraStream();
+        stopDrawerCooldownTimer();
         if (quoteDebounceTimer) {
             clearTimeout(quoteDebounceTimer);
             quoteDebounceTimer = null;
         }
         sendQuoteSeq++;
+        depositLoadSeq++;
         withdrawQuoteSeq++;
         activeDrawerMode = "";
         activeDrawerSyncFn = null;
@@ -155,6 +167,11 @@
 
     function openDrawerShell(mode, titleText, forceOpen = false) {
         stopCameraStream();
+        stopDrawerCooldownTimer();
+        if (quoteDebounceTimer) {
+            clearTimeout(quoteDebounceTimer);
+            quoteDebounceTimer = null;
+        }
         const box = byId("pocket-drawer-box");
         if (!forceOpen && activeDrawerMode === mode && box && box.style.display === "block") {
             closePocketDrawer();
@@ -240,7 +257,7 @@
         }
     }
 
-    // --- 2. DRAWER A: CAMERA QR SCANNER + PASTE ---
+    // --- 2. DRAWER A: CAMERA QR SCANNER + PASTE (EARLY COLD-REGISTER GUARD) ---
     async function canUseNativeQrDetector() {
         if (typeof window.BarcodeDetector !== "function" || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
             return false;
@@ -260,7 +277,18 @@
         const C = core();
         const P = pocket();
         P.touchActivity();
-        const body = openDrawerShell("scan", "📷 SCAN PAYMENT OR ZAP QR");
+
+        const drawerBox = byId("pocket-drawer-box");
+        if (activeDrawerMode === "scan" && drawerBox && drawerBox.style.display === "block") {
+            closePocketDrawer();
+            return;
+        }
+        if (P.isColdRegisterUnlocked()) {
+            await P.ensurePocketStationReady("send");
+            return;
+        }
+
+        const body = openDrawerShell("scan", "📷 SCAN PAYMENT OR ZAP QR", true);
         if (!body) return;
 
         const hasDetector = await canUseNativeQrDetector();
@@ -388,7 +416,7 @@
         }
     }
 
-    // --- 3. DRAWER B: ZAP / PAY PURE NAH ---
+    // --- 3. DRAWER B: ZAP / PAY PURE NAH (LIVE COOLDOWN GATE & FLICKER-FREE SYNC) ---
     function computeQuickZapPresets(infoObj) {
         const C = core();
         const P = pocket();
@@ -472,6 +500,7 @@
 
         body.innerHTML = `
             <div id="send-reserve-notice" class="notice-box" style="display:none; margin:0 0 9px 0; font-size:11px;"></div>
+            <div id="send-cooldown-notice" class="notice-box notice-error" style="display:none; margin:0 0 9px 0; font-size:11px;"></div>
             <div id="send-zero-hint" class="notice-box" style="display:none; margin:0 0 9px 0; font-size:11.5px;">
                 💡 <strong>Your Pocket Balance Is 0 nahs:</strong> Tap <button type="button" class="zap-mini-btn" data-open-deposit="1">📥 TOP UP</button> if you already hold <strong>nah</strong> on your <span class="inline-code">bc1p</span> address (or get <strong>nah</strong> on ${P.buildAcquireNahLinksHtml()}), or tap <button type="button" class="zap-mini-btn" data-open-recv="1">📲 MY ZAP LINK</button> to receive a zap.
             </div>
@@ -505,6 +534,7 @@
         let sendJustSucceeded = false;
 
         const reserveNoticeEl = byId("send-reserve-notice");
+        const cdNoticeEl = byId("send-cooldown-notice");
         const zeroHintEl = byId("send-zero-hint");
         const recipInp = byId("send-recip-input");
         const amtInp = byId("send-amt-input");
@@ -515,10 +545,36 @@
         const resBox = byId("send-result-box");
         const chipBtns = body.querySelectorAll("button[data-zap-preset]");
 
+        const getCurSendFeePpm = () => {
+            const info = P.getPocketStationInfo();
+            return Number((info && info.fee_schedule && info.fee_schedule.send_fee_ppm) ?? 1);
+        };
+
+        const getCurSnapBal = () => {
+            const liveSnap = P.getWalletStateSnap();
+            return C.parseNonNegBigInt(liveSnap && liveSnap.pocket_sync && liveSnap.pocket_sync.pocket_nahs, C.MAX_NAH_SUPPLY) ?? 0n;
+        };
+
+        const syncSendExecDisabled = () => {
+            if (!sendBtn) return;
+            if (sendSubmitting || sendJustSucceeded || !latestQuote) {
+                sendBtn.disabled = true;
+                return;
+            }
+            const cd = P.getLivePocketCooldowns();
+            sendBtn.disabled = !(
+                P.getPocketStationGate().urlOk &&
+                latestQuote.eligible &&
+                latestQuote.debitOk &&
+                cd.sendCdSec === 0
+            );
+        };
+
         const syncSendTopBanners = () => {
             const gateNow = P.getPocketStationGate();
-            const liveSnap = P.getWalletStateSnap();
-            const curBal = C.parseNonNegBigInt(liveSnap && liveSnap.pocket_sync && liveSnap.pocket_sync.pocket_nahs, C.MAX_NAH_SUPPLY) ?? 0n;
+            const curBal = getCurSnapBal();
+            const cd = P.checkExpiredPreparedLock();
+
             if (reserveNoticeEl) {
                 if (!gateNow.reserveHealthy && gateNow.reason) {
                     reserveNoticeEl.style.display = "block";
@@ -528,9 +584,34 @@
                     reserveNoticeEl.innerHTML = "";
                 }
             }
+            if (cdNoticeEl) {
+                if (cd.sendCdSec > 0) {
+                    cdNoticeEl.style.display = "block";
+                    cdNoticeEl.innerHTML = `⏳ <strong>Pocket Cooldown Active:</strong> Wait ~${cd.sendCdSec}s before sending your next transfer.`;
+                    if (!drawerCooldownTimer) {
+                        drawerCooldownTimer = setInterval(() => {
+                            if (activeDrawerMode !== "send") {
+                                stopDrawerCooldownTimer();
+                                return;
+                            }
+                            const nextCd = P.getLivePocketCooldowns();
+                            syncSendTopBanners();
+                            syncSendExecDisabled();
+                            if (nextCd.sendCdSec <= 0) {
+                                stopDrawerCooldownTimer();
+                            }
+                        }, 1000);
+                    }
+                } else {
+                    cdNoticeEl.style.display = "none";
+                    cdNoticeEl.innerHTML = "";
+                    stopDrawerCooldownTimer();
+                }
+            }
             if (zeroHintEl) {
                 zeroHintEl.style.display = curBal === 0n ? "block" : "none";
             }
+            syncSendExecDisabled();
         };
 
         const syncActivePresetChip = () => {
@@ -612,9 +693,9 @@
             if (badgeEl) {
                 if (rawR && !addrErr) {
                     const isColdReg = curInfo && cleanR === String(curInfo.cold_address || "").toLowerCase();
-                    const savedName = !isColdReg ? P.findSavedPeerHandle(cleanR) : "";
+                    const savedName = P.findSavedPeerHandle(cleanR);
                     const prefixTxt = isColdReg
-                        ? "🏪 Station Register / Pool: "
+                        ? (savedName ? `🏪 ${esc(savedName)}: ` : "🏪 Station Register / Pool: ")
                         : (savedName ? `⚡ ${esc(savedName)}: ` : "✓ Recipient Checksum: ");
                     const memoLine = activeMemo ? `<div style="color:#059669; font-family:var(--font-ui); margin-top:3px;">📝 Note: ${esc(activeMemo)}</div>` : "";
                     badgeEl.style.display = "block";
@@ -733,7 +814,17 @@
                     const debitCheck = P.checkPocketDebitFeasibility(curBal, totBig, liveInfo, "total debit");
                     const openFl = P.getEffectiveOpenFloor(liveInfo);
 
-                    latestQuote = { raw: q, recipientAddr: cleanR, qAmtBig, feeBig, totBig };
+                    latestQuote = {
+                        raw: q,
+                        recipientAddr: cleanR,
+                        qAmtBig,
+                        feeBig,
+                        totBig,
+                        eligible: Boolean(q.recipient_eligible),
+                        debitOk: Boolean(debitCheck.ok),
+                        quotedPocketBal: curBal,
+                        quotedFeePpm: getCurSendFeePpm()
+                    };
 
                     let warnLine = "";
                     if (!q.recipient_eligible) {
@@ -763,7 +854,7 @@
                             triggerQuote(true);
                         };
                     }
-                    if (sendBtn) sendBtn.disabled = !(P.getPocketStationGate().urlOk && q.recipient_eligible && debitCheck.ok);
+                    syncSendExecDisabled();
                 } catch (err) {
                     if (myQuoteSeq !== sendQuoteSeq || activeDrawerMode !== "send" || sendSubmitting || sendJustSucceeded) return;
                     quoteEl.innerHTML = `<span style="color:#be123c;">⚠️ ${esc(err.message)}</span>`;
@@ -771,10 +862,23 @@
             }, 160);
         };
 
-        activeDrawerSyncFn = () => {
+        activeDrawerSyncFn = (isManual = false) => {
             if (activeDrawerMode !== "send" || sendSubmitting) return;
             syncSendTopBanners();
             if (sendJustSucceeded) return;
+            if (!isManual && latestQuote) {
+                const liveCleanR = String(recipInp.value || "").trim().toLowerCase();
+                const liveAmtBig = C.parseStrictNahAmount(amtInp.value);
+                if (
+                    liveCleanR === latestQuote.recipientAddr &&
+                    liveAmtBig === latestQuote.qAmtBig &&
+                    getCurSnapBal() === latestQuote.quotedPocketBal &&
+                    getCurSendFeePpm() === latestQuote.quotedFeePpm
+                ) {
+                    syncSendExecDisabled();
+                    return;
+                }
+            }
             triggerQuote(false);
         };
 
@@ -826,6 +930,11 @@
             const curStation = P.getActivePocketStationUrl();
             if (!latestQuote || !curAcc || !curInfo || sendSubmitting) return;
             P.touchActivity();
+
+            if (P.getLivePocketCooldowns().sendCdSec > 0) {
+                syncSendTopBanners();
+                return;
+            }
 
             const liveCleanR = String(recipInp.value || "").trim().toLowerCase();
             const liveAmtBig = C.parseStrictNahAmount(amtInp.value);
@@ -938,7 +1047,7 @@
         }
     }
 
-    // --- 4. DRAWER C: MY FORUM ZAP LINK & RECEIVE QR ---
+    // --- 4. DRAWER C: MY FORUM ZAP LINK & RECEIVE QR (LIVE BOUNDS VALIDATOR) ---
     function openReceiveQrDrawer() {
         const C = core();
         const P = pocket();
@@ -954,6 +1063,7 @@
                 <input type="text" inputmode="numeric" maxlength="21" id="recv-amt-input" class="sovereign-input" placeholder="Optional nah amount" style="flex:1; text-align:right; font-family:var(--font-mono);">
                 <input type="text" maxlength="40" id="recv-memo-input" class="sovereign-input" placeholder="Optional note / handle" style="flex:1;">
             </div>
+            <div id="recv-amt-warn" class="notice-box notice-error" style="display:none; margin:0 0 9px 0; font-size:11.5px;"></div>
             <div style="text-align:center;">
                 <div>
                     <div class="qr-mode-toggle" role="group" aria-label="Receive QR Format">
@@ -969,15 +1079,75 @@
 
         let curDisplayedUri = "";
         const hintEl = byId("recv-zero-hint");
+        const warnEl = byId("recv-amt-warn");
         const btnWeb = byId("btn-recv-mode-web");
         const btnRaw = byId("btn-recv-mode-raw");
         const aInp = byId("recv-amt-input");
         const mInp = byId("recv-memo-input");
+        const cpBtn = byId("btn-copy-recv-uri");
+        const qrSlot = byId("recv-qr-slot");
+        const uriBox = byId("recv-uri-box");
+
+        const computeRecvBounds = () => {
+            const stInfo = P.getPocketStationInfo();
+            const snap = P.getWalletStateSnap();
+            const isColdReg = P.isColdRegisterUnlocked();
+            const floorBig = P.getEffectiveOpenFloor(stInfo);
+            const minTapBig = P.getPolicyBound(stInfo, "min_transfer_nah", 1n);
+            const maxPayBig = P.getPolicyBound(stInfo, "max_payment_nahs", C.MAX_NAH_SUPPLY);
+            const curBal = C.parseNonNegBigInt(snap && snap.pocket_sync && snap.pocket_sync.pocket_nahs, C.MAX_NAH_SUPPLY) ?? 0n;
+            const minAllowedBig = (!isColdReg && curBal === 0n) ? floorBig : minTapBig;
+            return { isColdReg, curBal, floorBig, minTapBig, maxPayBig, minAllowedBig };
+        };
 
         const render = () => {
             const curAcc = P.getUnlockedAccount();
             if (!curAcc) return;
-            const amtBig = C.parseStrictNahAmount((aInp && aInp.value) || "");
+            const rawAmtStr = String((aInp && aInp.value) || "").trim();
+            const amtBig = rawAmtStr ? C.parseStrictNahAmount(rawAmtStr) : 0n;
+            const { isColdReg, curBal, minAllowedBig, maxPayBig } = computeRecvBounds();
+
+            if (rawAmtStr && (!amtBig || amtBig < minAllowedBig || amtBig > maxPayBig)) {
+                const targetSetBig = (!amtBig || amtBig < minAllowedBig) ? minAllowedBig : maxPayBig;
+                const reasonTxt = (!amtBig || amtBig < minAllowedBig)
+                    ? ((!isColdReg && curBal === 0n)
+                        ? `Your Pocket balance is currently 0 nahs, so an opening zap link must request at least <strong>${C.formatNahInt(minAllowedBig)}</strong> (or leave the amount blank).`
+                        : `Minimum zap on this Station is <strong>${C.formatNahInt(minAllowedBig)}</strong> (or leave the amount blank).`)
+                    : `Maximum single zap on this Station is <strong>${C.formatNahInt(maxPayBig)}</strong>.`;
+
+                if (warnEl) {
+                    warnEl.style.display = "block";
+                    warnEl.innerHTML = `
+                        ⚠️ ${reasonTxt}
+                        <div style="margin-top:6px;">
+                            <button type="button" id="btn-fix-recv-amt" class="zap-mini-btn">⚡ SET ${C.formatNahInt(targetSetBig)}</button>
+                        </div>
+                    `;
+                    const fixBtn = byId("btn-fix-recv-amt");
+                    if (fixBtn && aInp) {
+                        fixBtn.onclick = () => {
+                            aInp.value = targetSetBig.toLocaleString("en-US");
+                            render();
+                        };
+                    }
+                }
+                curDisplayedUri = "";
+                if (cpBtn) cpBtn.disabled = true;
+                if (qrSlot) {
+                    qrSlot.innerHTML = `<div style="padding:22px 12px; font-size:11.5px; font-weight:700; color:#be123c; text-align:center;">Enter at least ${C.formatNahInt(minAllowedBig)} (or clear the optional amount box) to generate a payable QR.</div>`;
+                }
+                if (uriBox) {
+                    uriBox.textContent = "Adjust optional nah amount above to generate link...";
+                }
+                return;
+            }
+
+            if (warnEl) {
+                warnEl.style.display = "none";
+                warnEl.innerHTML = "";
+            }
+            if (cpBtn) cpBtn.disabled = false;
+
             const rawNahUri = C.encodeNahPaymentUri({
                 recipientAddress: curAcc.address,
                 amountNah: amtBig ? amtBig : 0n,
@@ -988,20 +1158,17 @@
                 format: recvQrFormat,
                 webBtn: btnWeb,
                 rawBtn: btnRaw,
-                svgSlot: byId("recv-qr-slot"),
-                uriEl: byId("recv-uri-box"),
+                svgSlot: qrSlot,
+                uriEl: uriBox,
                 rawNahUri
             });
         };
 
         const syncRecvZeroHint = () => {
             if (!hintEl) return;
-            const stInfo = P.getPocketStationInfo();
-            const snap = P.getWalletStateSnap();
-            const floorBig = P.getEffectiveOpenFloor(stInfo);
-            const minTapBig = P.getPolicyBound(stInfo, "min_transfer_nah", 1n);
+            const { isColdReg, curBal, floorBig, minTapBig } = computeRecvBounds();
 
-            if (P.isColdRegisterUnlocked()) {
+            if (isColdReg) {
                 hintEl.style.display = "block";
                 hintEl.innerHTML = `
                     ❄️ <strong>Station Cold Register QR:</strong> This address is <span class="inline-code">STATION_COLD_ADDRESS</span> on this Station — incoming taps start at <strong>${C.formatNahInt(minTapBig)}</strong> and sweep automatically to Bitcoin Cold Storage (use <strong>🏪 MERCHANT</strong> for live counter audio &amp; receipt tracking).
@@ -1009,11 +1176,10 @@
                 return;
             }
 
-            const curBal = C.parseNonNegBigInt(snap && snap.pocket_sync && snap.pocket_sync.pocket_nahs, C.MAX_NAH_SUPPLY) ?? 0n;
             if (curBal === 0n && floorBig > 1n) {
                 hintEl.style.display = "block";
                 hintEl.innerHTML = `
-                    💡 <strong>New Pocket Note:</strong> Your Pocket balance on this Station is currently <strong>0 nahs</strong>, so the first zap or top-up that opens it must be at least <strong>${C.formatNahInt(floorBig)}</strong> (once open, zaps start at <strong>${C.formatNahInt(minTapBig)}</strong>; keeping extra above ${C.formatNahInt(floorBig)} lets senders zap partial amounts without sweeping back to 0).
+                    💡 <strong>New Pocket Note:</strong> Your Pocket balance on this Station is currently <strong>0 nahs</strong>, so the first zap or top-up that opens it must be at least <strong>${C.formatNahInt(floorBig)}</strong> (once open, others can zap you starting at <strong>${C.formatNahInt(minTapBig)}</strong>, and holding above ${C.formatNahInt(floorBig)} lets you send partial zaps out without sweeping your Pocket back to 0).
                     <div style="margin-top:5px;">
                         <button type="button" id="btn-prefill-open-recv" class="zap-mini-btn">⚡ PREFILL ${C.formatNahInt(floorBig)} OPENING AMOUNT</button>
                     </div>
@@ -1041,13 +1207,14 @@
         if (btnRaw) btnRaw.onclick = () => { recvQrFormat = "raw"; render(); };
         if (aInp) aInp.oninput = () => { P.formatInputDigitsAsNah(aInp); render(); };
         if (mInp) mInp.oninput = render;
-        const cpBtn = byId("btn-copy-recv-uri");
-        if (cpBtn) cpBtn.onclick = () => P.copyTextWithFeedback(curDisplayedUri, cpBtn, "✓ ZAP LINK COPIED!");
+        if (cpBtn) cpBtn.onclick = () => {
+            if (curDisplayedUri) P.copyTextWithFeedback(curDisplayedUri, cpBtn, "✓ ZAP LINK COPIED!");
+        };
         syncRecvZeroHint();
         render();
     }
 
-    // --- 5. DRAWER D: TOP UP POCKET FROM BITCOIN TIMECHAIN (FAIL-CLOSED GATE) ---
+    // --- 5. DRAWER D: TOP UP POCKET FROM BITCOIN TIMECHAIN (RETRYABLE & LOCK-AWARE) ---
     async function openDepositDrawer() {
         const C = core();
         const P = pocket();
@@ -1065,370 +1232,428 @@
         const body = openDrawerShell("deposit", "📥 TOP UP POCKET FROM BITCOIN TIMECHAIN", true);
         if (!body) return;
 
-        body.innerHTML = `<div style="font-size:12px; font-weight:600; text-align:center; padding:12px;">Cross-verifying 3-confirmation coins on the Bitcoin timechain &amp; nah-core indexers...</div>`;
+        let initialLoadDone = false;
+        let loadAttemptInFlight = false;
 
-        try {
-            const stUrl = P.getActivePocketStationUrl();
-            const coins = await C.fetchCrossVerifiedL1Coins(myAddr, stUrl);
-            if (activeDrawerMode !== "deposit" || !P.isUnlockedFor(myAddr)) return;
+        const loadDepositWorkspace = async () => {
+            if (loadAttemptInFlight || activeDrawerMode !== "deposit" || !P.isUnlockedFor(myAddr)) return;
+            loadAttemptInFlight = true;
+            const myDepSeq = ++depositLoadSeq;
 
-            let lastCoinsFetchAt = Date.now();
-            let depCoinsRefreshing = false;
-            let depSubmitting = false;
-            let depJustSucceeded = false;
+            body.innerHTML = `<div style="font-size:12px; font-weight:600; text-align:center; padding:12px;">Cross-verifying 3-confirmation coins on the Bitcoin timechain &amp; nah-core indexers...</div>`;
 
-            const stInfo = P.getPocketStationInfo();
-            const snap = P.getWalletStateSnap();
+            try {
+                const stUrl = P.getActivePocketStationUrl();
+                const coins = await C.fetchCrossVerifiedL1Coins(myAddr, stUrl);
+                if (myDepSeq !== depositLoadSeq || activeDrawerMode !== "deposit" || !P.isUnlockedFor(myAddr)) return;
 
-            let availNahCoins = (coins.nah_coins || []).slice();
-            let availDepFeeCoins = (coins.deposit_btc_fee_coins || coins.btc_fee_coins || []).slice();
-            let confCoins = (coins.confirming_coins || []).slice();
-            let incomingConfNah = C.parseNonNegBigInt(coins.incoming_confirming_nah ?? 0, C.MAX_NAH_SUPPLY) ?? 0n;
-            let lockedCnt = Number(coins.locked_nah_coins_count || 0);
-            let lockedTot = coins.locked_nah_total || 0n;
+                initialLoadDone = true;
+                let lastCoinsFetchAt = Date.now();
+                let depCoinsRefreshing = false;
+                let depSubmitting = false;
+                let depJustSucceeded = false;
 
-            const defRate = Number((stInfo && stInfo.feerates_sat_vb && stInfo.feerates_sat_vb.half_hour_sat_vb) || 1.5);
-            let curBal = C.parseNonNegBigInt(snap && snap.pocket_sync && snap.pocket_sync.pocket_nahs, C.MAX_NAH_SUPPLY) ?? 0n;
-            let pendingDepSum = ((snap && snap.pending_deposits) || []).reduce(
-                (sum, d) => sum + (C.parseNonNegBigInt(d && d.amount_nah, C.MAX_NAH_SUPPLY) ?? 0n),
-                0n
-            );
+                const stInfo = P.getPocketStationInfo();
+                const snap = P.getWalletStateSnap();
 
-            const getMaxPocketCap = () => P.getPolicyBound(P.getPocketStationInfo(), "max_pocket_nahs", C.MAX_NAH_SUPPLY);
-            const sumAvailNah = () => availNahCoins.reduce((sum, c) => sum + (C.parseNonNegBigInt(c.nah ?? c.nah_amount, C.MAX_NAH_SUPPLY) ?? 0n), 0n);
-            const sumAvailSats = () => availDepFeeCoins.reduce((sum, c) => sum + (C.parseNonNegBigInt(c.sats ?? c.sats_value, C.MAX_SATS_SUPPLY) ?? 0n), 0n);
-            const calcAvailCap = () => {
-                const maxPocketBig = getMaxPocketCap();
-                return maxPocketBig > (curBal + pendingDepSum) ? (maxPocketBig - curBal - pendingDepSum) : 0n;
-            };
-            const clampToCap = (nahBig, capBig) => (nahBig > capBig ? capBig : nahBig);
+                let availNahCoins = (coins.nah_coins || []).slice();
+                let availDepFeeCoins = (coins.deposit_btc_fee_coins || coins.btc_fee_coins || []).slice();
+                let confCoins = (coins.confirming_coins || []).slice();
+                let incomingConfNah = C.parseNonNegBigInt(coins.incoming_confirming_nah ?? 0, C.MAX_NAH_SUPPLY) ?? 0n;
+                let lockedCnt = Number(coins.locked_nah_coins_count || 0);
+                let lockedTot = coins.locked_nah_total || 0n;
+                let lockedFeeCnt = Number(coins.locked_btc_fee_coins_count || 0);
+                let lockedFeeSats = coins.locked_btc_fee_sats || 0n;
 
-            const initDepBig = clampToCap(sumAvailNah(), calcAvailCap());
-
-            body.innerHTML = `
-                <div class="notice-box" style="margin:0 0 9px 0; font-size:11px; padding:7px 10px;">
-                    💡 <strong>At a shop counter right now?</strong> You can pay their QR directly on the Bitcoin timechain today, and top up this Pocket (3 confirmations) for instant taps next visit.
-                </div>
-                <div id="dep-summary-card" class="card-dark" style="margin:0 0 10px 0; padding:11px 12px; font-size:11px; line-height:1.52;"></div>
-                <div class="sub-heading" style="margin-bottom:4px;">TOP-UP AMOUNT IN WHOLE-NUMBER nah</div>
-                <div style="display:flex; gap:6px; margin-bottom:8px;">
-                    <input type="text" inputmode="numeric" maxlength="21" id="dep-amt-input" class="sovereign-input mono-input-lg" value="${initDepBig > 0n ? initDepBig.toLocaleString("en-US") : ""}" placeholder="Enter nah amount" style="flex:1; font-size:15px;">
-                    <button type="button" id="btn-dep-max" class="btn-cream btn-auto" style="padding:0 11px; font-size:10.5px;">MAX</button>
-                </div>
-                <div class="flex-between" style="margin-bottom:8px; font-size:11.5px; font-weight:600;">
-                    <span>Bitcoin Miner Feerate (sat/vB):</span>
-                    <input type="text" inputmode="decimal" id="dep-rate-input" class="sovereign-input" value="${defRate}" style="width:88px; text-align:right; padding:7px; font-family:var(--font-mono);">
-                </div>
-                <div id="dep-preview-box" class="quote-box"></div>
-                <button type="button" id="btn-exec-deposit" class="btn-green" disabled>📥 SIGN &amp; SUBMIT TIMECHAIN TOP-UP</button>
-                <div id="dep-result-box" style="display:none; margin-top:9px;"></div>
-            `;
-
-            const summaryCard = byId("dep-summary-card");
-            const amtInp = byId("dep-amt-input");
-            const rateInp = byId("dep-rate-input");
-            const prevBox = byId("dep-preview-box");
-            const depBtn = byId("btn-exec-deposit");
-            const resBox = byId("dep-result-box");
-
-            const renderSummaryCard = () => {
-                if (!summaryCard) return;
-                let confLineHtml = "";
-                if (incomingConfNah > 0n) {
-                    confLineHtml = `<div style="color:#fceea7;">• Incoming Timechain <strong>nah</strong> (&lt; 3 confs): <strong>${C.formatNahInt(incomingConfNah)}</strong> confirming</div>`;
-                } else if (confCoins.length > 0) {
-                    confLineHtml = `<div style="color:#fceea7;">• Confirming (&lt; 3 confs): ${confCoins.length} coin(s)</div>`;
-                }
-                summaryCard.innerHTML = `
-                    <div>• Verified Timechain <strong>nah</strong> (3+ confs): <strong style="color:#00f0ff;">${C.formatNahInt(sumAvailNah())}</strong> (${availNahCoins.length} coins)</div>
-                    <div>• Plain BTC Fee Balance (3+ confs): <strong style="color:#fada5e;">${sumAvailSats().toLocaleString("en-US")} sats</strong> (${availDepFeeCoins.length} coins)</div>
-                    ${confLineHtml}
-                    ${lockedCnt > 0 ? `<div style="color:#fda4af;">• Temporarily Station-Locked (15m): ${lockedCnt} coin(s) (${C.formatNahInt(lockedTot)})</div>` : ""}
-                `;
-            };
-
-            const resetDepBanner = () => {
-                depJustSucceeded = false;
-                if (resBox && resBox.style.display !== "none") {
-                    resBox.style.display = "none";
-                    resBox.innerHTML = "";
-                }
-                if (depBtn) depBtn.textContent = "📥 SIGN & SUBMIT TIMECHAIN TOP-UP";
-            };
-
-            const updatePreview = (clearBanner = false) => {
-                if (clearBanner) resetDepBanner();
-                if (depSubmitting || depJustSucceeded) return;
-
-                const gate = P.getPocketStationGate();
-                const liveInfo = P.getPocketStationInfo();
-                if (!gate.allowDeposit || !liveInfo) {
-                    prevBox.innerHTML = `<span style="color:#be123c;">🛡️ <strong>Top-Up Paused:</strong> ${esc(gate.reason)}</span>${gate.switchBtnHtml}`;
-                    depBtn.disabled = true;
-                    return;
-                }
-
-                if (availNahCoins.length === 0) {
-                    if (incomingConfNah > 0n) {
-                        prevBox.innerHTML = `
-                            <div style="color:#0b4594; font-weight:700; margin-bottom:5px;">
-                                ⏳ Incoming <strong>${C.formatNahInt(incomingConfNah)}</strong> detected on the Bitcoin timechain — waiting to reach 3 confirmations (~30 mins), then tap <strong>↻ SYNC</strong>.
-                            </div>
-                            <div style="font-size:11px; color:#475569;">
-                                Also make sure your Pocket <span class="inline-code">bc1p</span> address holds a small plain BTC fee balance (e.g. 5,000–10,000 sats) to cover the top-up miner fee.
-                            </div>
-                        `;
-                    } else if (confCoins.length > 0) {
-                        prevBox.innerHTML = `
-                            <div style="color:#0b4594; font-weight:700; margin-bottom:5px;">
-                                ⏳ You have ${confCoins.length} coin(s) on your <span class="inline-code">bc1p</span> address waiting to reach 3 Bitcoin confirmations (~30 mins), then tap <strong>↻ SYNC</strong>.
-                            </div>
-                            <div style="font-size:11px; color:#475569;">
-                                Need <strong>NAH•SOVEREIGN•DIAMOND</strong>? Acquire <strong>nah</strong> on ${P.buildAcquireNahLinksHtml()} (plus a small plain BTC fee balance, e.g. 5,000–10,000 sats) and send to your <span class="inline-code">bc1p</span> address above.
-                            </div>
-                        `;
-                    } else {
-                        prevBox.innerHTML = `
-                            <div style="color:#05224d;">
-                                💎 <strong>No confirmed nah coins on this <span class="inline-code">bc1p</span> address yet.</strong><br>
-                                Acquire <strong>NAH•SOVEREIGN•DIAMOND</strong> on ${P.buildAcquireNahLinksHtml()} (plus a small plain BTC fee balance, e.g. 5,000–10,000 sats), send to your <span class="inline-code">bc1p</span> address above, wait 3 confirmations, and tap <strong>↻ SYNC</strong>.
-                            </div>
-                        `;
-                    }
-                    depBtn.disabled = true;
-                    return;
-                }
-
-                const maxPocketBig = getMaxPocketCap();
-                const availCapNow = calcAvailCap();
-                if (availCapNow === 0n) {
-                    prevBox.innerHTML = `<span style="color:#be123c;">⚠️ Your Pocket balance plus pending top-ups has reached this Station's Pocket limit (<strong>${C.formatNahInt(maxPocketBig)}</strong>) — keep larger savings offline at nahkahmotors.com.</span>`;
-                    depBtn.disabled = true;
-                    return;
-                }
-
-                const amtBig = C.parseStrictNahAmount(amtInp.value);
-                const rate = Number(String(rateInp.value || "").replace(/,/g, "."));
-                if (!amtBig || !Number.isFinite(rate) || rate < 0.1 || rate > 500) {
-                    prevBox.innerHTML = `<span style="color:#be123c;">Enter a valid whole-number <strong>nah</strong> amount and sat/vB feerate.</span>`;
-                    depBtn.disabled = true;
-                    return;
-                }
-
-                if (curBal === 0n && pendingDepSum === 0n) {
-                    if (liveInfo.effective_new_pocket_floor_nah === null) {
-                        prevBox.innerHTML = `<span style="color:#be123c;">⚠️ This Station has reached its active Pocket cap — use direct Bitcoin self-custody at nahkahmotors.com.</span>`;
-                        depBtn.disabled = true;
-                        return;
-                    }
-                    const openFloor = P.getEffectiveOpenFloor(liveInfo);
-                    if (amtBig < openFloor) {
-                        prevBox.innerHTML = `<span style="color:#be123c;">⚠️ New Pocket opening minimum on this Station is <strong>${C.formatNahInt(openFloor)}</strong>.</span>`;
-                        depBtn.disabled = true;
-                        return;
-                    }
-                }
-                if ((curBal + pendingDepSum + amtBig) > maxPocketBig) {
-                    prevBox.innerHTML = `<span style="color:#be123c;">⚠️ Top-up would exceed this Station's Pocket limit (<strong>${C.formatNahInt(maxPocketBig)}</strong>; remaining room: <strong>${C.formatNahInt(availCapNow)}</strong>) — keep larger savings offline at nahkahmotors.com.</span>`;
-                    depBtn.disabled = true;
-                    return;
-                }
-
-                const plan = C.planPocketDepositTx({
-                    userAddress: myAddr,
-                    vaultAddress: liveInfo.vault_address,
-                    amountNah: amtBig,
-                    nahCoins: availNahCoins,
-                    btcFeeCoins: availDepFeeCoins,
-                    feerateSatVb: rate
-                });
-                if (!plan.ok) {
-                    prevBox.innerHTML = `<span style="color:#be123c;">⚠️ ${esc(plan.reason)}</span>`;
-                    depBtn.disabled = true;
-                    return;
-                }
-                prevBox.innerHTML = `
-                    <div class="quote-row"><span>• Credited to Pocket (after 3 confs):</span><strong style="color:#059669;">${C.formatNahInt(plan.wantNah)}</strong></div>
-                    <div class="quote-row"><span>• Timechain nah Change Returned:</span><strong>${C.formatNahInt(plan.changeNah)}</strong></div>
-                    <div class="quote-row quote-row-total"><span>• Bitcoin Miner Fee (${plan.vsize} vB):</span><strong>${plan.feeSats.toLocaleString("en-US")} sats</strong></div>
-                `;
-                depBtn.disabled = false;
-            };
-
-            activeDrawerSyncFn = async (isManual = false) => {
-                if (activeDrawerMode !== "deposit" || depSubmitting || depCoinsRefreshing || !P.isUnlockedFor(myAddr)) {
-                    return;
-                }
-                const liveSnap = P.getWalletStateSnap();
-                curBal = C.parseNonNegBigInt(liveSnap && liveSnap.pocket_sync && liveSnap.pocket_sync.pocket_nahs, C.MAX_NAH_SUPPLY) ?? 0n;
-                pendingDepSum = ((liveSnap && liveSnap.pending_deposits) || []).reduce(
+                const defRate = Number((stInfo && stInfo.feerates_sat_vb && stInfo.feerates_sat_vb.half_hour_sat_vb) || 1.5);
+                let curBal = C.parseNonNegBigInt(snap && snap.pocket_sync && snap.pocket_sync.pocket_nahs, C.MAX_NAH_SUPPLY) ?? 0n;
+                let pendingDepSum = ((snap && snap.pending_deposits) || []).reduce(
                     (sum, d) => sum + (C.parseNonNegBigInt(d && d.amount_nah, C.MAX_NAH_SUPPLY) ?? 0n),
                     0n
                 );
 
-                if (isManual || (Date.now() - lastCoinsFetchAt) >= DEPOSIT_COINS_AUTO_REFRESH_MS) {
-                    depCoinsRefreshing = true;
-                    try {
-                        const freshCoins = await C.fetchCrossVerifiedL1Coins(myAddr, P.getActivePocketStationUrl());
-                        if (activeDrawerMode !== "deposit" || depSubmitting || !P.isUnlockedFor(myAddr)) return;
-                        lastCoinsFetchAt = Date.now();
-                        availNahCoins = (freshCoins.nah_coins || []).slice();
-                        availDepFeeCoins = (freshCoins.deposit_btc_fee_coins || freshCoins.btc_fee_coins || []).slice();
-                        confCoins = (freshCoins.confirming_coins || []).slice();
-                        incomingConfNah = C.parseNonNegBigInt(freshCoins.incoming_confirming_nah ?? 0, C.MAX_NAH_SUPPLY) ?? 0n;
-                        lockedCnt = Number(freshCoins.locked_nah_coins_count || 0);
-                        lockedTot = freshCoins.locked_nah_total || 0n;
+                const getMaxPocketCap = () => P.getPolicyBound(P.getPocketStationInfo(), "max_pocket_nahs", C.MAX_NAH_SUPPLY);
+                const sumAvailNah = () => availNahCoins.reduce((sum, c) => sum + (C.parseNonNegBigInt(c.nah ?? c.nah_amount, C.MAX_NAH_SUPPLY) ?? 0n), 0n);
+                const sumAvailSats = () => availDepFeeCoins.reduce((sum, c) => sum + (C.parseNonNegBigInt(c.sats ?? c.sats_value, C.MAX_SATS_SUPPLY) ?? 0n), 0n);
+                const calcAvailCap = () => {
+                    const maxPocketBig = getMaxPocketCap();
+                    return maxPocketBig > (curBal + pendingDepSum) ? (maxPocketBig - curBal - pendingDepSum) : 0n;
+                };
+                const clampToCap = (nahBig, capBig) => (nahBig > capBig ? capBig : nahBig);
 
-                        if (!depJustSucceeded && amtInp && !amtInp.value.trim()) {
-                            const prefillBig = clampToCap(sumAvailNah(), calcAvailCap());
-                            if (prefillBig > 0n) {
-                                amtInp.value = prefillBig.toLocaleString("en-US");
-                            }
-                        }
-                    } catch (e) {
-                    } finally {
-                        depCoinsRefreshing = false;
+                const initDepBig = clampToCap(sumAvailNah(), calcAvailCap());
+
+                body.innerHTML = `
+                    <div class="notice-box" style="margin:0 0 9px 0; font-size:11px; padding:7px 10px;">
+                        💡 <strong>At a shop counter right now?</strong> You can pay their QR directly on the Bitcoin timechain today, and top up this Pocket (3 confirmations) for instant taps next visit.
+                    </div>
+                    <div id="dep-summary-card" class="card-dark" style="margin:0 0 10px 0; padding:11px 12px; font-size:11px; line-height:1.52;"></div>
+                    <div class="sub-heading" style="margin-bottom:4px;">TOP-UP AMOUNT IN WHOLE-NUMBER nah</div>
+                    <div style="display:flex; gap:6px; margin-bottom:8px;">
+                        <input type="text" inputmode="numeric" maxlength="21" id="dep-amt-input" class="sovereign-input mono-input-lg" value="${initDepBig > 0n ? initDepBig.toLocaleString("en-US") : ""}" placeholder="Enter nah amount" style="flex:1; font-size:15px;">
+                        <button type="button" id="btn-dep-max" class="btn-cream btn-auto" style="padding:0 11px; font-size:10.5px;">MAX</button>
+                    </div>
+                    <div class="flex-between" style="margin-bottom:8px; font-size:11.5px; font-weight:600;">
+                        <span>Bitcoin Miner Feerate (sat/vB):</span>
+                        <input type="text" inputmode="decimal" id="dep-rate-input" class="sovereign-input" value="${defRate}" style="width:88px; text-align:right; padding:7px; font-family:var(--font-mono);">
+                    </div>
+                    <div id="dep-preview-box" class="quote-box"></div>
+                    <button type="button" id="btn-exec-deposit" class="btn-green" disabled>📥 SIGN &amp; SUBMIT TIMECHAIN TOP-UP</button>
+                    <div id="dep-result-box" style="display:none; margin-top:9px;"></div>
+                `;
+
+                const summaryCard = byId("dep-summary-card");
+                const amtInp = byId("dep-amt-input");
+                const rateInp = byId("dep-rate-input");
+                const prevBox = byId("dep-preview-box");
+                const depBtn = byId("btn-exec-deposit");
+                const resBox = byId("dep-result-box");
+
+                const renderSummaryCard = () => {
+                    if (!summaryCard) return;
+                    let confLineHtml = "";
+                    if (incomingConfNah > 0n) {
+                        confLineHtml = `<div style="color:#fceea7;">• Incoming Timechain <strong>nah</strong> (&lt; 3 confs): <strong>${C.formatNahInt(incomingConfNah)}</strong> confirming</div>`;
+                    } else if (confCoins.length > 0) {
+                        confLineHtml = `<div style="color:#fceea7;">• Confirming (&lt; 3 confs): ${confCoins.length} coin(s)</div>`;
                     }
+                    const lockedNahHtml = lockedCnt > 0
+                        ? `<div style="color:#fda4af;">• Temporarily Station-Locked nah (15m): ${lockedCnt} coin(s) (${C.formatNahInt(lockedTot)})</div>`
+                        : "";
+                    const lockedFeeHtml = lockedFeeCnt > 0
+                        ? `<div style="color:#fda4af;">• Temporarily Station-Locked BTC Fee Coin(s): ${lockedFeeCnt} (${lockedFeeSats.toLocaleString("en-US")} sats)</div>`
+                        : "";
+                    summaryCard.innerHTML = `
+                        <div>• Verified Timechain <strong>nah</strong> (3+ confs): <strong style="color:#00f0ff;">${C.formatNahInt(sumAvailNah())}</strong> (${availNahCoins.length} coins)</div>
+                        <div>• Plain BTC Fee Balance (3+ confs): <strong style="color:#fada5e;">${sumAvailSats().toLocaleString("en-US")} sats</strong> (${availDepFeeCoins.length} coins)</div>
+                        ${confLineHtml}
+                        ${lockedNahHtml}
+                        ${lockedFeeHtml}
+                    `;
+                };
+
+                const resetDepBanner = () => {
+                    depJustSucceeded = false;
+                    if (resBox && resBox.style.display !== "none") {
+                        resBox.style.display = "none";
+                        resBox.innerHTML = "";
+                    }
+                    if (depBtn) depBtn.textContent = "📥 SIGN & SUBMIT TIMECHAIN TOP-UP";
+                };
+
+                const updatePreview = (clearBanner = false) => {
+                    if (clearBanner) resetDepBanner();
+                    if (depSubmitting || depJustSucceeded) return;
+
+                    const gate = P.getPocketStationGate();
+                    const liveInfo = P.getPocketStationInfo();
+                    if (!gate.allowDeposit || !liveInfo) {
+                        prevBox.innerHTML = `<span style="color:#be123c;">🛡️ <strong>Top-Up Paused:</strong> ${esc(gate.reason)}</span>${gate.switchBtnHtml}`;
+                        depBtn.disabled = true;
+                        return;
+                    }
+
+                    if (availNahCoins.length === 0) {
+                        if (lockedCnt > 0) {
+                            prevBox.innerHTML = `
+                                <div style="color:#0b4594; font-weight:700; margin-bottom:5px;">
+                                    🔒 Your ${lockedCnt} confirmed <strong>nah</strong> coin${lockedCnt > 1 ? "s" : ""} (${C.formatNahInt(lockedTot)}) on this <span class="inline-code">bc1p</span> address ${lockedCnt > 1 ? "are" : "is"} temporarily reserved by an active Station deposit lock.
+                                </div>
+                                <div style="font-size:11px; color:#475569;">
+                                    Wait for your pending top-up to reach 3 confirmations (or up to 15 minutes for an unused lock to expire), then tap <strong>↻ SYNC</strong>.
+                                </div>
+                            `;
+                        } else if (incomingConfNah > 0n) {
+                            prevBox.innerHTML = `
+                                <div style="color:#0b4594; font-weight:700; margin-bottom:5px;">
+                                    ⏳ Incoming <strong>${C.formatNahInt(incomingConfNah)}</strong> detected on the Bitcoin timechain — waiting to reach 3 confirmations (~30 mins), then tap <strong>↻ SYNC</strong>.
+                                </div>
+                                <div style="font-size:11px; color:#475569;">
+                                    Also make sure your Pocket <span class="inline-code">bc1p</span> address holds a small plain BTC fee balance (e.g. 5,000–10,000 sats) to cover the top-up miner fee.
+                                </div>
+                            `;
+                        } else if (confCoins.length > 0) {
+                            prevBox.innerHTML = `
+                                <div style="color:#0b4594; font-weight:700; margin-bottom:5px;">
+                                    ⏳ You have ${confCoins.length} coin(s) on your <span class="inline-code">bc1p</span> address waiting to reach 3 Bitcoin confirmations (~30 mins), then tap <strong>↻ SYNC</strong>.
+                                </div>
+                                <div style="font-size:11px; color:#475569;">
+                                    Need <strong>NAH•SOVEREIGN•DIAMOND</strong>? Acquire <strong>nah</strong> on ${P.buildAcquireNahLinksHtml()} (plus a small plain BTC fee balance, e.g. 5,000–10,000 sats) and send to your <span class="inline-code">bc1p</span> address above.
+                                </div>
+                            `;
+                        } else {
+                            prevBox.innerHTML = `
+                                <div style="color:#05224d;">
+                                    💎 <strong>No confirmed nah coins on this <span class="inline-code">bc1p</span> address yet.</strong><br>
+                                    Acquire <strong>NAH•SOVEREIGN•DIAMOND</strong> on ${P.buildAcquireNahLinksHtml()} (plus a small plain BTC fee balance, e.g. 5,000–10,000 sats), send to your <span class="inline-code">bc1p</span> address above, wait 3 confirmations, and tap <strong>↻ SYNC</strong>.
+                                </div>
+                            `;
+                        }
+                        depBtn.disabled = true;
+                        return;
+                    }
+
+                    const maxPocketBig = getMaxPocketCap();
+                    const availCapNow = calcAvailCap();
+                    if (availCapNow === 0n) {
+                        prevBox.innerHTML = `<span style="color:#be123c;">⚠️ Your Pocket balance plus pending top-ups has reached this Station's Pocket limit (<strong>${C.formatNahInt(maxPocketBig)}</strong>) — keep larger savings offline at nahkahmotors.com.</span>`;
+                        depBtn.disabled = true;
+                        return;
+                    }
+
+                    const amtBig = C.parseStrictNahAmount(amtInp.value);
+                    const rate = Number(String(rateInp.value || "").replace(/,/g, "."));
+                    if (!amtBig || !Number.isFinite(rate) || rate < 0.1 || rate > 500) {
+                        prevBox.innerHTML = `<span style="color:#be123c;">Enter a valid whole-number <strong>nah</strong> amount and sat/vB feerate.</span>`;
+                        depBtn.disabled = true;
+                        return;
+                    }
+
+                    // Exact backend parity: nah_back enforces openFloor against confirmed curBal === 0 regardless of pendingDepSum
+                    if (curBal === 0n) {
+                        if (liveInfo.effective_new_pocket_floor_nah === null) {
+                            prevBox.innerHTML = `<span style="color:#be123c;">⚠️ This Station has reached its active Pocket cap — use direct Bitcoin self-custody at nahkahmotors.com.</span>`;
+                            depBtn.disabled = true;
+                            return;
+                        }
+                        const openFloor = P.getEffectiveOpenFloor(liveInfo);
+                        if (amtBig < openFloor) {
+                            const pendingHint = pendingDepSum > 0n
+                                ? ` while your first top-up is still confirming (or wait for 3 confirmations first)`
+                                : "";
+                            prevBox.innerHTML = `<span style="color:#be123c;">⚠️ New Pocket opening minimum on this Station is <strong>${C.formatNahInt(openFloor)}</strong>${pendingHint}.</span>`;
+                            depBtn.disabled = true;
+                            return;
+                        }
+                    }
+                    if ((curBal + pendingDepSum + amtBig) > maxPocketBig) {
+                        prevBox.innerHTML = `<span style="color:#be123c;">⚠️ Top-up would exceed this Station's Pocket limit (<strong>${C.formatNahInt(maxPocketBig)}</strong>; remaining room: <strong>${C.formatNahInt(availCapNow)}</strong>) — keep larger savings offline at nahkahmotors.com.</span>`;
+                        depBtn.disabled = true;
+                        return;
+                    }
+
+                    const plan = C.planPocketDepositTx({
+                        userAddress: myAddr,
+                        vaultAddress: liveInfo.vault_address,
+                        amountNah: amtBig,
+                        nahCoins: availNahCoins,
+                        btcFeeCoins: availDepFeeCoins,
+                        feerateSatVb: rate
+                    });
+                    if (!plan.ok) {
+                        const lockSuffix = (availDepFeeCoins.length === 0 && lockedFeeCnt > 0)
+                            ? `<div style="margin-top:4px; color:#0b4594;">🔒 Note: ${lockedFeeCnt} BTC fee coin${lockedFeeCnt > 1 ? "s" : ""} (${lockedFeeSats.toLocaleString("en-US")} sats) on your address ${lockedFeeCnt > 1 ? "are" : "is"} temporarily locked by an active Station reservation — cancel any prepared withdrawal lock or wait up to 15m and tap ↻ SYNC.</div>`
+                            : "";
+                        prevBox.innerHTML = `<span style="color:#be123c;">⚠️ ${esc(plan.reason)}</span>${lockSuffix}`;
+                        depBtn.disabled = true;
+                        return;
+                    }
+                    prevBox.innerHTML = `
+                        <div class="quote-row"><span>• Credited to Pocket (after 3 confs):</span><strong style="color:#059669;">${C.formatNahInt(plan.wantNah)}</strong></div>
+                        <div class="quote-row"><span>• Timechain nah Change Returned:</span><strong>${C.formatNahInt(plan.changeNah)}</strong></div>
+                        <div class="quote-row quote-row-total"><span>• Bitcoin Miner Fee (${plan.vsize} vB):</span><strong>${plan.feeSats.toLocaleString("en-US")} sats</strong></div>
+                    `;
+                    depBtn.disabled = false;
+                };
+
+                activeDrawerSyncFn = async (isManual = false) => {
+                    if (activeDrawerMode !== "deposit" || depSubmitting || depCoinsRefreshing || !P.isUnlockedFor(myAddr)) {
+                        return;
+                    }
+                    const liveSnap = P.getWalletStateSnap();
+                    curBal = C.parseNonNegBigInt(liveSnap && liveSnap.pocket_sync && liveSnap.pocket_sync.pocket_nahs, C.MAX_NAH_SUPPLY) ?? 0n;
+                    pendingDepSum = ((liveSnap && liveSnap.pending_deposits) || []).reduce(
+                        (sum, d) => sum + (C.parseNonNegBigInt(d && d.amount_nah, C.MAX_NAH_SUPPLY) ?? 0n),
+                        0n
+                    );
+
+                    if (isManual || (Date.now() - lastCoinsFetchAt) >= DEPOSIT_COINS_AUTO_REFRESH_MS) {
+                        depCoinsRefreshing = true;
+                        try {
+                            const freshCoins = await C.fetchCrossVerifiedL1Coins(myAddr, P.getActivePocketStationUrl());
+                            if (activeDrawerMode !== "deposit" || depSubmitting || !P.isUnlockedFor(myAddr)) return;
+                            lastCoinsFetchAt = Date.now();
+                            availNahCoins = (freshCoins.nah_coins || []).slice();
+                            availDepFeeCoins = (freshCoins.deposit_btc_fee_coins || freshCoins.btc_fee_coins || []).slice();
+                            confCoins = (freshCoins.confirming_coins || []).slice();
+                            incomingConfNah = C.parseNonNegBigInt(freshCoins.incoming_confirming_nah ?? 0, C.MAX_NAH_SUPPLY) ?? 0n;
+                            lockedCnt = Number(freshCoins.locked_nah_coins_count || 0);
+                            lockedTot = freshCoins.locked_nah_total || 0n;
+                            lockedFeeCnt = Number(freshCoins.locked_btc_fee_coins_count || 0);
+                            lockedFeeSats = freshCoins.locked_btc_fee_sats || 0n;
+
+                            if (!depJustSucceeded && amtInp && !amtInp.value.trim()) {
+                                const prefillBig = clampToCap(sumAvailNah(), calcAvailCap());
+                                if (prefillBig > 0n) {
+                                    amtInp.value = prefillBig.toLocaleString("en-US");
+                                }
+                            }
+                        } catch (e) {
+                        } finally {
+                            depCoinsRefreshing = false;
+                        }
+                    }
+                    if (activeDrawerMode === "deposit" && !depSubmitting) {
+                        renderSummaryCard();
+                        if (!depJustSucceeded) {
+                            updatePreview(false);
+                        }
+                    }
+                };
+
+                amtInp.oninput = () => { P.touchActivity(); P.formatInputDigitsAsNah(amtInp); updatePreview(true); };
+                rateInp.oninput = () => { P.touchActivity(); updatePreview(true); };
+                const maxB = byId("btn-dep-max");
+                if (maxB) {
+                    maxB.onclick = () => {
+                        if (depSubmitting) return;
+                        P.touchActivity();
+                        resetDepBanner();
+                        const totN = sumAvailNah();
+                        if (totN <= 0n) {
+                            depBtn.disabled = true;
+                            updatePreview(true);
+                            return;
+                        }
+                        const capN = calcAvailCap();
+                        if (capN <= 0n) {
+                            amtInp.value = "";
+                            updatePreview(true);
+                            return;
+                        }
+                        amtInp.value = clampToCap(totN, capN).toLocaleString("en-US");
+                        updatePreview(true);
+                    };
                 }
-                if (activeDrawerMode === "deposit" && !depSubmitting) {
-                    renderSummaryCard();
-                    if (!depJustSucceeded) {
+
+                depBtn.onclick = async () => {
+                    if (!P.isUnlockedFor(myAddr) || depSubmitting) return;
+                    P.touchActivity();
+                    const gate = P.getPocketStationGate();
+                    const liveInfo = P.getPocketStationInfo();
+                    const liveStUrl = P.getActivePocketStationUrl();
+                    if (!gate.allowDeposit || !liveInfo) {
+                        if (resBox) {
+                            resBox.style.display = "block";
+                            resBox.innerHTML = P.renderErrorNoticeHtml(gate.reason);
+                        }
+                        depBtn.disabled = true;
+                        return;
+                    }
+
+                    const amtBig = C.parseStrictNahAmount(amtInp.value);
+                    const rate = Number(String(rateInp.value || "").replace(/,/g, "."));
+                    depSubmitting = true;
+                    let recheckAfterError = false;
+                    try {
+                        await P.withPocketActionBusy(async () => {
+                            depBtn.disabled = true;
+                            depBtn.textContent = "🔐 SIGNING & BROADCASTING...";
+                            const signed = await C.buildSignedPocketDepositTx({
+                                userAddress: myAddr,
+                                vaultAddress: liveInfo.vault_address,
+                                amountNah: amtBig,
+                                nahCoins: availNahCoins,
+                                btcFeeCoins: availDepFeeCoins,
+                                feerateSatVb: rate
+                            });
+                            await P.postSignedPocketAction({
+                                path: "/station/v1/pocket/deposit",
+                                action: "pocket_deposit",
+                                parts: [myAddr, `${signed.txid}:${signed.vout}`, signed.amountNahStr],
+                                payload: {
+                                    depositor_address: myAddr,
+                                    txid: signed.txid,
+                                    vout: signed.vout,
+                                    amount_nah: signed.amountNah,
+                                    raw_tx_hex: signed.rawHex
+                                },
+                                stationUrl: liveStUrl,
+                                stationPubkeyHex: liveInfo.station_pubkey_hex,
+                                expectedAddress: myAddr
+                            });
+
+                            C.markSessionOutpointsSpent(signed.spentOutpoints);
+                            const spentSet = new Set((signed.spentOutpoints || []).map(s => String(s).toLowerCase()));
+                            availNahCoins = availNahCoins.filter(c => !spentSet.has(String(c.outpoint || "").toLowerCase()));
+                            availDepFeeCoins = availDepFeeCoins.filter(c => !spentSet.has(String(c.outpoint || "").toLowerCase()));
+                            pendingDepSum += signed.amountNahBig;
+                            renderSummaryCard();
+
+                            if (!P.isUnlockedFor(myAddr)) return;
+                            depJustSucceeded = true;
+                            if (resBox) {
+                                resBox.style.display = "block";
+                                resBox.innerHTML = renderTimechainBroadcastCard({
+                                    headline: "✅ TIMECHAIN TOP-UP BROADCASTED!",
+                                    detailHtml: "Credits automatically after 3 Bitcoin confirmations.",
+                                    txid: signed.txid
+                                });
+                            }
+                            depBtn.disabled = true;
+                            depBtn.textContent = "✓ TOP-UP SUBMITTED";
+                            await P.refreshPocketState(false);
+                        });
+                    } catch (err) {
+                        depJustSucceeded = false;
+                        if (P.isUnlockedFor(myAddr)) {
+                            if (resBox) {
+                                resBox.style.display = "block";
+                                resBox.innerHTML = P.renderErrorNoticeHtml(err.message);
+                            }
+                            depBtn.textContent = "📥 SIGN & SUBMIT TIMECHAIN TOP-UP";
+                            await P.refreshPocketState(false);
+                            const liveSnap = P.getWalletStateSnap();
+                            curBal = C.parseNonNegBigInt(liveSnap && liveSnap.pocket_sync && liveSnap.pocket_sync.pocket_nahs, C.MAX_NAH_SUPPLY) ?? curBal;
+                            pendingDepSum = ((liveSnap && liveSnap.pending_deposits) || []).reduce(
+                                (sum, d) => sum + (C.parseNonNegBigInt(d && d.amount_nah, C.MAX_NAH_SUPPLY) ?? 0n),
+                                0n
+                            );
+                            recheckAfterError = true;
+                        }
+                    } finally {
+                        depSubmitting = false;
+                    }
+                    if (recheckAfterError && activeDrawerMode === "deposit" && P.isUnlockedFor(myAddr)) {
+                        renderSummaryCard();
                         updatePreview(false);
                     }
-                }
-            };
-
-            amtInp.oninput = () => { P.touchActivity(); P.formatInputDigitsAsNah(amtInp); updatePreview(true); };
-            rateInp.oninput = () => { P.touchActivity(); updatePreview(true); };
-            const maxB = byId("btn-dep-max");
-            if (maxB) {
-                maxB.onclick = () => {
-                    if (depSubmitting) return;
-                    P.touchActivity();
-                    resetDepBanner();
-                    const totN = sumAvailNah();
-                    if (totN <= 0n) {
-                        depBtn.disabled = true;
-                        if (prevBox) {
-                            prevBox.innerHTML = `<span style="color:#be123c;">⚠️ No confirmed <strong>nah</strong> coins (3+ confs) available to top up from your <span class="inline-code">bc1p</span> address.</span>`;
-                        }
-                        return;
-                    }
-                    const capN = calcAvailCap();
-                    if (capN <= 0n) {
-                        amtInp.value = "";
-                        updatePreview(true);
-                        return;
-                    }
-                    amtInp.value = clampToCap(totN, capN).toLocaleString("en-US");
-                    updatePreview(true);
                 };
-            }
 
-            depBtn.onclick = async () => {
-                if (!P.isUnlockedFor(myAddr) || depSubmitting) return;
-                P.touchActivity();
-                const gate = P.getPocketStationGate();
-                const liveInfo = P.getPocketStationInfo();
-                const liveStUrl = P.getActivePocketStationUrl();
-                if (!gate.allowDeposit || !liveInfo) {
-                    if (resBox) {
-                        resBox.style.display = "block";
-                        resBox.innerHTML = P.renderErrorNoticeHtml(gate.reason);
+                renderSummaryCard();
+                updatePreview(false);
+            } catch (err) {
+                if (myDepSeq === depositLoadSeq && activeDrawerMode === "deposit") {
+                    body.innerHTML = `
+                        ${P.renderErrorNoticeHtml(err.message || "Could not cross-verify timechain coins")}
+                        <button type="button" id="btn-retry-dep-coins" class="btn-primary" style="margin-top:9px;">
+                            ↻ RETRY COIN CHECK
+                        </button>
+                    `;
+                    const retryBtn = byId("btn-retry-dep-coins");
+                    if (retryBtn) {
+                        retryBtn.onclick = () => {
+                            P.touchActivity();
+                            loadDepositWorkspace();
+                        };
                     }
-                    depBtn.disabled = true;
-                    return;
                 }
-
-                const amtBig = C.parseStrictNahAmount(amtInp.value);
-                const rate = Number(String(rateInp.value || "").replace(/,/g, "."));
-                depSubmitting = true;
-                let recheckAfterError = false;
-                try {
-                    await P.withPocketActionBusy(async () => {
-                        depBtn.disabled = true;
-                        depBtn.textContent = "🔐 SIGNING & BROADCASTING...";
-                        const signed = await C.buildSignedPocketDepositTx({
-                            userAddress: myAddr,
-                            vaultAddress: liveInfo.vault_address,
-                            amountNah: amtBig,
-                            nahCoins: availNahCoins,
-                            btcFeeCoins: availDepFeeCoins,
-                            feerateSatVb: rate
-                        });
-                        await P.postSignedPocketAction({
-                            path: "/station/v1/pocket/deposit",
-                            action: "pocket_deposit",
-                            parts: [myAddr, `${signed.txid}:${signed.vout}`, signed.amountNahStr],
-                            payload: {
-                                depositor_address: myAddr,
-                                txid: signed.txid,
-                                vout: signed.vout,
-                                amount_nah: signed.amountNah,
-                                raw_tx_hex: signed.rawHex
-                            },
-                            stationUrl: liveStUrl,
-                            stationPubkeyHex: liveInfo.station_pubkey_hex,
-                            expectedAddress: myAddr
-                        });
-
-                        C.markSessionOutpointsSpent(signed.spentOutpoints);
-                        const spentSet = new Set((signed.spentOutpoints || []).map(s => String(s).toLowerCase()));
-                        availNahCoins = availNahCoins.filter(c => !spentSet.has(String(c.outpoint || "").toLowerCase()));
-                        availDepFeeCoins = availDepFeeCoins.filter(c => !spentSet.has(String(c.outpoint || "").toLowerCase()));
-                        pendingDepSum += signed.amountNahBig;
-                        renderSummaryCard();
-
-                        if (!P.isUnlockedFor(myAddr)) return;
-                        depJustSucceeded = true;
-                        if (resBox) {
-                            resBox.style.display = "block";
-                            resBox.innerHTML = renderTimechainBroadcastCard({
-                                headline: "✅ TIMECHAIN TOP-UP BROADCASTED!",
-                                detailHtml: "Credits automatically after 3 Bitcoin confirmations.",
-                                txid: signed.txid
-                            });
-                        }
-                        depBtn.disabled = true;
-                        depBtn.textContent = "✓ TOP-UP SUBMITTED";
-                        await P.refreshPocketState(false);
-                    });
-                } catch (err) {
-                    depJustSucceeded = false;
-                    if (P.isUnlockedFor(myAddr)) {
-                        if (resBox) {
-                            resBox.style.display = "block";
-                            resBox.innerHTML = P.renderErrorNoticeHtml(err.message);
-                        }
-                        depBtn.textContent = "📥 SIGN & SUBMIT TIMECHAIN TOP-UP";
-                        await P.refreshPocketState(false);
-                        const liveSnap = P.getWalletStateSnap();
-                        curBal = C.parseNonNegBigInt(liveSnap && liveSnap.pocket_sync && liveSnap.pocket_sync.pocket_nahs, C.MAX_NAH_SUPPLY) ?? curBal;
-                        pendingDepSum = ((liveSnap && liveSnap.pending_deposits) || []).reduce(
-                            (sum, d) => sum + (C.parseNonNegBigInt(d && d.amount_nah, C.MAX_NAH_SUPPLY) ?? 0n),
-                            0n
-                        );
-                        recheckAfterError = true;
-                    }
-                } finally {
-                    depSubmitting = false;
-                }
-                if (recheckAfterError && activeDrawerMode === "deposit" && P.isUnlockedFor(myAddr)) {
-                    renderSummaryCard();
-                    updatePreview(false);
-                }
-            };
-
-            renderSummaryCard();
-            updatePreview(false);
-        } catch (err) {
-            if (activeDrawerMode === "deposit") {
-                body.innerHTML = P.renderErrorNoticeHtml(err.message);
+            } finally {
+                loadAttemptInFlight = false;
             }
-        }
+        };
+
+        activeDrawerSyncFn = async () => {
+            if (activeDrawerMode !== "deposit" || !P.isUnlockedFor(myAddr)) return;
+            if (!initialLoadDone) {
+                await loadDepositWorkspace();
+            }
+        };
+
+        await loadDepositWorkspace();
     }
 
-    // --- 6. DRAWER E: WITHDRAW TO BITCOIN TIMECHAIN (UPFRONT LOCK/COOLDOWN BANNERS) ---
+    // --- 6. DRAWER E: WITHDRAW TO BITCOIN TIMECHAIN (LIVE COOLDOWN & LOCK GATE) ---
     function resolveSponsoredWithdrawFeeBig(sq, amtBig) {
         const C = core();
         const maxWdBig = C.parseNonNegBigInt(sq && sq.max_withdraw_nah, C.MAX_NAH_SUPPLY) ?? 0n;
@@ -1473,13 +1698,16 @@
         }
 
         let activeQuote = null;
-        let hasPreparedLock = false;
         let wdSubmitting = false;
         let wdJustSucceeded = false;
 
-        const computeAmtHeadingText = () => {
+        const getCurSnapBal = () => {
             const liveSnap = P.getWalletStateSnap();
-            const liveBal = C.parseNonNegBigInt(liveSnap && liveSnap.pocket_sync && liveSnap.pocket_sync.pocket_nahs, C.MAX_NAH_SUPPLY) ?? 0n;
+            return C.parseNonNegBigInt(liveSnap && liveSnap.pocket_sync && liveSnap.pocket_sync.pocket_nahs, C.MAX_NAH_SUPPLY) ?? 0n;
+        };
+
+        const computeAmtHeadingText = () => {
+            const liveBal = getCurSnapBal();
             const liveMin = P.getPolicyBound(P.getPocketStationInfo(), "min_l1_withdraw_nah", 1n);
             const hint = (selectedRail === "POCKET_WITHDRAW" && liveBal > 0n && liveBal < liveMin)
                 ? `FULL BALANCE SWEEP (${C.formatNahInt(liveBal)})`
@@ -1544,6 +1772,26 @@
         const execBtn = byId("btn-exec-withdraw");
         const resBox = byId("wd-result-box");
 
+        const isWithdrawBlockedByLockOrCd = (cdObj = null) => {
+            const cd = cdObj || P.getLivePocketCooldowns();
+            return Boolean(
+                cd.hasPreparedLock ||
+                cd.prepExpiredNeedsSync ||
+                cd.hasInflightStandardWd ||
+                cd.withdrawCdSec > 0
+            );
+        };
+
+        const syncWdExecDisabled = () => {
+            if (!execBtn) return;
+            if (wdSubmitting || wdJustSucceeded || !activeQuote) {
+                execBtn.disabled = true;
+                return;
+            }
+            const gateNow = P.getPocketStationGate();
+            execBtn.disabled = !gateNow.allowWithdraw || !activeQuote.quoteValid || isWithdrawBlockedByLockOrCd();
+        };
+
         const syncWdReserveWarn = () => {
             if (amtHeadingEl) {
                 amtHeadingEl.textContent = computeAmtHeadingText();
@@ -1577,19 +1825,37 @@
             };
         };
 
+        const armWithdrawCountdownIfNeeded = (cd) => {
+            const needsTick = Boolean((cd.hasPreparedLock && cd.prepExpiresInSec > 0) || cd.withdrawCdSec > 0);
+            if (!needsTick) {
+                stopDrawerCooldownTimer();
+                return;
+            }
+            if (!drawerCooldownTimer) {
+                drawerCooldownTimer = setInterval(() => {
+                    if (activeDrawerMode !== "withdraw") {
+                        stopDrawerCooldownTimer();
+                        return;
+                    }
+                    renderWdInflightStatus();
+                    syncWdExecDisabled();
+                }, 1000);
+            }
+        };
+
         const renderWdInflightStatus = () => {
             syncWdReserveWarn();
             if (!inflightBox) return;
-            const snap = P.getWalletStateSnap();
-            const pendWds = (snap && Array.isArray(snap.pending_withdrawals)) ? snap.pending_withdrawals : [];
-            const prepW = pendWds.find(w => w && w.status === "PREPARED");
-            const inflightW = pendWds.find(w => w && (w.status === "BROADCASTING" || (w.status === "COMPLETED" && !w.is_sponsored)));
-            const cdSec = snap ? Math.max(Number(snap.cooldown_remaining_sec || 0), Number(snap.withdraw_cooldown_remaining_sec || 0)) : 0;
+            const cd = P.checkExpiredPreparedLock();
+            const prepW = cd.prepWithdrawal;
+            const inflightW = cd.inflightWithdrawal;
 
-            hasPreparedLock = Boolean(prepW);
+            armWithdrawCountdownIfNeeded(cd);
 
             if (prepW) {
-                const expTxt = Number(prepW.expires_in_seconds || 0) > 0 ? ` (${Number(prepW.expires_in_seconds)}s left)` : "";
+                const expTxt = cd.prepExpiresInSec > 0
+                    ? ` (${cd.prepExpiresInSec}s left)`
+                    : ` (syncing expired lock...)`;
                 inflightBox.style.display = "block";
                 inflightBox.innerHTML = `
                     <div class="notice-box notice-error notice-tight" style="font-size:11.5px;">
@@ -1612,6 +1878,7 @@
                         await P.cancelPreparedWithdrawal(prepW.withdrawal_id, cBtn);
                     };
                 }
+                syncWdExecDisabled();
                 return;
             }
 
@@ -1629,23 +1896,26 @@
                     </div>
                 `;
                 bindInflightRefreshBtn("btn-wd-refresh-inflight");
+                syncWdExecDisabled();
                 return;
             }
 
-            if (cdSec > 0) {
+            if (cd.withdrawCdSec > 0) {
                 inflightBox.style.display = "block";
                 inflightBox.innerHTML = `
                     <div class="notice-box notice-tight flex-between" style="font-size:11.5px;">
-                        <span>⏳ <strong>Withdrawal Cooldown:</strong> ~${cdSec}s remaining before next broadcast.</span>
+                        <span>⏳ <strong>Withdrawal Cooldown:</strong> ~${cd.withdrawCdSec}s remaining before next broadcast.</span>
                         <button type="button" id="btn-wd-refresh-cd" class="zap-mini-btn">↻ REFRESH</button>
                     </div>
                 `;
                 bindInflightRefreshBtn("btn-wd-refresh-cd");
+                syncWdExecDisabled();
                 return;
             }
 
             inflightBox.style.display = "none";
             inflightBox.innerHTML = "";
+            syncWdExecDisabled();
         };
 
         const resetWdBanner = () => {
@@ -1763,7 +2033,7 @@
                     if (selectedRail === "SPONSORED_WITHDRAW") {
                         const sq = q.sponsored_withdraw || {};
                         if (!sq.available) {
-                            qBox.innerHTML = `<span style="color:#be123c;">⚠️ nah-paid withdrawals are temporarily paused on this Station — switch to <strong>MY BTC FEE COIN</strong> above.</span>`;
+                            qBox.innerHTML = `<span style="color:#be123c;">⚠️ nah-paid withdrawals are temporarily paused on this Station — switch to <strong>⛓️ MY BTC FEE COIN</strong> above.</span>`;
                             return;
                         }
                         const feeNah = resolveSponsoredWithdrawFeeBig(sq, amtBig);
@@ -1775,6 +2045,8 @@
                             quotedRail: "SPONSORED_WITHDRAW",
                             recipientAddr: cleanR,
                             quotedAmtBig: amtBig,
+                            quotedPocketBal: curBal,
+                            quoteValid: Boolean(debitCheck.ok),
                             resolvedSponsoredFeeBig: feeNah
                         };
 
@@ -1784,7 +2056,7 @@
                             <div class="quote-row quote-row-total"><span>• Total Pocket Debit:</span><strong>${C.formatNahInt(totDebit)}</strong></div>
                             ${debitCheck.balWarnHtml || debitCheck.floorWarnHtml}
                         `;
-                        execBtn.disabled = !debitCheck.ok || hasPreparedLock;
+                        syncWdExecDisabled();
                     } else {
                         const std = q.standard_withdraw || {};
                         const netSats = Number(std.recommended_fee_sats || 0);
@@ -1807,17 +2079,19 @@
                             ...q,
                             quotedRail: "POCKET_WITHDRAW",
                             recipientAddr: cleanR,
-                            quotedAmtBig: amtBig
+                            quotedAmtBig: amtBig,
+                            quotedPocketBal: curBal,
+                            quoteValid: Boolean(debitCheck.ok && !tooSmallNonSweep)
                         };
 
                         qBox.innerHTML = `
                             <div class="quote-row"><span>• Timechain Payout to Recipient:</span><strong style="color:#059669;">${C.formatNahInt(amtBig)} (0 nah fee)</strong></div>
                             <div class="quote-row"><span>• Bitcoin Miner + Exit Fee:</span><strong>${totSats.toLocaleString("en-US")} sats (from your BTC fee coin)</strong></div>
-                            <div style="font-size:10.5px; color:#64748b; margin-top:4px;">🛡️ Browser verifies Vault inputs on the Bitcoin timechain, pins exact sat outputs &amp; recomputes BIP-341 TapSighash locally.</div>
+                            <div style="font-size:10.5px; color:#64748b; margin-top:4px;">🛡️ Browser verifies Vault inputs &amp; nah backing on the Bitcoin timechain, pins exact sat outputs &amp; recomputes BIP-341 TapSighash locally.</div>
                             ${highFeeNote}
                             ${warnHtml}
                         `;
-                        execBtn.disabled = !(debitCheck.ok && !tooSmallNonSweep) || hasPreparedLock;
+                        syncWdExecDisabled();
                     }
                 } catch (err) {
                     if (myWdSeq !== withdrawQuoteSeq || activeDrawerMode !== "withdraw" || wdSubmitting || wdJustSucceeded) return;
@@ -1826,10 +2100,23 @@
             }, 160);
         };
 
-        activeDrawerSyncFn = () => {
+        activeDrawerSyncFn = (isManual = false) => {
             if (activeDrawerMode !== "withdraw" || wdSubmitting) return;
             renderWdInflightStatus();
             if (wdJustSucceeded) return;
+            if (!isManual && activeQuote) {
+                const liveCleanR = String(recipInp.value || "").trim().toLowerCase();
+                const liveAmtBig = C.parseStrictNahAmount(amtInp.value);
+                if (
+                    activeQuote.quotedRail === selectedRail &&
+                    liveCleanR === activeQuote.recipientAddr &&
+                    liveAmtBig === activeQuote.quotedAmtBig &&
+                    getCurSnapBal() === activeQuote.quotedPocketBal
+                ) {
+                    syncWdExecDisabled();
+                    return;
+                }
+            }
             refreshWdQuote(false);
         };
 
@@ -1863,14 +2150,22 @@
                         rail: "SPONSORED_WITHDRAW",
                         sender_address: myAddr
                     });
-                    const mx = C.parseNonNegBigInt(q.sponsored_withdraw && q.sponsored_withdraw.max_withdraw_nah, C.MAX_NAH_SUPPLY) ?? 0n;
+                    const sq = q.sponsored_withdraw || {};
+                    const mx = C.parseNonNegBigInt(sq.max_withdraw_nah, C.MAX_NAH_SUPPLY) ?? 0n;
                     const liveMinWd = P.getPolicyBound(P.getPocketStationInfo(), "min_l1_withdraw_nah", 1n);
                     if (mx > 0n) {
                         amtInp.value = mx.toLocaleString("en-US");
                         refreshWdQuote(true);
+                    } else if (!sq.available) {
+                        execBtn.disabled = true;
+                        qBox.innerHTML = `<span style="color:#be123c;">⚠️ nah-paid withdrawals are temporarily paused on this Station — tap <strong>⛓️ MY BTC FEE COIN</strong> above to withdraw.</span>`;
                     } else {
                         execBtn.disabled = true;
-                        qBox.innerHTML = `<span style="color:#be123c;">⚠️ Balance (${C.formatNahInt(curBal)}) is below the nah-paid withdrawal minimum (${C.formatNahInt(liveMinWd)}) — tap <strong>⛓️ MY BTC FEE COIN</strong> above to sweep your full balance.</span>`;
+                        const minFeeBig = C.parseNonNegBigInt(sq.sponsored_fee_nah, C.MAX_NAH_SUPPLY) ?? 0n;
+                        const reqTxt = minFeeBig > 0n
+                            ? `${C.formatNahInt(liveMinWd)} + ${C.formatNahInt(minFeeBig)} fee`
+                            : C.formatNahInt(liveMinWd);
+                        qBox.innerHTML = `<span style="color:#be123c;">⚠️ Balance (${C.formatNahInt(curBal)}) is below the nah-paid withdrawal minimum (${reqTxt}) — tap <strong>⛓️ MY BTC FEE COIN</strong> above to sweep your full balance.</span>`;
                     }
                 } catch (err) {
                     execBtn.disabled = true;
@@ -1884,6 +2179,11 @@
             const liveStation = P.getActivePocketStationUrl();
             if (!activeQuote || !P.isUnlockedFor(myAddr) || !liveInfo || wdSubmitting) return;
             P.touchActivity();
+
+            if (isWithdrawBlockedByLockOrCd()) {
+                renderWdInflightStatus();
+                return;
+            }
 
             const liveCleanR = String(recipInp.value || "").trim().toLowerCase();
             const liveAmtBig = C.parseStrictNahAmount(amtInp.value);
@@ -1945,6 +2245,8 @@
                             stationFeeSats: quotedStationFeeSats,
                             btcFeeCoins: coins.btc_fee_coins || [],
                             confirmingCoins: coins.confirming_coins || [],
+                            lockedBtcFeeCoinsCount: coins.locked_btc_fee_coins_count || 0,
+                            lockedBtcFeeSats: coins.locked_btc_fee_sats || 0n,
                             feerateSatVb: std.feerate_sat_vb || 1.5
                         });
                         if (!pick.ok) throw new Error(pick.reason);
@@ -2074,6 +2376,13 @@
         box.innerHTML = "";
     }
 
+    function renderPosWaitingStatusHtml(isStatic, coldAddr) {
+        const waitLabel = isStatic
+            ? "🟢 Static Counter QR live — waiting for taps..."
+            : "⏳ Waiting for customer tap...";
+        return `${waitLabel} (<a href="https://mempool.space/address/${esc(coldAddr)}" target="_blank" rel="noopener noreferrer" style="color:#0b4594; text-decoration:underline;">View Cold Address on Bitcoin ↗</a>)`;
+    }
+
     function primePosAudioContext() {
         try {
             const Ctx = window.AudioContext || window.webkitAudioContext;
@@ -2147,18 +2456,23 @@
             if (card) card.innerHTML = `<span style="color:#be123c;">⚠️ ${esc(err.message)}</span>`;
             return false;
         }
+
+        const myPosConnSeq = ++posConnectSeq;
+        const reqStartedAtMs = Date.now();
         if (posActiveSale && normUrl !== activePosStationUrl) {
             clearPosSale();
         }
         if (inp) inp.value = normUrl;
-        if (card) card.textContent = "Loading Station register & checking Bitcoin Vault proof...";
+        if (card) card.textContent = "Loading Station register & checking 2-source Bitcoin Vault proof...";
         if (loadBtn) {
             loadBtn.disabled = true;
             loadBtn.textContent = "LOADING...";
         }
 
         try {
-            const bundle = await P.fetchAndVerifyStationBundle(normUrl, false);
+            const bundle = await P.fetchAndVerifyStationBundle(normUrl, false, reqStartedAtMs);
+            if (myPosConnSeq !== posConnectSeq) return false;
+
             const info = bundle.info;
             const health = bundle.health;
             const coldAddr = String(info.cold_address || "").trim().toLowerCase();
@@ -2175,7 +2489,9 @@
             posUrlBinding = bundle.urlBind;
             posColdAddress = coldAddr;
             posLoadedOnce = true;
-            try { localStorage.setItem(P.POS_STATION_KEY, normUrl); } catch (e) {}
+            if (P.canPersistPosStation()) {
+                try { localStorage.setItem(P.POS_STATION_KEY, normUrl); } catch (e) {}
+            }
 
             const minTr = P.getPolicyBound(info, "min_transfer_nah", 1n);
             const feePpm = Number((info.fee_schedule && info.fee_schedule.send_fee_ppm) ?? 1);
@@ -2190,7 +2506,7 @@
             let headLine = `⚠️ ${esc(health.reason)}`;
             if (health.reserveHealthy) {
                 headColor = "#059669";
-                headLine = `✓ Register Ready • Bitcoin Vault Verified${esc(privateNote)}`;
+                headLine = `✓ Register Ready • 2-Source Bitcoin Vault Verified${esc(privateNote)}`;
             } else if (health.confirmingOnly) {
                 headColor = "#0b4594";
                 headLine = `⏳ Register Ready • ${esc(bundle.vaultStatus.reason)}${esc(privateNote)}`;
@@ -2217,13 +2533,14 @@
             await pollPosCounterState(false);
             return true;
         } catch (err) {
+            if (myPosConnSeq !== posConnectSeq) return false;
             posStationInfo = null;
             posUrlBinding = null;
             posColdAddress = "";
             if (card) card.innerHTML = `<span style="color:#be123c;">❌ ${esc(err.message || "Could not load Station POS")}</span>`;
             return false;
         } finally {
-            if (loadBtn) {
+            if (myPosConnSeq === posConnectSeq && loadBtn) {
                 loadBtn.disabled = false;
                 loadBtn.textContent = "LOAD POS";
             }
@@ -2255,6 +2572,16 @@
             if (pollUrl !== activePosStationUrl || pollCold !== posColdAddress || !posStationInfo) {
                 return;
             }
+
+            if (posActiveSale && posActiveSale.saleSeq === saleSeqAtStart && posActiveSale.pollFailures > 0) {
+                posActiveSale.pollFailures = 0;
+                const pollSt = byId("pos-poll-status");
+                if (pollSt && (posActiveSale.isStatic || !posActiveSale.paid)) {
+                    pollSt.style.color = (posActiveSale.isStatic && posActiveSale.tapCount > 0) ? "#059669" : "#0b4594";
+                    pollSt.innerHTML = renderPosWaitingStatusHtml(posActiveSale.isStatic, pollCold);
+                }
+            }
+
             const allRecent = Array.isArray(st.recent_transfers) ? st.recent_transfers : [];
             const incoming = allRecent.filter(
                 tx => tx && String(tx.recipient_address || "").toLowerCase() === pollCold
@@ -2265,6 +2592,7 @@
             if (posActiveSale && posActiveSale.saleSeq === saleSeqAtStart && (posActiveSale.isStatic || !posActiveSale.paid)) {
                 posActiveSale.pollCount = (posActiveSale.pollCount || 0) + 1;
                 const minTr = P.getPolicyBound(posStationInfo, "min_transfer_nah", 1n);
+                let sawNewExitReceipt = false;
 
                 const orderedNew = incoming.slice().reverse();
                 for (const tx of orderedNew) {
@@ -2331,12 +2659,16 @@
                     } else if (rail === "POCKET_WITHDRAW" || rail === "SPONSORED_WITHDRAW") {
                         posActiveSale.baselineIds.add(tx.transfer_id);
                         posActiveSale.mempoolSeenReceiptId = String(tx.transfer_id);
+                        const amtKey = txAmtBig.toString();
+                        posActiveSale.verifiedExitCounts.set(amtKey, (posActiveSale.verifiedExitCounts.get(amtKey) || 0) + 1);
+                        sawNewExitReceipt = true;
+
                         const memBanner = byId("pos-mempool-banner");
                         if (memBanner && (posActiveSale.isStatic || !posActiveSale.mempoolSeenTxid)) {
                             memBanner.style.display = "block";
                             memBanner.innerHTML = renderPosMempoolBannerHtml({
                                 headline: `⏳ BITCOIN TIMECHAIN PAYOUT BROADCAST (0 CONFS • ${matchCode})`,
-                                bodyHtml: `Buyer broadcast <strong>${C.formatNahInt(txAmtBig)}</strong> on the Bitcoin timechain. Wait for Bitcoin confirmation on larger orders (<a href="https://mempool.space/address/${esc(pollCold)}" target="_blank" rel="noopener noreferrer" style="color:#00f0ff; text-decoration:underline;">View Cold Address on Bitcoin ↗</a>).`
+                                bodyHtml: `Buyer broadcast <strong>${C.formatNahInt(txAmtBig)}</strong> on the Bitcoin timechain — auto-upgrades to green once confirmed (<a href="https://mempool.space/address/${esc(pollCold)}" target="_blank" rel="noopener noreferrer" style="color:#00f0ff; text-decoration:underline;">View Cold Address on Bitcoin ↗</a>).`
                             });
                         }
                     }
@@ -2363,16 +2695,23 @@
                     }
                 }
 
+                const activeVerifiedExitAmts = [];
+                for (const [amtKey, cnt] of posActiveSale.verifiedExitCounts.entries()) {
+                    if (cnt > 0) activeVerifiedExitAmts.push(amtKey);
+                }
+
                 if ((posActiveSale.isStatic || !posActiveSale.paid) &&
-                    (posActiveSale.pollCount === 1 || posActiveSale.pollCount % 3 === 0)) {
+                    (sawNewExitReceipt || posActiveSale.pollCount === 1 || posActiveSale.pollCount % 3 === 0)) {
+                    const cleanVault = String(posStationInfo.vault_address || "").trim().toLowerCase();
                     const hit = await C.detectColdAddressMempoolNah({
                         coldAddress: pollCold,
-                        vaultAddress: posStationInfo.vault_address || "",
+                        vaultAddress: cleanVault,
                         exactAmountNah: posActiveSale.isStatic ? 0n : posActiveSale.amountBig,
                         minAmountNah: posActiveSale.isStatic ? minTr : posActiveSale.amountBig,
                         baseline: posActiveSale.coldBaseline,
                         watchedMempoolTxids: posActiveSale.watchedMempoolTxids,
-                        paidTxids: posActiveSale.paidL1Txids
+                        paidTxids: posActiveSale.paidL1Txids,
+                        verifiedVaultExitAmounts: activeVerifiedExitAmts
                     });
                     if (hit && posActiveSale && posActiveSale.saleSeq === saleSeqAtStart && pollUrl === activePosStationUrl && (posActiveSale.isStatic || !posActiveSale.paid)) {
                         const banner = byId("pos-paid-banner");
@@ -2382,6 +2721,12 @@
                         if (hit.confirmed) {
                             posActiveSale.paidL1Txids.add(hit.txid);
                             posActiveSale.watchedMempoolTxids.delete(hit.txid);
+                            if (cleanVault && String(hit.counterparty || "").trim().toLowerCase() === cleanVault) {
+                                const hitAmtKey = hit.amountNahBig.toString();
+                                const prevCnt = posActiveSale.verifiedExitCounts.get(hitAmtKey) || 0;
+                                if (prevCnt <= 1) posActiveSale.verifiedExitCounts.delete(hitAmtKey);
+                                else posActiveSale.verifiedExitCounts.set(hitAmtKey, prevCnt - 1);
+                            }
                             posActiveSale.tapCount = (posActiveSale.tapCount || 0) + 1;
                             playPosSuccessTone();
 
@@ -2390,7 +2735,7 @@
                             const detailHtml = `${esc(blkTxt)}${payerTxt} • <a href="https://mempool.space/tx/${esc(hit.txid)}" target="_blank" rel="noopener noreferrer" style="color:#fef08a; text-decoration:underline;">View Tx ↗</a>`;
 
                             if (posActiveSale.isStatic) {
-                                if (posActiveSale.mempoolSeenTxid === hit.txid) {
+                                if (posActiveSale.mempoolSeenTxid === hit.txid || posActiveSale.verifiedExitCounts.size === 0) {
                                     posActiveSale.mempoolSeenTxid = "";
                                     if (memBanner) memBanner.style.display = "none";
                                 }
@@ -2430,7 +2775,19 @@
                     }
                 }
             }
-        } catch (e) {
+        } catch (err) {
+            if (posActiveSale && posActiveSale.saleSeq === saleSeqAtStart && (posActiveSale.isStatic || !posActiveSale.paid)) {
+                posActiveSale.pollFailures = (posActiveSale.pollFailures || 0) + 1;
+                if (posActiveSale.pollFailures >= 2 || !navigator.onLine) {
+                    const pollSt = byId("pos-poll-status");
+                    if (pollSt) {
+                        pollSt.style.color = "#b45309";
+                        pollSt.textContent = !navigator.onLine
+                            ? "✈️ Offline — reconnect Wi-Fi/5G to resume live payment checks..."
+                            : "⚠️ Connection interrupted — retrying Station register automatically...";
+                    }
+                }
+            }
         } finally {
             posPollInFlight = false;
         }
@@ -2579,12 +2936,14 @@
             coldBaseline,
             watchedMempoolTxids: new Set(),
             paidL1Txids: new Set(),
+            verifiedExitCounts: new Map(),
             serverFloorTs,
             paid: false,
             tapCount: 0,
             mempoolSeenReceiptId: "",
             mempoolSeenTxid: "",
-            pollCount: 0
+            pollCount: 0,
+            pollFailures: 0
         };
 
         const qrBox = byId("pos-qr-display-box");
@@ -2603,10 +2962,7 @@
         renderActivePosQrPayload();
         if (pollSt) {
             pollSt.style.color = "#0b4594";
-            const waitLabel = isStaticMode
-                ? "🟢 Static Counter QR live — waiting for taps..."
-                : "⏳ Waiting for customer tap...";
-            pollSt.innerHTML = `${waitLabel} (<a href="https://mempool.space/address/${esc(posColdAddress)}" target="_blank" rel="noopener noreferrer" style="color:#0b4594; text-decoration:underline;">View Cold Address on Bitcoin ↗</a>)`;
+            pollSt.innerHTML = renderPosWaitingStatusHtml(isStaticMode, posColdAddress);
         }
         if (qrBox) {
             qrBox.style.display = "block";
@@ -2776,9 +3132,9 @@
             const zapPeerBtn = e.target.closest("[data-zap-addr]");
             if (zapPeerBtn) {
                 e.preventDefault();
-                const zapAddr = zapPeerBtn.getAttribute("data-zap-addr");
-                if (zapAddr && P.getUnlockedAccount()) {
-                    openSendDrawer(zapAddr, true, true);
+                const zapTarget = zapPeerBtn.getAttribute("data-zap-addr");
+                if (zapTarget && P.getUnlockedAccount()) {
+                    openSendDrawer(zapTarget, true, true);
                 }
                 return;
             }
@@ -2786,12 +3142,17 @@
             const namePeerBtn = e.target.closest("[data-name-peer]");
             if (namePeerBtn) {
                 e.preventDefault();
-                const peerAddr = namePeerBtn.getAttribute("data-name-peer") || "";
+                const peerAddr = String(namePeerBtn.getAttribute("data-name-peer") || "").trim().toLowerCase();
+                const existingPeer = P.findSavedPeer(peerAddr);
                 const addrInp = byId("zap-peer-addr-input");
                 const nameInp = byId("zap-peer-name-input");
-                if (addrInp) addrInp.value = peerAddr;
+                if (addrInp) {
+                    addrInp.value = peerAddr;
+                    addrInp.dataset.stationUrl = (existingPeer && existingPeer.stationUrl) || "";
+                    addrInp.dataset.stationBoundAddr = peerAddr;
+                }
                 if (nameInp) {
-                    nameInp.value = P.findSavedPeerHandle(peerAddr);
+                    nameInp.value = (existingPeer && existingPeer.handle) || "";
                     nameInp.focus();
                 }
                 return;
@@ -2842,8 +3203,23 @@
                     }
                 }).catch(() => {});
             }
+            if (posActiveSale && !document.hidden) {
+                const merchPane = byId("tab-merchant");
+                if (merchPane && merchPane.classList.contains("active")) {
+                    pollPosCounterState(true);
+                }
+            }
         });
-        window.addEventListener("offline", P.updateAirgapBar);
+        window.addEventListener("offline", () => {
+            P.updateAirgapBar();
+            if (posActiveSale && (posActiveSale.isStatic || !posActiveSale.paid)) {
+                const pollSt = byId("pos-poll-status");
+                if (pollSt) {
+                    pollSt.style.color = "#b45309";
+                    pollSt.textContent = "✈️ Offline — reconnect Wi-Fi/5G to resume live payment checks...";
+                }
+            }
+        });
 
         document.addEventListener("visibilitychange", () => {
             if (document.hidden) {
@@ -2919,7 +3295,7 @@
         bindClick("btn-act-deposit", openDepositDrawer);
         bindClick("btn-act-withdraw", () => openWithdrawDrawer("", "", "", "", false, false));
 
-        // Community Zap Hub Events
+        // Community Zap Hub Events (Preserves ?station=... on pasted #nah: peer links)
         const peerAddrInp = byId("zap-peer-addr-input");
         const peerNameInp = byId("zap-peer-name-input");
         if (peerAddrInp) {
@@ -2928,9 +3304,14 @@
                 const parsed = C.tryParseNahInput(peerAddrInp.value, P.getActivePocketStationUrl(), false);
                 if (parsed.isUri && parsed.decoded) {
                     peerAddrInp.value = parsed.decoded.recipient_address;
+                    peerAddrInp.dataset.stationUrl = parsed.decoded.station_url || "";
+                    peerAddrInp.dataset.stationBoundAddr = parsed.decoded.recipient_address;
                     if (peerNameInp && !peerNameInp.value.trim() && parsed.decoded.memo) {
                         peerNameInp.value = C.truncateUtf8Str(parsed.decoded.memo, 28);
                     }
+                } else if (peerAddrInp.dataset.stationBoundAddr && peerAddrInp.value.trim().toLowerCase() !== peerAddrInp.dataset.stationBoundAddr) {
+                    peerAddrInp.dataset.stationUrl = "";
+                    peerAddrInp.dataset.stationBoundAddr = "";
                 }
             };
         }
