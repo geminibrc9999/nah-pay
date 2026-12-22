@@ -1,5 +1,5 @@
 // ============================================================================
-// NAH-PAY-KEYS.JS (v3.7): LAYER 1A TAPROOT ENCLAVE, BIP-340, BIP-39 & URI CODEC
+// NAH-PAY-KEYS.JS (v3.8): LAYER 1A TAPROOT ENCLAVE, BIP-340, BIP-39 & URI CODEC
 // Design Philosophy: Zero Dependencies • Zero-String RAM • ~3ms Batch Signing
 // Load Order: nah-pay-keys.js (1A) -> nah-pay-core.js (1B) -> pocket (2) -> app (3)
 // ============================================================================
@@ -69,19 +69,16 @@
     const ALLOWED_URI_KEYS = new Set(["amount", "station", "rail", "memo"]);
 
     const WORDLIST_MIRRORS = [
-        "https://nahkahmotors.com",
         "https://raw.githubusercontent.com/bitcoin/bips/master/bip-0039/english.txt",
         "https://cdn.jsdelivr.net/gh/bitcoin/bips@master/bip-0039/english.txt"
     ];
 
     const TAG_PREFIX_CACHE = new Map();
     const SESSION_SPENT_OUTPOINTS = new Set();
-    const SESSION_WIPE_HOOKS = [];
     let coreSelfTestHook = null;
 
     // --- 2. BYTE, INTEGER, STRING & HTTP TRANSPORT HELPERS ---
     const TEXT_ENCODER = new TextEncoder();
-    const TEXT_DECODER = new TextDecoder();
 
     function utf8Bytes(str) {
         return TEXT_ENCODER.encode(String(str ?? ""));
@@ -247,8 +244,10 @@
         }
         if (typeof raw !== "string") return null;
         const cleaned = raw.replace(/[\s,_]/g, "");
-        if (!/^\d+$/.test(cleaned) || cleaned.length > 15) return null;
-        const val = BigInt(cleaned);
+        if (!/^\d+$/.test(cleaned)) return null;
+        const stripped = cleaned.replace(/^0+/, "");
+        if (!stripped || stripped.length > 15) return null;
+        const val = BigInt(stripped);
         return (val >= 1n && val <= MAX_NAH_SUPPLY) ? val : null;
     }
 
@@ -798,6 +797,7 @@
             const prefix = (allowLoopbackHttp && isLoopbackHost(hostPart)) ? "http://" : "https://";
             s = prefix + s;
         }
+        s = s.replace(/\/+$/, "").replace(/\/(?:station\/v1\/(?:info|healthz)|info|healthz)$/i, "");
         return normalizeStationUrl(s, allowLoopbackHttp);
     }
 
@@ -844,6 +844,12 @@
         };
     }
 
+    function encodeUriComponentStrict(str) {
+        return encodeURIComponent(str)
+            .replace(/[!'()*~]/g, ch => "%" + ch.charCodeAt(0).toString(16).toUpperCase())
+            .replace(/\.$/, "%2E");
+    }
+
     function encodeNahPaymentUri({ recipientAddress, amountNah = 0n, stationUrl = "", preferredRail = "", memo = "" }) {
         const cleanR = String(recipientAddress || "").trim().toLowerCase();
         if (!isValidP2trAddress(cleanR) || (DEFAULT_NUMS_COLD_ADDR && cleanR === DEFAULT_NUMS_COLD_ADDR)) {
@@ -864,7 +870,7 @@
         }
         const cleanMemo = truncateUtf8Str(memo, MAX_MEMO_UTF8_BYTES);
         if (cleanMemo) {
-            params.push(`memo=${encodeURIComponent(cleanMemo)}`);
+            params.push(`memo=${encodeUriComponentStrict(cleanMemo)}`);
         }
         return `nah:${cleanR}${params.length ? "?" + params.join("&") : ""}`;
     }
@@ -880,12 +886,30 @@
         return `${base}#${cleanUri}`;
     }
 
+    function countChar(str, targetCh) {
+        let n = 0;
+        for (let i = 0; i < str.length; i++) {
+            if (str[i] === targetCh) n++;
+        }
+        return n;
+    }
+
     function stripOuterWrappersAndPunct(token) {
         let s = String(token || "").trim();
         if (!s) return "";
-        const mdMatch = /^\[(?:[^\[\]]|\[[^\[\]]*\])*\]\(([^()\s]+)\)[.,;:!?]*$/.exec(s);
+        const mdMatch = /^\[(?:[^\[\]]|\[[^\[\]]*\])*\]\(((?:[^()\s]|\([^()\s]*\))+)\)[.,;:!?]*$/.exec(s);
         if (mdMatch && mdMatch[1]) s = mdMatch[1].trim();
-        s = s.replace(/^[<("'`\[]+/, "").replace(/[.,;:!?)>"'`\]]+$/, "");
+        s = s.replace(/^[<("'`\[]+/, "");
+        while (s.length > 0) {
+            const last = s[s.length - 1];
+            if (/[.,;:!?>"'\`\]]/.test(last)) {
+                s = s.slice(0, -1);
+            } else if (last === ")" && countChar(s, ")") > countChar(s, "(")) {
+                s = s.slice(0, -1);
+            } else {
+                break;
+            }
+        }
         return s.trim();
     }
 
@@ -924,31 +948,12 @@
                 memo = truncateUtf8Str(sp.get("message") || sp.get("label") || "", MAX_MEMO_UTF8_BYTES);
             } catch (e) {}
         }
-        return memo ? `nah:${addrPart}?memo=${encodeURIComponent(memo)}` : `nah:${addrPart}`;
+        return memo ? `nah:${addrPart}?memo=${encodeUriComponentStrict(memo)}` : `nah:${addrPart}`;
     }
 
-    // Extracts clean nah: URI or bc1p address from Markdown buttons, parentheses, chat text, trailing punctuation, or web URLs
-    function unwrapNahPaymentInput(rawInput) {
-        const raw = String(rawInput || "").trim();
-        if (!raw || raw.length > 4096) return "";
-
-        let cand = stripOuterWrappersAndPunct(raw);
-
-        const mdInline = /\[(?:[^\[\]]|\[[^\[\]]*\])*\]\(([^()\s]+)\)/.exec(raw);
-        if (mdInline && mdInline[1]) {
-            const target = stripOuterWrappersAndPunct(mdInline[1]);
-            if (/^(?:https?:\/\/|#?nah:|bitcoin:|bc1p)/i.test(target)) {
-                cand = target;
-            }
-        }
-
-        if (!/^(?:https?:\/\/|#?nah:|bitcoin:|bc1p[ac-hj-np-z02-9]{20,86}$)/i.test(cand)) {
-            const tokenMatch = /(https?:\/\/[^\s<>()"'\]]+|#?nah:[^\s<>()"'\]]+|bitcoin:[^\s<>()"'\]]+|\bbc1p[ac-hj-np-z02-9]{58}\b)/i.exec(raw);
-            if (tokenMatch && tokenMatch[1]) {
-                cand = stripOuterWrappersAndPunct(tokenMatch[1]);
-            }
-        }
-
+    function resolveSinglePaymentToken(rawToken) {
+        let cand = stripOuterWrappersAndPunct(rawToken);
+        if (!cand) return { candidate: "", isResolvedPayment: false };
         if (cand.startsWith("#")) cand = cand.slice(1).trim();
         if (/^(?:nah|bitcoin)%3a/i.test(cand)) {
             try { cand = decodeURIComponent(cand); } catch (e) {}
@@ -962,7 +967,34 @@
         if (/^bitcoin:/i.test(cand)) {
             cand = convertBip21ToNahCandidate(cand);
         }
-        return cand;
+        const isResolvedPayment = /^nah:/i.test(cand) || isValidP2trAddress(cand);
+        return { candidate: cand, isResolvedPayment };
+    }
+
+    // Extracts clean nah: URI or bc1p address even from multi-link Stacker News comments, Markdown buttons & parenthesized text
+    function unwrapNahPaymentInput(rawInput) {
+        const raw = String(rawInput || "").trim();
+        if (!raw || raw.length > 4096) return "";
+
+        const direct = resolveSinglePaymentToken(raw);
+        if (direct.isResolvedPayment) return direct.candidate;
+
+        const mdRe = /\[(?:[^\[\]]|\[[^\[\]]*\])*\]\(((?:[^()\s]|\([^()\s]*\))+)\)/g;
+        let m;
+        while ((m = mdRe.exec(raw)) !== null) {
+            const res = resolveSinglePaymentToken(m[1]);
+            if (res.isResolvedPayment) return res.candidate;
+        }
+
+        const tokRe = /(https?:\/\/[^\s<>[\]"']+|#?nah:[^\s<>[\]"']+|bitcoin:[^\s<>[\]"']+|\bbc1p[ac-hj-np-z02-9]{20,86}\b)/gi;
+        let firstFallback = "";
+        while ((m = tokRe.exec(raw)) !== null) {
+            const res = resolveSinglePaymentToken(m[1]);
+            if (res.isResolvedPayment) return res.candidate;
+            if (!firstFallback && res.candidate) firstFallback = res.candidate;
+        }
+
+        return firstFallback || direct.candidate;
     }
 
     function decodeNahPaymentUri(rawInput, localStationUrl = "", allowLoopbackHttp = true) {
@@ -1113,7 +1145,6 @@
             } catch (e) {}
 
             for (const url of WORDLIST_MIRRORS) {
-                if (url === "https://nahkahmotors.com") continue;
                 try {
                     const ctrl = new AbortController();
                     const t = setTimeout(() => ctrl.abort(), 8000);
@@ -1303,12 +1334,6 @@
     let ramFailures = 0;
     let ramLockoutUntil = 0;
 
-    function registerSessionWipeHook(fn) {
-        if (typeof fn === "function" && !SESSION_WIPE_HOOKS.includes(fn)) {
-            SESSION_WIPE_HOOKS.push(fn);
-        }
-    }
-
     function evaluatePasswordStrength(rawPwd) {
         const s = String(rawPwd || "").normalize("NFC");
         if (s.length > 128) {
@@ -1398,9 +1423,6 @@
         if (SESSION_TIMER) {
             clearTimeout(SESSION_TIMER);
             SESSION_TIMER = null;
-        }
-        for (const fn of SESSION_WIPE_HOOKS) {
-            try { fn(); } catch (e) {}
         }
     }
 
@@ -1674,28 +1696,42 @@
                 if (vecMat.account.address !== expAddr) {
                     throw new Error("BIP-86 Taproot derivation vector self-test failed");
                 }
-                const msg32 = await sha256(utf8Bytes("nah_pay_v37_selftest"));
+                const msg32 = await sha256(utf8Bytes("nah_pay_v38_selftest"));
                 const sig64 = await signSchnorrBip340(msg32, vecMat.tweakedPriv32);
                 const pub32 = decodeP2trAddress(expAddr);
                 if (!pub32 || !(await verifySchnorrBip340(msg32, pub32, sig64))) {
                     throw new Error("BIP-340 Schnorr verify self-test failed");
                 }
 
-                const wrappedMd = `[⚡ Zap [nah]](https://pay.nahkahmotors.com/#nah:${expAddr}?amount=250000&station=https%3A%2F%2Fstation.nahkahmotors.com).`;
-                const wrappedParens = `(https://pay.nahkahmotors.com/#nah:${expAddr}?amount=100)`;
+                const encodedMemoUri = encodeNahPaymentUri({
+                    recipientAddress: expAddr,
+                    amountNah: 250000n,
+                    stationUrl: "https://station.nahkahmotors.com",
+                    memo: "Table 4 (Patio)!"
+                });
+                const multiLinkComment = `Read https://stacker.news/items/1622422 — [⚡ Zap [nah]](${encodeNahWebQrUrl(encodedMemoUri)}).`;
+                const wrappedParens = `(https://pay.nahkahmotors.com/#nah:${expAddr}?amount=100&memo=Table(4))`;
                 const bip21Sample = `bitcoin:${expAddr.toUpperCase()}?amount=0.01&label=Latte`;
-                const decMd = decodeNahPaymentUri(wrappedMd, "https://station.nahkahmotors.com", true);
+                const coercedInfoUrl = coerceStationInputUrl("https://station.nahkahmotors.com/station/v1/info", true);
+
+                const decMd = decodeNahPaymentUri(multiLinkComment, "https://station.nahkahmotors.com", true);
                 const decPar = decodeNahPaymentUri(wrappedParens, "https://station.nahkahmotors.com", true);
                 const decBip21 = decodeNahPaymentUri(bip21Sample, "https://station.nahkahmotors.com", true);
                 if (
+                    coercedInfoUrl !== "https://station.nahkahmotors.com" ||
+                    encodedMemoUri.includes("(") ||
+                    encodedMemoUri.includes(")") ||
                     decMd.recipient_address !== expAddr ||
                     decMd.amount_nah_big !== 250000n ||
+                    decMd.memo !== "Table 4 (Patio)!" ||
                     !decMd.is_local_station ||
                     decPar.amount_nah_big !== 100n ||
+                    decPar.memo !== "Table(4)" ||
                     decBip21.amount_nah_big !== 0n ||
-                    decBip21.memo !== "Latte"
+                    decBip21.memo !== "Latte" ||
+                    parseStrictNahAmount("0000000000000250") !== 250n
                 ) {
-                    throw new Error("Payment URI & Markdown wrapper parser self-test failed");
+                    throw new Error("Payment URI, multi-link comment & parenthesized memo self-test failed");
                 }
             } finally {
                 zeroize(vecBytes, vecMat && vecMat.tweakedPriv32);
@@ -1811,7 +1847,6 @@
         lockSessionRamKey,
         wipeStoredVaultAndSession,
         refreshSessionTimeout,
-        registerSessionWipeHook,
         registerCoreSelfTestHook,
         runKeysSelfTest,
         runFullSelfTest
