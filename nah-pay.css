@@ -165,7 +165,7 @@ strong {
     display: block;
 }
 
-/* --- 2. CARDS, SURFACES, TYPOGRAPHY & TABLES --- */
+/* --- 2. CARDS, STEPS, ACCORDIONS, TYPOGRAPHY & TABLES --- */
 .card {
     background: var(--bg-white);
     border: 3px solid var(--border-navy);
@@ -190,6 +190,16 @@ strong {
     border-radius: var(--radius-md);
     padding: 12px 13px;
     margin-bottom: 11px;
+}
+
+.hero-callout {
+    background: linear-gradient(155deg, #061024 0%, #0a214a 100%);
+    color: #f1f5f9;
+    border: 2.5px solid var(--border-navy);
+    border-radius: 14px;
+    padding: 14px;
+    margin-bottom: 12px;
+    box-shadow: 4px 4px 0 #1e4282;
 }
 
 .section-title {
@@ -221,6 +231,67 @@ strong {
     margin-bottom: 0;
 }
 
+.step-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 9px 0;
+}
+
+.step-item {
+    background: var(--bg-cream-soft);
+    border: 1.5px solid var(--border-navy);
+    border-radius: 10px;
+    padding: 9px 11px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text-body);
+    line-height: 1.48;
+}
+
+.step-num {
+    display: inline-block;
+    background: var(--ink-navy);
+    color: var(--accent-gold);
+    border-radius: 5px;
+    padding: 1px 7px;
+    margin-right: 6px;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 700;
+    vertical-align: 1px;
+}
+
+.accordion-box {
+    background: var(--bg-cream);
+    border: 2px solid var(--border-navy);
+    border-radius: 11px;
+    margin: 9px 0;
+    overflow: hidden;
+}
+
+.accordion-box summary {
+    padding: 10px 12px;
+    font-size: 12.5px;
+    font-weight: 800;
+    color: var(--ink-navy);
+    cursor: pointer;
+    user-select: none;
+    list-style-position: inside;
+}
+
+.accordion-box summary:hover {
+    background: #faecc0;
+}
+
+.accordion-body {
+    padding: 0 12px 12px;
+    border-top: 1.5px dashed rgba(11, 69, 148, 0.3);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-body);
+}
+
 .inline-code {
     display: inline-block;
     background: #eef2ff;
@@ -234,7 +305,8 @@ strong {
     word-break: break-all;
 }
 
-.card-dark .inline-code {
+.card-dark .inline-code,
+.hero-callout .inline-code {
     background: #0f1d36;
     color: var(--accent-cyan);
     border-color: #1e4282;
@@ -252,7 +324,7 @@ strong {
     overflow-x: auto;
     white-space: pre-wrap;
     word-break: break-word;
-    margin: 6px 0 8px;
+    margin: 7px 0 8px;
 }
 
 .flex-between {
@@ -473,8 +545,8 @@ strong {
 .btn-dark.is-pressed,
 .btn-green.is-pressed,
 .btn-coral.is-pressed,
-.btn-cream.is-pressed,
 .btn-zap.is-pressed,
+.btn-cream.is-pressed,
 .az-key-btn.is-pressed,
 .bip39-suggest-btn.is-pressed,
 .zap-chip.is-pressed,
@@ -1014,7 +1086,7 @@ button:disabled {
     margin-left: 4px;
 }
 
-/* --- 7. QR CODE STAGE, ZAP CIRCLE & KEYLESS POS --- */
+/* --- 7. QR CODE STAGE, ZAP CIRCLE, KEYLESS POS & FOOTER --- */
 .qr-mode-toggle {
     display: inline-flex;
     background: #e2e8f0;
@@ -1149,6 +1221,16 @@ button:disabled {
     word-break: break-word;
 }
 
+.site-footer {
+    margin-top: 16px;
+    padding: 12px 10px;
+    text-align: center;
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--ink-navy);
+    line-height: 1.6;
+}
+
 /* --- 8. MOBILE BREAKPOINTS --- */
 @media (max-width: 520px) {
     .app-shell {
@@ -1188,7 +1270,6 @@ button:disabled {
         font-size: 21px;
     }
 
-    /* Prevents iOS Safari auto-zoom on text inputs */
     .sovereign-input {
         font-size: 16px;
     }
@@ -1211,6 +1292,9 @@ button:disabled {
     .airgap-bar,
     .qr-mode-toggle,
     .saved-shops-bar,
+    .pos-setup-card,
+    .pos-hide-print,
+    .site-footer,
     button,
     .no-print {
         display: none !important;
@@ -1233,11 +1317,6 @@ button:disabled {
     .brand-kicker {
         color: #000000 !important;
         text-shadow: none !important;
-    }
-
-    #tab-merchant .card:not(:has(#pos-qr-display-box)),
-    #tab-merchant .pos-hide-print {
-        display: none !important;
     }
 
     .qr-frame {
