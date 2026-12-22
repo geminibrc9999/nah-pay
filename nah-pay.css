@@ -1,5 +1,5 @@
 /* ============================================================================
-   NAH-PAY.CSS (v3.7): 3D NEON SAPPHIRE, SIGNATURE ORANGE & ZAP-GOLD THEME
+   NAH-PAY.CSS (v3.8): 3D NEON SAPPHIRE, SIGNATURE ORANGE & ZAP-GOLD THEME
    Typography: IBM Plex Sans (UI) • IBM Plex Mono (Data) • Orbitron (Nameplate)
    ============================================================================ */
 
@@ -90,6 +90,11 @@ body {
     align-items: center;
     gap: 6px;
     flex-wrap: wrap;
+}
+
+:is(button, a):focus-visible {
+    outline: 2px solid var(--neon-cyan);
+    outline-offset: 2px;
 }
 
 /* Shared non-selectable touch-control reset */
@@ -1340,6 +1345,19 @@ body {
     border-radius: 4px;
     padding: 0 5px;
     font-size: 10px;
+}
+
+.receipt-proof-link {
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    font-weight: 700;
+    color: var(--cobalt);
+    text-decoration: underline;
+    white-space: nowrap;
+}
+
+.receipt-proof-link:hover {
+    color: var(--nah-orange-plinth);
 }
 
 /* --- SCULPTED 3D HARDWARE KEYCAPS (ZERO-KEYBOARD A-Z PAD) --- */
