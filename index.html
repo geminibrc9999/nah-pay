@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; media-src 'self' blob:; connect-src 'self' https: http://127.0.0.1:* http://localhost:*; object-src 'none'; base-uri 'self'; form-action 'none'">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; media-src 'self' blob:; connect-src 'self' https: http://127.0.0.1:* http://localhost:* http://[::1]:*; object-src 'none'; base-uri 'self'; form-action 'none'">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
@@ -11,7 +11,7 @@
     <meta name="description" content="nah pay — Instant counter checkout, community zaps, and keyless Merchant Register with 1-for-1 reserve proofs verified live on the Bitcoin timechain for NAH•SOVEREIGN•DIAMOND.">
     <title>NAH PAY 💎 — Instant Counter Checkout &amp; Community Zaps on Bitcoin</title>
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23060e20' stroke='%2300f0ff' stroke-width='4'/%3E%3Cpolygon points='32,10 52,26 32,54 12,26' fill='%2300f0ff'/%3E%3Cpolygon points='32,10 52,26 32,26' fill='%237df9ff'/%3E%3Cpolygon points='12,26 32,26 32,54' fill='%230b4594'/%3E%3C/svg%3E">
-    <link rel="stylesheet" href="nah-pay.css?v=32">
+    <link rel="stylesheet" href="nah-pay.css?v=33">
 </head>
 <body>
     <div class="mainframe">
@@ -308,7 +308,7 @@
                     </div>
 
                     <p class="prose" style="font-size: 12px; margin-top: 11px;">
-                        <strong>Custody Boundary:</strong> Every Pocket sync verifies a dual-signed reserve proof and live Vault <span class="inline-code">nah</span> on the Bitcoin timechain. Because a Station's Hot Vault key is operated by that host, keep small walking-around cash in a Pocket and store long-term savings offline on paper at <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer" style="color: #0b4594; font-weight: 700;" class="nowrap">nahkahmotors.com</a>.
+                        <strong>Custody Boundary:</strong> Every Pocket sync verifies a dual-signed reserve proof and cross-checks live Vault <span class="inline-code">nah</span> on the Bitcoin timechain. Because a Station's Hot Vault key is operated by that host, keep small walking-around cash in a Pocket and store long-term savings offline on paper at <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer" style="color: #0b4594; font-weight: 700;" class="nowrap">nahkahmotors.com</a>.
                     </p>
 
                     <a href="https://github.com/geminibrc9999/nah-core/blob/main/README.md" target="_blank" rel="noopener noreferrer" class="btn-dark" style="margin-top: 10px;">
@@ -948,8 +948,8 @@ COLD_SWEEP_MAX_FEERATE=5.0</div>
 
     </div>
 
-    <script src="nah-pay-core.js?v=32" defer></script>
-    <script src="nah-pay-pocket.js?v=32" defer></script>
-    <script src="nah-pay-app.js?v=32" defer></script>
+    <script src="nah-pay-core.js?v=33" defer></script>
+    <script src="nah-pay-pocket.js?v=33" defer></script>
+    <script src="nah-pay-app.js?v=33" defer></script>
 </body>
 </html>
