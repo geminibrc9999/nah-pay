@@ -1,5 +1,5 @@
 // ============================================================================
-// NAH-PAY-CORE.JS (v3.0): LAYER 1 TAPROOT, V80 POR & TIMECHAIN ENGINE
+// NAH-PAY-CORE.JS (v3.1): LAYER 1 TAPROOT, V80 POR & TIMECHAIN ENGINE
 // Design Philosophy: Pure-nah BigInt Precision • Zero-Keyboard • Zero-String RAM
 // Compatibility: BIP-86 (bc1p) & BIP-340 parity with nahkahmotors.com v27.0
 //                and v80 protocol parity with frozen nah-core v8.0.
@@ -2255,7 +2255,7 @@
         const chunks = [];
         if (defaultPointerOut !== null && defaultPointerOut !== undefined) {
             const ptr = Number(defaultPointerOut);
-            if (!Number.isInteger(ptr) || ptr < 1 || ptr >= totalOutputs) {
+            if (!Number.isInteger(ptr) || ptr < 0 || ptr >= totalOutputs) {
                 throw new Error("Invalid Runestone pointer target");
             }
             chunks.push(encodeLeb128(22n), encodeLeb128(BigInt(ptr)));
@@ -2413,7 +2413,8 @@
             outpoint: parsedOp.outpoint,
             sats,
             nah,
-            confirmations: Math.max(0, Math.floor(Number(c.confirmations || 0)))
+            confirmations: Math.max(0, Math.floor(Number(c.confirmations || 0))),
+            mayCarryPendingNah: Boolean(c.mayCarryPendingNah) || nah > 0n
         };
     }
 
@@ -2569,6 +2570,7 @@
                     confirmingUtxoNahTotal += knownNah;
                     countedConfirmingTxids.add(norm.txid);
                 }
+                const mayCarryPendingNah = knownNah > 0n || pendingHistNahByTxid.has(norm.txid);
                 confirmingCoins.push({
                     outpoint: op,
                     txid: norm.txid,
@@ -2577,7 +2579,8 @@
                     sats_value: toJsonSafeInt(norm.sats),
                     nah: knownNah,
                     nah_amount: toJsonSafeInt(knownNah),
-                    confirmations: Math.max(0, confs)
+                    confirmations: Math.max(0, confs),
+                    mayCarryPendingNah
                 });
                 continue;
             }
@@ -2741,7 +2744,7 @@
         return outMap;
     }
 
-    // Unified Runestone Deposit Planner (keeps plain-BTC change closed to Tag 22 pointer allocation)
+    // Unified Runestone Deposit Planner (Tag 22 = 2 on partial splits, Tag 22 = 0 on full sweeps so Vault & BTC change stay closed)
     function planPocketDepositTx({ userAddress, vaultAddress, amountNah, nahCoins = [], btcFeeCoins = [], feerateSatVb = 1.5 }) {
         const userSpk = p2trAddressToSpk(userAddress);
         const vaultSpk = p2trAddressToSpk(vaultAddress);
@@ -2782,7 +2785,7 @@
         if (changeNah > 0n) edicts.push({ amount: changeNah, outputIndex: 2 });
 
         const noChgOutCount = 1 + edicts.length;
-        const rsSpk = encodeNahRunestoneSpk(edicts, noChgOutCount, changeNah > 0n ? 2 : null);
+        const rsSpk = encodeNahRunestoneSpk(edicts, noChgOutCount, changeNah > 0n ? 2 : 0);
         const baseOutsNoChg = [
             { value: 0n, scriptPubKey: rsSpk },
             { value: EXTERNAL_CARRIER_SATS, scriptPubKey: vaultSpk }
@@ -2940,7 +2943,7 @@
         if (!pool.length) {
             const pendingFeeCoins = (confirmingCoins || [])
                 .map(normalizeCoinItem)
-                .filter(c => c && !isSessionOutpointSpent(c.outpoint) && c.nah === 0n && c.sats >= MIN_WITHDRAW_FEE_COIN_SATS);
+                .filter(c => c && !isSessionOutpointSpent(c.outpoint) && !c.mayCarryPendingNah && c.nah === 0n && c.sats >= MIN_WITHDRAW_FEE_COIN_SATS);
             if (pendingFeeCoins.length > 0) {
                 const pendingSats = pendingFeeCoins.reduce((acc, c) => acc + c.sats, 0n);
                 const bestConfs = pendingFeeCoins.reduce((mx, c) => Math.max(mx, c.confirmations), 0);
@@ -3369,7 +3372,7 @@
             if (mat.address !== "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr" || explainInvalidRecipientAddress(mat.address) !== "") {
                 throw new Error("BIP-86 Taproot vector check failed");
             }
-            const msg32 = await sha256(utf8Bytes("nah_pay_v80_v30_selftest"));
+            const msg32 = await sha256(utf8Bytes("nah_pay_v80_v31_selftest"));
             const sig64 = await signSchnorrBip340(msg32, mat.tweakedPriv32);
             if (!(await verifySchnorrBip340(msg32, mat.outputKey32, sig64))) {
                 throw new Error("BIP-340 Schnorr verify self-test failed");
@@ -3463,13 +3466,21 @@
                 btcFeeCoins: [],
                 confirmingCoins: [{ outpoint: "66".repeat(32) + ":0", sats: 5000, nah: 0, confirmations: 1 }]
             });
+            const pendingNahCarrierPick = selectFeeCoinsForWithdrawal({
+                recommendedFeeSats: 250,
+                stationFeeSats: 330,
+                btcFeeCoins: [],
+                confirmingCoins: [{ outpoint: "77".repeat(32) + ":1", sats: 1500, nah: 0, confirmations: 0, mayCarryPendingNah: true }]
+            });
             if (
                 !tierPick.ok ||
                 tierPick.selected[0].sats !== 3000n ||
                 !absorbPick.ok ||
                 absorbPick.feeSats !== 824 ||
                 pendingFeePick.ok ||
-                !pendingFeePick.reason.includes("1/3 confirmations")
+                !pendingFeePick.reason.includes("1/3 confirmations") ||
+                pendingNahCarrierPick.ok ||
+                pendingNahCarrierPick.reason.includes("Incoming plain Bitcoin fee coin")
             ) {
                 throw new Error("3-tier & confirming withdrawal fee-coin selector self-test failed");
             }
@@ -3483,8 +3494,8 @@
                 feerateSatVb: 1.5
             });
             const fullInts = decodeLeb128List(extractRunestonePushdata(fullDepPlan.outputs[0].scriptPubKey));
-            if (!fullDepPlan.ok || fullDepPlan.outputs.length !== 3 || !fullInts || fullInts[0] !== 0n) {
-                throw new Error("Full-packet deposit plain-BTC change guard self-test failed");
+            if (!fullDepPlan.ok || fullDepPlan.outputs.length !== 3 || !fullInts || fullInts[0] !== 22n || fullInts[1] !== 0n || fullInts[2] !== 0n) {
+                throw new Error("Full-packet deposit Tag 22 = 0 closed-Runestone self-test failed");
             }
 
             const partDepPlan = planPocketDepositTx({
