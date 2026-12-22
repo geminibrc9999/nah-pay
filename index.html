@@ -2,528 +2,959 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data:; media-src 'self' blob: mediastream:; connect-src 'self' https: http://127.0.0.1:* http://localhost:* http://[::1]:*; object-src 'none'; base-uri 'self'; form-action 'none';">
-    <meta name="description" content="nah pay — 1-for-1 electronic cash on the Bitcoin timechain. Instant whole-number nah zaps, password-locked zero-keyboard Taproot Pocket, and keyless merchant counter POS.">
-    <meta name="author" content="Bemp Research Corporation">
-    <title>nah pay — 1-for-1 Electronic Cash on Bitcoin</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@600;700;800&family=Quicksand:wght@600;700&family=Space+Grotesk:wght@700;800&display=swap" rel="stylesheet">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; media-src 'self' blob:; connect-src 'self' https: http://127.0.0.1:* http://localhost:* http://[::1]:*; object-src 'none'; base-uri 'self'; form-action 'none'">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="nah pay">
+    <meta name="theme-color" content="#060e20">
+    <meta name="description" content="nah pay — Instant counter checkout, community zaps, and keyless Merchant Register with 1-for-1 reserve proofs checked live on the Bitcoin timechain for NAH•SOVEREIGN•DIAMOND.">
+    <title>NAH PAY 💎 — Instant Counter Checkout &amp; Community Zaps on Bitcoin</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23060e20' stroke='%2300f0ff' stroke-width='4'/%3E%3Cpolygon points='32,10 52,26 32,54 12,26' fill='%2300f0ff'/%3E%3Cpolygon points='32,10 52,26 32,26' fill='%237df9ff'/%3E%3Cpolygon points='12,26 32,26 32,54' fill='%230b4594'/%3E%3C/svg%3E">
     <link rel="stylesheet" href="nah-pay.css?v=38">
 </head>
 <body>
-    <div class="pay-shell">
+    <div class="mainframe">
 
-        <!-- TOP BRAND HEADER -->
-        <header class="brand-header">
-            <div class="brand-top-row">
-                <div class="brand-title-group">
-                    <span class="brand-logo">nah pay <span class="brand-gem">💎</span></span>
-                    <span class="brand-ver">v3.8</span>
-                </div>
-                <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer" class="brand-cold-link">
-                    ❄️ Cold / Cool Wallet ↗
-                </a>
-            </div>
-            <div class="brand-sub">
-                NAH•SOVEREIGN•DIAMOND (Block 946,855 : Tx 118) • Zero Dependencies • Verify On-Chain
-            </div>
-        </header>
+        <!-- 3D NEON HARDWARE HEADER -->
+        <div class="header-terminal">
+            <div class="header-eyebrow">NAH•SOVEREIGN•DIAMOND</div>
+            <h1 class="title">NAH PAY<span class="diamond">💎</span></h1>
+            <p class="slogan">
+                <span class="slogan-cyan">1-for-1 Reserve Proof</span> Checked Live on the <span class="nowrap slogan-gold">Bitcoin Timechain</span>
+            </p>
+        </div>
 
-        <!-- 4-TAB NAVIGATION -->
-        <nav class="tab-nav" aria-label="Primary Navigation">
-            <button type="button" id="tab-btn-intro" class="tab-btn active" data-open-tab="tab-intro">💎 WHY nah</button>
-            <button type="button" id="tab-btn-zaps" class="tab-btn" data-open-tab="tab-zaps">⚡ ZAPS</button>
-            <button type="button" id="tab-btn-pocket" class="tab-btn" data-open-tab="tab-pocket">👛 POCKET</button>
-            <button type="button" id="tab-btn-merchant" class="tab-btn" data-open-tab="tab-merchant">🏪 MERCHANT</button>
-        </nav>
+        <!-- 4-TAB NAVIGATION (UNIFIED ORANGE SWITCHES — BOUND IN NAH-PAY-APP.JS) -->
+        <div class="tab-menu" role="tablist">
+            <button type="button" id="tab-btn-intro" data-open-tab="tab-intro" class="tab-btn active">
+                💎 WHY NAH PAY
+            </button>
+            <button type="button" id="tab-btn-zaps" data-open-tab="tab-zaps" class="tab-btn">
+                ⚡ ZAPS
+            </button>
+            <button type="button" id="tab-btn-pocket" data-open-tab="tab-pocket" class="tab-btn">
+                🔐 POCKET
+            </button>
+            <button type="button" id="tab-btn-merchant" data-open-tab="tab-merchant" class="tab-btn">
+                🏪 MERCHANT
+            </button>
+        </div>
 
-        <!-- ================================================================ -->
-        <!-- TAB 1: WHY nah pay (1-FOR-1 ELECTRONIC CASH ON BITCOIN)          -->
-        <!-- ================================================================ -->
-        <section id="tab-intro" class="tab-pane active">
-            <div class="surface-card hero-card">
-                <div class="hero-kicker">⚡ 1-FOR-1 ELECTRONIC CASH</div>
-                <h1 class="hero-title">Whole-Number Daily Cash Backed 1-for-1 on the Bitcoin Timechain.</h1>
-                <p class="hero-lead">
-                    Bitcoin solved cold savings with a fixed <strong>21,000,000 BTC</strong> supply, yet eight billion people cannot put every coffee or forum tip onto Layer 1 one tap at a time—or price daily life in <span class="inline-code">0.00003150 BTC</span>. <strong>nah pay</strong> pairs offline Bitcoin self-custody with independent 1-for-1 Merchant &amp; Community Stations for <strong>&lt; 0.1-second</strong> whole-number zaps and counter checkouts.
-                </p>
-                <div class="cta-grid-2">
-                    <button type="button" class="btn-orange" data-open-tab="tab-pocket">👛 OPEN MY POCKET</button>
-                    <button type="button" class="btn-primary" data-open-tab="tab-zaps">⚡ HOW FORUM ZAPS WORK</button>
-                </div>
-            </div>
+        <!-- ================================================================
+             TAB 1: WHY NAH PAY — PLAIN-ENGLISH OVERVIEW & HOW IT BEATS VISA
+             ================================================================ -->
+        <div id="tab-intro" class="tab-content active">
+            <div class="terminal-card">
 
-            <!-- BITCOIN UNIT MATH CARD -->
-            <div class="surface-card">
-                <div class="section-heading">💎 THE BITCOIN INTEGER PAIR: <span class="mono-accent">sat</span> + <span class="mono-accent">nah</span></div>
-                <div class="feature-stack">
-                    <div class="feature-item">
-                        <strong>⚡ <span class="inline-code">sat</span> Is Global Reserve &amp; Miner Settlement:</strong>
-                        Every Layer 1 deposit, Vault packet split, cross-Station payout, and merchant Cold Wallet sweep settles directly on Bitcoin in <strong>sats</strong>, paying Bitcoin miners for Proof-of-Work security.
-                    </div>
-                    <div class="feature-item">
-                        <strong>💎 <span class="inline-code">nah</span> Is Fixed-Supply Whole-Number Cash:</strong>
-                        Anchored at Bitcoin Block <strong>946,855 : Tx 118</strong> (<span class="inline-code">NAH•SOVEREIGN•DIAMOND</span>) with <strong>85,300,000,000,000</strong> circulating whole-number units, <strong>0 decimals</strong>, and <strong>0% inflation</strong>. Coffee, forum zaps, and invoices price in clean whole integers while scarce <strong>sats</strong> stay in cold storage.
-                    </div>
-                </div>
-                <div class="card-dark" style="margin:10px 0 0 0; text-align:center;">
-                    <div style="color:#fada5e; font-family:var(--font-mono); font-size:12px; font-weight:700;">
-                        ~2 Quadrillion Reachable sats + 85.3 Trillion Circulating nahs
-                    </div>
-                    <div style="color:#cbd5e1; font-size:11px; margin-top:3px;">
-                        = <strong>~2.0853 Quadrillion</strong> combined integer units — 14.7 trillion units inside Bitcoin's <strong>2.1 Quadrillion</strong> 64-bit integer ceiling.
-                    </div>
-                </div>
-            </div>
-
-            <!-- TWO-TIER CUSTODY & ARCHITECTURE COMPARISON -->
-            <div class="surface-card">
-                <div class="section-heading">🛡️ TWO-TIER CUSTODY: DAILY POCKET vs. COLD SAVINGS</div>
-                <div class="dual-tier-grid">
-                    <div class="tier-box tier-pocket">
-                        <div class="tier-tag">⚡ DAILY SPENDING POCKET (&lt; 0.1s)</div>
-                        <p>
-                            Keep a small, capped walking-around <strong>nah</strong> balance on a Station you visit regularly. Taps clear in <strong>&lt; 0.1s</strong> with <strong>0 sats</strong> required in your phone wallet, audited on every sync via a dual-signed <strong>256-bit Sparse Merkle-Sum Proof-of-Reserves</strong> against live Bitcoin timechain UTXOs.
-                        </p>
-                    </div>
-                    <div class="tier-box tier-cold">
-                        <div class="tier-tag">❄️ COLD / COOL SELF-CUSTODY (~10–30m L1)</div>
-                        <p>
-                            Keep long-term savings and settle large or cross-Station transfers directly on Bitcoin Taproot (<span class="inline-code">bc1p</span>) UTXOs at <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer">nahkahmotors.com ↗</a>. Hot Stations carry operator key/crash risk without unilateral L1 exit scripts—never store life savings in a hot Pocket.
-                        </p>
-                    </div>
-                </div>
-
-                <div class="table-wrap" style="margin-top:11px;">
-                    <table class="compare-table">
-                        <thead>
-                            <tr>
-                                <th>Design</th>
-                                <th>Counter Finality &amp; Fee</th>
-                                <th>Backing &amp; Auditability</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            <tr>
-                                <td><strong>Visa / Cards</strong></td>
-                                <td>2–3s auth, 1.5%–3.5% + chargebacks</td>
-                                <td>Opaque fiat bank ledger</td>
-                            </tr>
-                            <tr>
-                                <td><strong>Multi-Hop Channels</strong></td>
-                                <td>Fast when routes hold; L1 channel &amp; liquidity overhead</td>
-                                <td>Self-custodial scripts; exposed to fee-spike force-closes</td>
-                            </tr>
-                            <tr>
-                                <td><strong>Blind Ecash Mints</strong></td>
-                                <td>Sub-second inside one mint</td>
-                                <td>Blind signatures hide total mint liability inflation</td>
-                            </tr>
-                            <tr class="highlight-row">
-                                <td><strong>nah pay + nah_back v8.0</strong></td>
-                                <td><strong>&lt; 0.1s local taps (0%–0.0001%) + 1-hop Bitcoin L1 exits</strong></td>
-                                <td><strong>1-for-1 Sparse Merkle-Sum PoR + live 2-source L1 Vault check</strong></td>
-                            </tr>
-                        </tbody>
-                    </table>
-                </div>
-
-                <div style="margin-top:12px;">
-                    <a href="https://github.com/geminibrc9999/nah-core#readme" target="_blank" rel="noopener noreferrer" class="btn-dark" style="display:block; text-align:center; text-decoration:none;">
-                        📖 READ nah_back v8.0 TECHNICAL README ↗
-                    </a>
-                </div>
-            </div>
-        </section>
-
-        <!-- ================================================================ -->
-        <!-- TAB 2: ZAPS (FORUM, CREATOR & PEER-TO-PEER #nah: LINKS)          -->
-        <!-- ================================================================ -->
-        <section id="tab-zaps" class="tab-pane">
-            <div class="surface-card hero-card">
-                <div class="hero-kicker">⚡ FORUM &amp; COMMUNITY ZAPS</div>
-                <h2 class="hero-title">Paste One Link. Get Zapped in Whole-Number nah Anywhere on the Web.</h2>
-                <p class="hero-lead">
-                    Drop your <span class="inline-code">#nah:</span> link or Markdown button into a Stacker News bio, comment, GitHub README, Nostr note, or group chat. Anyone tapping your link or scanning your QR can tip a creator in whole-number <strong>nah</strong>—with <strong>0%–0.0001%</strong> fees.
-                </p>
-                <button type="button" class="btn-zap" data-open-tab="tab-pocket">📲 CREATE MY ZAP LINK IN POCKET &rarr;</button>
-            </div>
-
-            <div class="surface-card">
-                <div class="section-heading">🔗 HOW 1-CLICK <span class="mono-accent">#nah:</span> LINKS WORK</div>
-                <div class="step-list">
-                    <div class="step-row">
-                        <span class="step-num">1</span>
-                        <div>
-                            <strong>Copy Your Link or Markdown Button:</strong>
-                            Open <strong>👛 POCKET</strong> &rarr; <strong>📲 MY ZAP LINK &amp; QR</strong> to copy a universal link or ready-to-paste Markdown button like <span class="inline-code">[⚡ Zap me nah](https://pay.nahkahmotors.com/#nah:bc1p...)</span>.
-                        </div>
-                    </div>
-                    <div class="step-row">
-                        <span class="step-num">2</span>
-                        <div>
-                            <strong>Zero-Leak URL Fragment (<span class="inline-code">#nah:</span>):</strong>
-                            Because the payment payload sits after the <span class="inline-code">#</span> hash, browsers keep your <span class="inline-code">bc1p</span> address and note local to the client tab rather than sending them in static web-server request URLs.
-                        </div>
-                    </div>
-                    <div class="step-row">
-                        <span class="step-num">3</span>
-                        <div>
-                            <strong>0.1s Local Zap or Direct Bitcoin L1 Payout:</strong>
-                            Members on the same Station zap in <strong>&lt; 0.1s</strong> with <strong>0 sats</strong> required; members on another Station (or any Cool Wallet user at <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer">nahkahmotors.com ↗</a>) can pay directly to your <span class="inline-code">bc1p</span> address on the Bitcoin timechain.
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <div class="surface-card">
-                <div class="section-heading">🏛️ GENESIS STATION #1 LIVE DEFAULTS</div>
-                <p style="font-size:12px; color:#334155; line-height:1.55; margin:0 0 9px 0;">
-                    <span class="inline-code">https://station.nahkahmotors.com</span> runs <span class="inline-code">nah_back v8.0</span> with live 1-for-1 Bitcoin Vault Proof-of-Reserves verified directly in your browser:
-                </p>
-                <div class="telemetry-grid">
-                    <div class="telemetry-box">
-                        <div class="telemetry-lbl">MIN ZAP</div>
-                        <div class="telemetry-val">100 nahs</div>
-                    </div>
-                    <div class="telemetry-box">
-                        <div class="telemetry-lbl">OPEN / L1 EXIT MIN</div>
-                        <div class="telemetry-val">100,000 nahs</div>
-                    </div>
-                    <div class="telemetry-box">
-                        <div class="telemetry-lbl">LOCAL ZAP FEE</div>
-                        <div class="telemetry-val">0.0001% (1 ppm)</div>
-                    </div>
-                </div>
-            </div>
-        </section>
-
-        <!-- ================================================================ -->
-        <!-- TAB 3: POCKET (ZERO-KEYBOARD TAPROOT WALLET & ZAP HUB)           -->
-        <!-- ================================================================ -->
-        <section id="tab-pocket" class="tab-pane">
-
-            <!-- STATION SELECTOR & LIVE 1-FOR-1 TELEMETRY HUD -->
-            <div class="surface-card">
-                <div class="flex-between" style="margin-bottom:6px;">
-                    <span class="sub-heading" style="margin:0;">🏛️ CONNECTED STATION (HTTPS)</span>
-                    <span style="font-size:10.5px; color:#64748b; font-weight:700;">2-Source L1 PoR Check</span>
-                </div>
-                <div class="input-action-row">
-                    <input type="url" id="pocket-station-input" class="sovereign-input" value="https://station.nahkahmotors.com" placeholder="https://station.nahkahmotors.com" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false">
-                    <button type="button" id="btn-pocket-connect" class="btn-primary btn-auto">SWITCH STATION</button>
-                </div>
-                <div id="pocket-saved-shops" class="saved-shops-bar" style="display:none;"></div>
-
-                <div class="telemetry-grid" style="margin-top:8px;">
-                    <div class="telemetry-box">
-                        <div class="telemetry-lbl">VAULT ON BITCOIN</div>
-                        <div id="st-metric-vault" class="telemetry-val">—</div>
-                    </div>
-                    <div class="telemetry-box">
-                        <div class="telemetry-lbl">OWED TO POCKETS</div>
-                        <div id="st-metric-owed" class="telemetry-val">—</div>
-                    </div>
-                    <div class="telemetry-box">
-                        <div class="telemetry-lbl">ZAP FEE</div>
-                        <div id="st-metric-fee" class="telemetry-val">—</div>
-                    </div>
-                </div>
-                <div id="pocket-station-sub" class="station-sub-line">
-                    Connecting to Station &amp; checking live 1-for-1 backing...
-                </div>
-            </div>
-
-            <!-- MAIN POCKET CARD -->
-            <div class="surface-card">
-                <div id="pocket-airgap-bar" class="airgap-bar">
-                    <span id="pocket-net-indicator">📡 NETWORK: CONNECTED</span>
-                    <span id="pocket-dict-badge" style="color:#f4a261;">⏳ DICTIONARY: LOADING...</span>
-                </div>
-
-                <!-- GLOBAL POCKET & DEEP-LINK NOTICE BOX -->
-                <div id="pocket-status-msg" class="notice-box" style="display:none; margin-bottom:10px;"></div>
-
-                <!-- SCREEN 0: BOOT PLACEHOLDER -->
-                <div id="pocket-boot-placeholder" style="text-align:center; padding:18px 10px; font-size:12px; font-weight:700; color:#475569;">
-                    Initializing client-side BIP-340 Taproot enclave...
-                </div>
-
-                <!-- SCREEN 1: ENTRY SCREEN (NO SAVED VAULT YET) -->
-                <div id="pocket-entry-screen" style="display:none;">
-                    <div class="sub-heading">👛 OPEN YOUR DAILY TAPROOT (<span class="mono-accent">bc1p</span>) POCKET</div>
-                    <p style="font-size:12px; color:#334155; line-height:1.52; margin:0 0 11px 0;">
-                        Import an existing 12- or 24-word seed using the <strong>Zero-Keyboard A–Z Touch Pad</strong> (your phone's OS keyboard never opens for seed words), locked locally with <strong>600,000-round PBKDF2-AES-256-GCM</strong> and a 5-try auto-erase guard.
+                <!-- HERO -->
+                <div class="holo-core intro-hero">
+                    <div class="hero-kicker">⚡ 1-FOR-1 ELECTRONIC CASH</div>
+                    <h2 class="hero-headline">Pay at the Counter in <span class="nowrap">0.1 Second.</span></h2>
+                    <p class="hero-sub">
+                        Skip card networks' 1.5%–3.5% merchant fees and chargebacks. A <strong style="color:#fada5e;">Station</strong> is a shop or community's digital cash register, and a <strong style="color:#00f0ff;">Pocket</strong> is your small daily spending balance there—backed 1-for-1 by real funds on the Bitcoin timechain.
                     </p>
-                    <button type="button" id="btn-open-pocket-import" class="btn-orange" style="margin-bottom:9px;">
-                        🔑 IMPORT 12 / 24 SEED WORDS (ZERO-KEYBOARD)
-                    </button>
-                    <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer" class="btn-cream" style="display:block; text-align:center; text-decoration:none;">
-                        ❄️ NEED A NEW SEED? CREATE 12 WORDS OFFLINE AT NAHKAHMOTORS.COM ↗
-                    </a>
                 </div>
 
-                <!-- SCREEN 2: UNLOCK SAVED POCKET -->
-                <div id="pocket-unlock-screen" style="display:none;">
-                    <div class="sub-heading">🔒 UNLOCK YOUR SAVED POCKET</div>
-                    <div class="input-action-row" style="margin-bottom:9px;">
-                        <input type="password" id="pay-unlock-pwd" class="sovereign-input" maxlength="128" placeholder="Enter your Pocket password..." autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" data-lpignore="true">
-                        <button type="button" id="btn-show-unlock-pwd" class="btn-cream btn-auto" style="padding:0 12px; font-size:10.5px;">SHOW</button>
+                <!-- TWO-CARD CUSTODY SPLIT: DAILY POCKET vs. OFFLINE COLD SAVINGS -->
+                <div class="tier-grid">
+                    <div class="tier-box pocket-tier">
+                        <div>
+                            <span class="pill-badge pill-orange">⚡ DAILY SPENDING</span>
+                            <div class="tier-title" style="color: #05224d;">Pocket for Taps &amp; Zaps</div>
+                            <p class="prose" style="font-size: 12.5px;">
+                                Keep small walking-around cash at shops or communities you visit often. Pay for coffee, meals, or tips in 0.1 second (<span class="inline-code">0%–0.0001%</span> fee) with no chargebacks.
+                            </p>
+                        </div>
+                        <button type="button" data-open-tab="tab-pocket" class="btn-orange" style="margin-top: 10px;">
+                            🔐 OPEN POCKET &rarr;
+                        </button>
                     </div>
-                    <div class="cta-split-row">
-                        <button type="button" id="btn-pay-unlock" class="btn-primary" style="flex:2;">🔓 UNLOCK POCKET</button>
-                        <button type="button" id="btn-pay-reset-vault" class="btn-coral" style="flex:1;">CHANGE POCKET</button>
+
+                    <div class="tier-box cold-tier">
+                        <div>
+                            <span class="pill-badge pill-cyan">❄️ OFFLINE SAVINGS</span>
+                            <div class="tier-title" style="color: #ffffff;">Paper Cold Wallet</div>
+                            <p class="prose" style="font-size: 12.5px;">
+                                A shop's Station is built for small daily spending money, not life savings. Create a separate offline wallet and keep long-term wealth on paper at <strong style="color: #f4a261;">nahkahmotors.com</strong>.
+                            </p>
+                        </div>
+                        <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer" class="btn-dark" style="margin-top: 10px;">
+                            ❄️ COLD WALLET ↗
+                        </a>
                     </div>
                 </div>
 
-                <!-- SCREEN 3: ZERO-KEYBOARD A-Z SEED IMPORT -->
-                <div id="pocket-import-screen" style="display:none;">
-                    <div class="flex-between" style="margin-bottom:8px;">
-                        <span class="sub-heading" style="margin:0;">🔑 ZERO-KEYBOARD SEED IMPORT (<span class="mono-accent">bc1p</span>)</span>
-                        <button type="button" id="btn-cancel-pocket-import" class="btn-cream btn-compact">⬅ BACK</button>
+                <!-- 3 CONCISE HIGHLIGHTS -->
+                <div class="feature-trio">
+                    <div class="feature-tile">
+                        <div class="feature-tile-title">⚡ Instant Local Taps</div>
+                        <p class="feature-tile-text">
+                            Regular customers and members scan a QR or tap a link to pay right away.
+                        </p>
                     </div>
-                    <div class="notice-box notice-tight" style="margin:0 0 9px 0;">
-                        ✈️ <strong>Airplane Mode Tip:</strong> Once the top-right badge says <strong>✓ DICTIONARY READY</strong>, you can turn ON Airplane Mode while tapping your words and setting your password.
+                    <div class="feature-tile">
+                        <div class="feature-tile-title">⛓️ Bitcoin Timechain</div>
+                        <p class="feature-tile-text">
+                            Outside visitors scan that same QR to pay directly on the Bitcoin timechain.
+                        </p>
                     </div>
+                    <div class="feature-tile">
+                        <div class="feature-tile-title">🛡️ Live 1-for-1 Check</div>
+                        <p class="feature-tile-text">
+                            Your browser checks Bitcoin live to confirm every Pocket <span class="inline-code">nah</span> is backed 1-for-1.
+                        </p>
+                    </div>
+                </div>
 
-                    <div class="flex-between" style="margin-bottom:5px;">
-                        <span id="pay-import-counter" style="font-size:11px; font-weight:800; color:#0b4594;">0 / 12 WORDS SELECTED</span>
-                        <div style="display:flex; gap:5px;">
-                            <button type="button" id="btn-pay-undo-word" class="zap-mini-btn">↩ UNDO</button>
-                            <button type="button" id="btn-pay-clear-words" class="zap-mini-btn" style="color:#be123c; border-color:#fda4af;">✕ CLEAR</button>
+                <!-- PLAIN-ENGLISH ARCHITECTURE & SCALING -->
+                <div class="og-showcase-banner">
+                    <div class="og-showcase-title">🔍 HOW IT WORKS &amp; HOW IT BEATS VISA</div>
+                    <p class="og-showcase-sub">Simple cash registers backed 1-for-1 on the Bitcoin timechain</p>
+                </div>
+
+                <!-- 1: SIMPLE EVERYDAY UNIT MATH (sat & nah) -->
+                <div class="card-cream">
+                    <h2 class="section-heading">1. Two Units Working Together: <span class="nowrap">sat &amp; nah</span></h2>
+                    <p class="prose">
+                        • <strong>sat (Digital Gold for Savings &amp; Bitcoin Miners):</strong> Each bitcoin divides into <span class="inline-code">100,000,000 sats</span>. Across all <span class="inline-code">21,000,000</span> bitcoins that can ever exist, that cap is <span class="inline-code">2.1 quadrillion sats</span>—and because roughly a million early coins are widely estimated lost, about <strong>2 quadrillion reachable sats</strong> remain. Moving funds onto or off a Station pays Bitcoin miners in <span class="inline-code">sats</span> to keep the network secure.
+                    </p>
+                    <p class="prose">
+                        • <strong>nah (Whole-Number Daily Cash):</strong> Fixed circulating supply of <strong>85.3 trillion whole-number nahs</strong> (<span class="inline-code">0</span> decimals and <span class="inline-code">0%</span> inflation—no new coins can ever be created). Coffee, groceries, and small tips price in clean whole numbers like <span class="inline-code">250,000 nahs</span> instead of tiny decimals like <span class="inline-code">0.00003150 BTC</span>, letting you keep scarce <span class="inline-code">sats</span> safely in cold savings.
+                    </p>
+                    <div class="card-dark" style="margin: 9px 0 0 0; padding: 12px 13px; border-color: #f4a261;">
+                        <div style="font-family:var(--font-mono); font-size: 10.5px; font-weight: 700; color: #fada5e; margin-bottom: 5px;">
+                            🧮 FITTING CLEANLY INSIDE BITCOIN'S 2.1 QUADRILLION UNIT CAP
+                        </div>
+                        <div style="font-family:var(--font-mono); font-size: 12px; font-weight: 700; color: #ffffff; line-height: 1.55;">
+                            ~2 quadrillion <span style="color:#ff9900;">sats</span> + 85.3 trillion <span style="color:#00f0ff;">nahs</span> = <span style="color:#34d399;">~2.0853 quadrillion</span> (under 2.1 quadrillion)
+                        </div>
+                    </div>
+                    <div class="acquire-strip">
+                        <span>💎 Where to get <strong>nah</strong> on Bitcoin:</span>
+                        <span class="acquire-links">
+                            <a href="https://www.satflow.com/runes/NAH%E2%80%A2SOVEREIGN%E2%80%A2DIAMOND" target="_blank" rel="noopener noreferrer">Satflow ↗</a>
+                            <span style="color:#94a3b8;">•</span>
+                            <a href="https://unisat.io/market/v2/runes/NAH%E2%80%A2SOVEREIGN%E2%80%A2DIAMOND" target="_blank" rel="noopener noreferrer">UniSat ↗</a>
+                        </span>
+                    </div>
+                </div>
+
+                <!-- 2: SCALING PAST VISA WITH 20,000 INDEPENDENT REGISTERS -->
+                <div class="card-cream">
+                    <h2 class="section-heading">2. Beating Visa With <span class="nowrap">20,000 Independent Registers</span></h2>
+                    <p class="prose" style="font-size: 12.5px;">
+                        Instant 0.1-second speed only matters when you are standing in line at a checkout counter or tipping in a live conversation. When someone in Miami buys from an online shop in Tokyo, nobody is holding up a line—so paying directly on the Bitcoin timechain (~10–30 minutes) works cleanly without middlemen.
+                    </p>
+                    <p class="prose" style="font-size: 12.5px;">
+                        <strong>20,000 Stations work like 20,000 separate shop cash registers, not one giant shared network</strong>—buying a coffee in Miami puts zero traffic on a bookstore in Tokyo. The shop's counter tablet holds no wallet keys, and net sales sweep automatically to the owner's offline Cold Wallet when Bitcoin fees are low. Modeled figures below assume ~85–350 payments per second per solid-state server (actual speed varies by computer hardware):
+                    </p>
+
+                    <div class="scale-table-wrap">
+                        <table class="scale-table">
+                            <thead>
+                                <tr>
+                                    <th style="width: 36%;">Benchmark</th>
+                                    <th style="width: 34%;">Payments per Second</th>
+                                    <th style="width: 30%;">Independent Stations</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td><strong>Visa Daily Average</strong></td>
+                                    <td><span class="scale-rate">~8,500 / sec</span></td>
+                                    <td><span class="scale-count">~25 – 130</span></td>
+                                </tr>
+                                <tr>
+                                    <td><strong>Visa Holiday Peak</strong></td>
+                                    <td><span class="scale-rate">~30,000 / sec</span></td>
+                                    <td><span class="scale-count">~85 – 460</span></td>
+                                </tr>
+                                <tr>
+                                    <td><strong>Visa Lab Stress Peak</strong></td>
+                                    <td><span class="scale-rate">~65,000 / sec</span></td>
+                                    <td><span class="scale-count">~180 – 1,000</span></td>
+                                </tr>
+                                <tr class="scale-highlight">
+                                    <td><strong>20,000 Shop Stations</strong></td>
+                                    <td><span class="scale-rate">~1.3M – 4M+ / sec</span></td>
+                                    <td><span class="scale-count">20,000</span></td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- 3: EVERYDAY-ENGLISH 4-WAY COMPARISON -->
+                <div class="card-cream">
+                    <h2 class="section-heading">3. Visa vs. Lightning vs. Mint Apps vs. <span class="nowrap">nah pay</span></h2>
+                    <p class="prose" style="font-size: 12px; color: #64748b;">
+                        Everyday trade-offs across payment options (real-world speed and fees vary by setup and Bitcoin network conditions):
+                    </p>
+
+                    <div class="compare-stack">
+                        <div class="compare-block">
+                            <div class="compare-dim-title">⚡ Checkout Speed &amp; Shop Fees</div>
+                            <div class="compare-grid-4">
+                                <div class="compare-cell">
+                                    <div class="compare-cell-label">Visa</div>
+                                    <div class="compare-cell-val">1.5%–3.5% merchant fees, chargebacks &amp; account freezes</div>
+                                </div>
+                                <div class="compare-cell">
+                                    <div class="compare-cell-label">Lightning</div>
+                                    <div class="compare-cell-val">Fast when a payment route has enough spare capacity</div>
+                                </div>
+                                <div class="compare-cell">
+                                    <div class="compare-cell-label">Cashu / Fedimint</div>
+                                    <div class="compare-cell-val">Fast inside one mint; bridges through Lightning between mints</div>
+                                </div>
+                                <div class="compare-cell nah-win">
+                                    <div class="compare-cell-label">nah pay</div>
+                                    <div class="compare-cell-val">~0.1-second local taps (0%–0.0001% fee) + automatic sweeps to Cold Storage</div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="compare-block">
+                            <div class="compare-dim-title">📱 What Customers Need</div>
+                            <div class="compare-grid-4">
+                                <div class="compare-cell">
+                                    <div class="compare-cell-label">Visa</div>
+                                    <div class="compare-cell-val">Bank account approval &amp; personal ID checks</div>
+                                </div>
+                                <div class="compare-cell">
+                                    <div class="compare-cell-label">Lightning</div>
+                                    <div class="compare-cell-val">Payment channels with locked funds or a custodial app</div>
+                                </div>
+                                <div class="compare-cell">
+                                    <div class="compare-cell-label">Cashu / Fedimint</div>
+                                    <div class="compare-cell-val">Digital IOUs held on a mint operator's server</div>
+                                </div>
+                                <div class="compare-cell nah-win">
+                                    <div class="compare-cell-label">nah pay</div>
+                                    <div class="compare-cell-val">A daily Pocket unlocked by your Bitcoin (bc1p) wallet (0 sats needed for local taps)</div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="compare-block">
+                            <div class="compare-dim-title">🛡️ Can You Check the Reserves?</div>
+                            <div class="compare-grid-4">
+                                <div class="compare-cell">
+                                    <div class="compare-cell-label">Visa</div>
+                                    <div class="compare-cell-val">Private bank books that customers cannot inspect</div>
+                                </div>
+                                <div class="compare-cell">
+                                    <div class="compare-cell-label">Lightning</div>
+                                    <div class="compare-cell-val">Self-held Bitcoin contracts; closing a stuck channel can cost high fees</div>
+                                </div>
+                                <div class="compare-cell">
+                                    <div class="compare-cell-label">Cashu / Fedimint</div>
+                                    <div class="compare-cell-val">Total user balances are hidden, so unbacked printing cannot be spotted</div>
+                                </div>
+                                <div class="compare-cell nah-win">
+                                    <div class="compare-cell-label">nah pay</div>
+                                    <div class="compare-cell-val">Your browser checks live on Bitcoin that the Vault holds 1-for-1 backing</div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="compare-block">
+                            <div class="compare-dim-title">🌍 Paying Across Different Shops</div>
+                            <div class="compare-grid-4">
+                                <div class="compare-cell">
+                                    <div class="compare-cell-label">Visa</div>
+                                    <div class="compare-cell-val">Routed through Visa's central corporate network</div>
+                                </div>
+                                <div class="compare-cell">
+                                    <div class="compare-cell-label">Lightning</div>
+                                    <div class="compare-cell-val">Hops through middlemen who lock up money along the route</div>
+                                </div>
+                                <div class="compare-cell">
+                                    <div class="compare-cell-label">Cashu / Fedimint</div>
+                                    <div class="compare-cell-val">Swaps between mints over Lightning gateways</div>
+                                </div>
+                                <div class="compare-cell nah-win">
+                                    <div class="compare-cell-label">nah pay</div>
+                                    <div class="compare-cell-val">Direct 1-step Bitcoin payment straight to the shop's Cold Wallet (~10–30 mins)</div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="compare-block miner-highlight">
+                            <div class="compare-dim-title">⛏️ Supporting Bitcoin Miners</div>
+                            <div class="compare-grid-4">
+                                <div class="compare-cell">
+                                    <div class="compare-cell-label">Visa</div>
+                                    <div class="compare-cell-val">0 sats paid to Bitcoin miners</div>
+                                </div>
+                                <div class="compare-cell">
+                                    <div class="compare-cell-label">Lightning</div>
+                                    <div class="compare-cell-val">Pays miners when opening or closing channels</div>
+                                </div>
+                                <div class="compare-cell">
+                                    <div class="compare-cell-label">Cashu / Fedimint</div>
+                                    <div class="compare-cell-val">Pays miners when funding or withdrawing from a mint</div>
+                                </div>
+                                <div class="compare-cell nah-win" style="border-color: #f4a261;">
+                                    <div class="compare-cell-label">nah pay</div>
+                                    <div class="compare-cell-val">Top-ups, Vault coin splits, cross-shop payouts &amp; Cold sweeps pay miners in <span style="color:#fada5e;">sats</span></div>
+                                </div>
+                            </div>
                         </div>
                     </div>
 
-                    <div id="pay-import-chips" class="seed-chip-box"></div>
-                    <div id="pay-import-suggestions" class="bip39-suggest-strip"></div>
-                    <div id="pay-import-az-pad" class="az-pad-grid"></div>
+                    <p class="prose" style="font-size: 12px; margin-top: 11px;">
+                        <strong>Simple Safety Rule:</strong> Every time you open your Pocket, your browser checks the Station's signed balance proof and verifies live on Bitcoin that the Vault holds enough <span class="inline-code">nah</span> to cover every Pocket 1-for-1. Because a Station's Hot Vault is run by that shop or community host, only keep small daily spending cash in a Pocket and store long-term savings offline on paper at <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer" style="color: #0b4594; font-weight: 700;" class="nowrap">nahkahmotors.com</a>.
+                    </p>
 
-                    <div class="sub-heading" style="margin-bottom:4px;">SET POCKET PASSWORD (MIN 8 CHARS • 5-TRY AUTO-ERASE)</div>
-                    <div class="input-action-row" style="margin-bottom:6px;">
-                        <input type="password" id="pay-import-pwd1" class="sovereign-input" maxlength="128" placeholder="Create Pocket password (8+ characters)" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" data-lpignore="true">
-                        <button type="button" id="btn-show-import-pwd" class="btn-cream btn-auto" style="padding:0 12px; font-size:10.5px;">SHOW</button>
+                    <div class="notice-box" style="margin: 11px 0 0 0; font-size: 12px;">
+                        🧑‍💻 <strong>For Bitcoin OGs &amp; Developers:</strong> Dive into the cryptographic specs, Sparse Merkle-Sum reserve tree, Runestone conservation rules, and hardware <span class="inline-code">fsync</span> benchmarks in the open-source <span class="inline-code">nah_back v8.0</span> repository:
+                        <a href="https://github.com/geminibrc9999/nah-core/blob/main/README.md" target="_blank" rel="noopener noreferrer" class="btn-dark" style="margin-top: 8px;">
+                            📖 READ nah_back v8.0 TECHNICAL README ↗
+                        </a>
                     </div>
-                    <input type="password" id="pay-import-pwd2" class="sovereign-input" maxlength="128" placeholder="Confirm Pocket password" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" data-lpignore="true" style="margin-bottom:5px;">
-                    <div id="pay-import-pwd-meter" class="pwd-meter-line"></div>
-
-                    <label class="storage-choice">
-                        <input type="radio" name="pay-storage-mode" id="pay-mode-save" value="save" checked>
-                        <span><strong>🔒 Save Encrypted on My Device (Recommended):</strong> 600,000-round AES-256-GCM lock; auto-erases after 5 wrong tries.</span>
-                    </label>
-                    <label class="storage-choice" style="margin-bottom:10px;">
-                        <input type="radio" name="pay-storage-mode" id="pay-mode-ram" value="ram">
-                        <span><strong>🔥 Temporary Session Only (Shared Device):</strong> Erases immediately when locked or when this tab closes.</span>
-                    </label>
-
-                    <button type="button" id="btn-pay-finalize-import" class="btn-orange">🔐 LOCK &amp; OPEN POCKET (bc1p)</button>
                 </div>
 
-                <!-- SCREEN 4: UNLOCKED POCKET DASHBOARD -->
-                <div id="pocket-vault-panel" style="display:none;">
-                    <div class="flex-between" style="margin-bottom:5px; gap:6px; flex-wrap:wrap;">
-                        <button type="button" id="btn-pocket-refresh" class="btn-cream btn-compact">↻ SYNC</button>
-                        <div style="display:flex; gap:6px;">
+            </div>
+        </div>
+
+        <!-- ================================================================
+             TAB 2: ZAPS — COMMUNITY MICRO-TIPPING, FORUM LINKS & DEFAULTS
+             ================================================================ -->
+        <div id="tab-zaps" class="tab-content">
+            <div class="terminal-card">
+
+                <div class="holo-core intro-hero">
+                    <div class="hero-kicker">⚡ COMMUNITY MICRO-TIPPING ON BITCOIN</div>
+                    <h2 class="hero-headline">Zap Anyone on Your Station in a Blink.</h2>
+                    <p class="hero-sub">
+                        Reward great posts, split a cafe tab, or tip a creator in whole-number <strong style="color:#00f0ff;">nah</strong>—with <strong style="color:#fada5e;">0%–0.0001%</strong> fees.
+                    </p>
+                </div>
+
+                <!-- 1: EVERYDAY SOCIAL & COUNTER ZAPS -->
+                <div class="card-cream">
+                    <h2 class="section-heading">1. Tip Creators, Baristas &amp; Friends Instantly</h2>
+                    <p class="prose">
+                        Members connected to the same Station can zap <span class="inline-code">nah</span> directly from one Pocket to another. Friends sharing a table can split the bill on the spot, regulars can tip a barista's personal Pocket directly, and an online forum or club can clear thousands of tiny zaps locally—using the Bitcoin timechain only when someone tops up or withdraws accumulated <span class="inline-code">nah</span> to their own wallet.
+                    </p>
+                    <p class="prose">
+                        Every zap updates the Station's 1-for-1 balance proof immediately and gives both phones a signed receipt, so live comment threads and group chats move without friction.
+                    </p>
+                </div>
+
+                <!-- 2: REAL BITCOIN WITHDRAWALS vs. APP CREDITS & CHANNEL SPLITS -->
+                <div class="card-cream">
+                    <h2 class="section-heading">2. Real Bitcoin Withdrawals vs. App "Points"</h2>
+                    <p class="prose">
+                        • <strong>Tiny Splits Work Cleanly:</strong> Splitting a small tip across several people—like rewarding a post author, a community moderator, and a shared reward pool—often runs into minimum channel sizes or routing failures on payment channels. Inside a Station, whole-number <span class="inline-code">nah</span> zaps settle locally in one step.
+                    </p>
+                    <p class="prose">
+                        • <strong>Never Trapped Like App "Credits":</strong> Closed website points lock users inside one app with no proof of backing. Every <span class="inline-code">nah</span> Pocket is backed 1-for-1 inside a public Vault on Bitcoin, and members can withdraw their <span class="inline-code">nah</span> straight to their own <span class="inline-code">bc1p</span> wallet whenever they choose.
+                    </p>
+                </div>
+
+                <!-- 3: DROP-IN FORUM & PROFILE ZAP LINKS -->
+                <div class="card-cream">
+                    <h2 class="section-heading">3. Paste Your <span class="inline-code">#nah:</span> Zap Link on Stacker News, Forums, or Bios</h2>
+                    <p class="prose">
+                        Open <strong>🔐 POCKET</strong> in a <strong>normal Safari or browser tab</strong> (not a Private tab, so your password-locked Pocket stays saved on your device), unlock your Pocket, and tap <strong>📲 MY ZAP LINK &amp; QR</strong> to copy a direct link or a 1-tap Markdown zap button:
+                    </p>
+                    <div class="uri-banner">https://pay.nahkahmotors.com/#nah:bc1p...?station=https%3A%2F%2Fstation.nahkahmotors.com</div>
+                    <p class="prose" style="font-size: 12.5px;">
+                        • <strong>1-Click Zap or Direct Bitcoin Send:</strong> Clicking your link opens <span class="inline-code">nah pay</span> with your <span class="inline-code">bc1p</span> address pre-filled. Members with a Pocket on that Station zap you in one tap; self-custody holders can copy your <span class="inline-code">bc1p</span> address right from the banner to send <span class="inline-code">nah</span> on Bitcoin.
+                    </p>
+                    <p class="prose" style="font-size: 12.5px;">
+                        • <strong>Use a Separate Daily Spending Wallet:</strong> Because Station balances are publicly auditable so any browser can verify 1-for-1 Vault reserves openly, anyone with your public zap link can see activity on that spending address. Use a separate daily Cool Wallet for public zapping and keep your long-term Paper Cold Wallet private at <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer" style="color:#0b4594; font-weight:700;">nahkahmotors.com ↗</a>.
+                    </p>
+                </div>
+
+                <!-- 4: EXACT UNTOUCHED DEFAULTS ON GENESIS STATION #1 -->
+                <div class="card-dark" style="border-color: #fada5e;">
+                    <div class="flex-between" style="margin-bottom:6px;">
+                        <span class="pill-badge pill-zap" style="margin:0;">⚡ DEFAULT FORUM STATION</span>
+                        <span style="font-family:var(--font-mono); font-size:10.5px; color:#cbd5e1;">station.nahkahmotors.com</span>
+                    </div>
+                    <div style="font-size:15px; font-weight:700; color:#ffffff; margin-bottom:6px;">
+                        4. Current Default Settings on Genesis Station #1
+                    </div>
+                    <p class="prose" style="font-size:12.5px;">
+                        By default, <span class="inline-code">pay.nahkahmotors.com</span> connects to <strong>Genesis Station #1</strong> (<span class="inline-code code-wrap">https://station.nahkahmotors.com</span>), running the standard <span class="inline-code">nah_back v8.0</span> settings. At early Satflow and UniSat market rates (roughly <span class="inline-code">1,000–1,000,000 nahs</span> per <span class="inline-code">sat</span>), the <span class="inline-code">100,000-nah</span> opening minimum costs well under a cent—just enough to prevent empty-account spam while keeping everyday zaps tiny:
+                    </p>
+
+                    <div class="spec-list">
+                        <div class="spec-row">
+                            <span class="spec-row-key">First Zap to Open a <span class="nowrap">0-Balance</span> Pocket</span>
+                            <span class="spec-row-val">100,000 nahs min</span>
+                        </div>
+                        <div class="spec-row">
+                            <span class="spec-row-key">Zaps Between Already-Open Pockets</span>
+                            <span class="spec-row-val">100 nahs min</span>
+                        </div>
+                        <div class="spec-row">
+                            <span class="spec-row-key">Local Zap Fee</span>
+                            <span class="spec-row-val">0.0001% (1 nah / 1M, min 1 nah)</span>
+                        </div>
+                        <div class="spec-row">
+                            <span class="spec-row-key">Small-Zap Pace (under 10,000 nahs)</span>
+                            <span class="spec-row-val">20 / min (60 / min overall)</span>
+                        </div>
+                        <div class="spec-row">
+                            <span class="spec-row-key">Single Pocket Balance Cap</span>
+                            <span class="spec-row-val">100,000,000,000 nahs</span>
+                        </div>
+                        <div class="spec-row">
+                            <span class="spec-row-key">Withdraw to Bitcoin Timechain</span>
+                            <span class="spec-row-val">100,000 nahs min + fee in sats (+330 sats)</span>
+                        </div>
+                    </div>
+
+                    <p class="prose" style="color:#fceea7; font-size:12px; margin-top:10px;">
+                        💡 <strong>Running your own forum, podcast, or local club?</strong> You can launch your own Station and tune <span class="inline-code">nah_station.env</span> live in 20 seconds for <strong>1-nah first zaps</strong>, <strong>0 local fees</strong>, and <strong>600+ zaps/minute</strong>—see the tuning guide in <strong>🏪 MERCHANT</strong>.
+                    </p>
+
+                    <button type="button" data-open-tab="tab-pocket" class="btn-zap" style="margin-top: 11px;">
+                        🔐 OPEN POCKET &amp; GET YOUR #nah: ZAP LINK &rarr;
+                    </button>
+                </div>
+
+            </div>
+        </div>
+
+        <!-- ================================================================
+             TAB 3: POCKET — DAILY SPENDING & 1-TAP COMMUNITY ZAP WALLET
+             ================================================================ -->
+        <div id="tab-pocket" class="tab-content">
+            <div class="terminal-card">
+
+                <div id="pocket-airgap-bar" class="status-bar">
+                    <span id="pocket-net-indicator">📡 NETWORK: CHECKING...</span>
+                    <span id="pocket-dict-badge" style="color: #f4a261;">⏳ DICTIONARY: LOADING...</span>
+                </div>
+
+                <!-- SMALL POCKET CASH ONLY GUARDRAIL -->
+                <div class="notice-box" style="margin-top: 0;">
+                    💡 <strong>Small Daily Cash Only:</strong> Create a separate daily Cool Wallet at <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer" style="color: #0b4594; font-weight: 700;" class="nowrap">nahkahmotors.com ↗</a> (tap <strong>💎 NAH COLD / COOL WALLET</strong> &rarr; <strong>⚡ OPEN / SETUP COOL WALLET</strong>), then import its 12 words in a <strong>normal Safari / browser tab</strong> below. Keep life savings offline on paper in a <strong>Pure Cold Wallet</strong>.
+                </div>
+
+                <!-- CONNECTED STATION + SAVED STATIONS + 3-TILE TELEMETRY -->
+                <div class="station-bar">
+                    <div style="margin-bottom: 7px;">
+                        <span class="sub-heading" style="margin: 0;">🏦 CONNECTED STATION</span>
+                    </div>
+                    <div class="station-row pocket-station-row">
+                        <input type="url" id="pocket-station-input" class="sovereign-input" value="https://station.nahkahmotors.com" placeholder="https://station.nahkahmotors.com" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" style="flex: 1;">
+                        <button type="button" id="btn-pocket-connect" class="btn-primary btn-switch-station">
+                            SWITCH STATION
+                        </button>
+                    </div>
+                    <div id="pocket-saved-shops" class="saved-shops-bar" style="display: none;"></div>
+                    <div class="telemetry-grid">
+                        <div class="telemetry-tile">
+                            <div class="telemetry-label">Station Bitcoin Vault</div>
+                            <div id="st-metric-vault" class="telemetry-val">...</div>
+                        </div>
+                        <div class="telemetry-tile">
+                            <div class="telemetry-label">Owed to Pockets</div>
+                            <div id="st-metric-owed" class="telemetry-val">...</div>
+                        </div>
+                        <div class="telemetry-tile">
+                            <div class="telemetry-label">Fee</div>
+                            <div id="st-metric-fee" class="telemetry-val">...</div>
+                        </div>
+                    </div>
+                    <div id="pocket-station-sub" style="font-size: 11.5px; font-weight: 500; color: #334155; margin-top: 8px; line-height: 1.48;">
+                        Checking live 1-for-1 backing on <span class="nowrap">Genesis Station #1...</span>
+                    </div>
+                </div>
+
+                <!-- TOP-VISIBLE ARRIVAL BANNER FOR #nah: ZAP LINKS & STATUS NOTICES -->
+                <div id="pocket-status-msg" class="notice-box" style="display: none;"></div>
+
+                <!-- BOOT PLACEHOLDER -->
+                <div id="pocket-boot-placeholder" class="card-cream" style="text-align: center;">
+                    <div class="sub-heading">⚡ STARTING POCKET WALLET</div>
+                    <p class="prose" style="font-size: 12.5px;">
+                        Loading Bitcoin (<span class="inline-code">bc1p</span>) wallet and live 1-for-1 reserve checker...
+                    </p>
+                </div>
+
+                <!-- SCREEN A: ENTRY (CREATE AT NAHKAHMOTORS.COM -> IMPORT SEED WORDS HERE) -->
+                <div id="pocket-entry-screen" style="display: none;">
+                    <div class="card-cream">
+                        <div class="sub-heading">1. NEED A DAILY SPENDING &amp; ZAPPING WALLET?</div>
+                        <p class="prose" style="font-size: 12.5px;">
+                            At <strong>nahkahmotors.com</strong>, tap <strong>💎 NAH COLD / COOL WALLET</strong> &rarr; <strong>⚡ OPEN / SETUP COOL WALLET</strong> to generate a separate 12-word (<span class="inline-code">bc1p</span>) spending wallet offline—or import an existing 12/24-word daily <span class="inline-code">bc1p</span> seed below (use a <strong>normal Safari / browser tab</strong>, not a Private tab, so your password-locked Pocket stays saved on this device).
+                        </p>
+                        <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer" class="btn-cream" style="margin-bottom: 10px;">
+                            ⚡ SETUP COOL WALLET AT NAHKAHMOTORS.COM ↗
+                        </a>
+                        <div class="acquire-strip" style="margin: 0 0 12px 0;">
+                            <span>💎 Need <strong>nah</strong> for your <span class="inline-code">bc1p</span> wallet?</span>
+                            <span class="acquire-links">
+                                <a href="https://www.satflow.com/runes/NAH%E2%80%A2SOVEREIGN%E2%80%A2DIAMOND" target="_blank" rel="noopener noreferrer">Satflow ↗</a>
+                                <span style="color:#94a3b8;">•</span>
+                                <a href="https://unisat.io/market/v2/runes/NAH%E2%80%A2SOVEREIGN%E2%80%A2DIAMOND" target="_blank" rel="noopener noreferrer">UniSat ↗</a>
+                            </span>
+                        </div>
+                        <div class="sub-heading">2. IMPORT SEED WORDS (NO PHONE KEYBOARD)</div>
+                        <button type="button" id="btn-open-pocket-import" class="btn-orange">
+                            🔑 IMPORT 12 / 24 SEED WORDS (bc1p)
+                        </button>
+                    </div>
+                </div>
+
+                <!-- SCREEN B: PASSWORD UNLOCK -->
+                <div id="pocket-unlock-screen" style="display: none;">
+                    <div class="card-cream">
+                        <div class="sub-heading">🔒 UNLOCK SAVED POCKET WALLET</div>
+                        <div style="display: flex; gap: 7px; margin-bottom: 10px;">
+                            <input type="password" id="pay-unlock-pwd" maxlength="128" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" class="sovereign-input" placeholder="Enter Pocket password..." style="flex: 1;">
+                            <button type="button" id="btn-show-unlock-pwd" class="btn-cream btn-auto" style="padding: 0 13px;">SHOW</button>
+                        </div>
+                        <div class="cta-grid-2">
+                            <button type="button" id="btn-pay-unlock" class="btn-orange">🔓 UNLOCK POCKET</button>
+                            <button type="button" id="btn-pay-reset-vault" class="btn-coral">CHANGE / WIPE</button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- SCREEN C: ZERO-KEYBOARD PREDICTIVE A-Z IMPORT -->
+                <div id="pocket-import-screen" style="display: none;">
+                    <div class="card-cream">
+                        <div class="flex-between" style="margin-bottom: 7px;">
+                            <span class="sub-heading" style="margin: 0;">🔑 IN-APP TOUCH SEED IMPORT</span>
+                            <button type="button" id="btn-cancel-pocket-import" class="btn-cream btn-compact">⬅ BACK</button>
+                        </div>
+                        <p class="prose" style="font-size: 12px; margin-bottom: 9px;">
+                            ✈️ <strong>Offline Tip:</strong> Once <strong>DICTIONARY READY</strong> turns green above, you can turn Airplane Mode ON, tap your 12 seed words on the buttons below (your phone's keyboard stays closed), lock with a password, then reconnect.
+                        </p>
+
+                        <div class="flex-between" style="margin-bottom: 6px;">
+                            <span id="pay-import-counter" style="font-family:var(--font-mono); font-size: 10.5px; font-weight: 700; color: #0b4594;">0 / 12 WORDS SELECTED</span>
+                            <div style="display: flex; gap: 6px;">
+                                <button type="button" id="btn-pay-undo-word" class="btn-cream btn-compact" style="padding: 4px 9px; font-size: 10px;">↩ UNDO</button>
+                                <button type="button" id="btn-pay-clear-words" class="btn-coral btn-compact" style="padding: 4px 9px; font-size: 10px;">✕ CLEAR</button>
+                            </div>
+                        </div>
+
+                        <div id="pay-import-chips" class="seed-chip-box"></div>
+                        <div id="pay-import-suggestions" class="bip39-suggest-strip"></div>
+                        <div id="pay-import-az-pad" class="az-pad-grid"></div>
+
+                        <div style="display: flex; gap: 7px; margin-bottom: 7px;">
+                            <input type="password" id="pay-import-pwd1" maxlength="128" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" class="sovereign-input" placeholder="Create Pocket password (8+ chars)" style="flex: 1;">
+                            <button type="button" id="btn-show-import-pwd" class="btn-cream btn-auto" style="padding: 0 12px;">SHOW</button>
+                        </div>
+                        <input type="password" id="pay-import-pwd2" maxlength="128" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" class="sovereign-input" placeholder="Confirm Pocket password" style="margin-bottom: 6px;">
+                        <div id="pay-import-pwd-meter" style="font-size: 11px; font-weight: 700; min-height: 15px; margin-bottom: 8px;"></div>
+
+                        <label class="storage-choice-card">
+                            <input type="radio" name="pay-storage-mode" id="pay-mode-save" value="save" checked>
+                            <div>
+                                <strong style="color: #05224d;">🔒 My Personal Phone / Computer (Recommended — Normal Safari Tab):</strong><br>
+                                <span style="color: #475569;">Keeps your Pocket password-locked in this browser (auto-erases from this browser after 5 wrong password tries; avoid Private Safari tabs).</span>
+                            </div>
+                        </label>
+                        <label class="storage-choice-card" style="margin-bottom: 11px;">
+                            <input type="radio" name="pay-storage-mode" id="pay-mode-ram" value="ram">
+                            <div>
+                                <strong style="color: #be123c;">🔥 Temporary Session Only (Shared / Public Device):</strong><br>
+                                <span style="color: #475569;">Erases completely the moment you lock or close this browser tab.</span>
+                            </div>
+                        </label>
+
+                        <button type="button" id="btn-pay-finalize-import" class="btn-orange">
+                            🔐 LOCK &amp; OPEN POCKET (bc1p)
+                        </button>
+                    </div>
+                </div>
+
+                <!-- SCREEN D: ACTIVE UNLOCKED POCKET DASHBOARD -->
+                <div id="pocket-vault-panel" style="display: none;">
+                    <div class="flex-between" style="margin-bottom: 8px;">
+                        <span id="pocket-storage-badge" style="font-family:var(--font-mono); font-size: 10px; font-weight: 700; color: #059669;">🔒 SAVED PASSWORD-LOCKED POCKET</span>
+                        <div style="display: flex; gap: 6px;">
+                            <button type="button" id="btn-pocket-refresh" class="btn-cream btn-compact">↻ SYNC</button>
                             <button type="button" id="btn-pocket-lock" class="btn-dark btn-compact">🔒 LOCK</button>
                             <button type="button" id="btn-pocket-wipe" class="btn-coral btn-compact">WIPE ✕</button>
                         </div>
                     </div>
 
-                    <div id="pocket-storage-badge" class="storage-mode-line">
-                        🔒 SAVED PASSWORD-LOCKED POCKET (15M IDLE / 3M LOCK GUARD)
-                    </div>
-
                     <div class="addr-bar">
-                        <div id="pocket-addr-display" class="addr-text">...</div>
-                        <button type="button" id="btn-pocket-copy-addr" class="btn-cream btn-compact">📋 COPY</button>
+                        <div id="pocket-addr-display" class="addr-bar-text">...</div>
+                        <button type="button" id="btn-pocket-copy-addr" class="btn-cream btn-compact" style="font-size: 10px;">📋 COPY</button>
                     </div>
 
-                    <!-- BALANCE HERO & 1-FOR-1 RESERVE PROOF -->
-                    <div class="balance-hero">
-                        <div class="balance-kicker">AVAILABLE INSTANT POCKET BALANCE</div>
-                        <div id="pocket-nah-bal" class="balance-amount">0 nahs</div>
-                        <div id="pocket-bounds-sub" class="balance-sub">Syncing Pocket bounds...</div>
-                        <div style="margin-top:8px;">
-                            <button type="button" id="pocket-por-badge" class="pill-badge pill-amber">🛡️ 1-FOR-1 PROOF: CHECKING...</button>
+                    <!-- PURE-NAH BALANCE & 1-FOR-1 RESERVE PROOF -->
+                    <div class="pocket-hero-box">
+                        <div style="font-family:var(--font-mono); font-size: 10px; font-weight: 700; color: #fada5e; letter-spacing: 0.85px; text-transform: uppercase;">
+                            ⚡ POCKET BALANCE ON THIS STATION
                         </div>
+                        <div id="pocket-nah-bal" class="pocket-nah-amount">0 nahs</div>
+                        <div id="pocket-bounds-sub" style="font-size: 11.5px; font-weight: 600; color: #fceea7; margin-bottom: 10px;">
+                            Ready to receive or top up nah
+                        </div>
+                        <div style="display: flex; justify-content: center; gap: 8px; flex-wrap: wrap;">
+                            <button type="button" id="pocket-por-badge" class="pill-badge pill-amber" style="cursor: pointer; border: none; margin: 0;">
+                                🛡️ 1-FOR-1 PROOF: CHECKING...
+                            </button>
+                            <button type="button" id="btn-pocket-recv-qr" class="pill-badge pill-zap" style="cursor: pointer; border: none; margin: 0;">
+                                📲 MY ZAP LINK &amp; QR
+                            </button>
+                        </div>
+                        <div id="pocket-por-box" class="por-detail-box"></div>
                     </div>
-                    <div id="pocket-por-box" class="card-dark" style="display:none; margin:0 0 10px 0; font-size:11px; line-height:1.52;"></div>
 
-                    <!-- PRIMARY RECEIVE / FORUM ZAP LINK BUTTON -->
-                    <button type="button" id="btn-pocket-recv-qr" class="btn-zap" style="margin-bottom:8px;">
-                        📲 MY ZAP LINK &amp; RECEIVE QR
-                    </button>
-
-                    <!-- 4-ACTION GRID -->
+                    <!-- 4 TACTILE POCKET ACTIONS -->
                     <div class="action-grid-4">
-                        <button type="button" id="btn-act-scan" class="btn-cream">📷 SCAN QR</button>
-                        <button type="button" id="btn-act-send" class="btn-orange">⚡ ZAP / PAY</button>
+                        <button type="button" id="btn-act-scan" class="btn-orange">📷 SCAN QR</button>
+                        <button type="button" id="btn-act-send" class="btn-dark">⚡ ZAP / PAY nah</button>
                         <button type="button" id="btn-act-deposit" class="btn-green">📥 TOP UP</button>
-                        <button type="button" id="btn-act-withdraw" class="btn-primary">📤 WITHDRAW</button>
+                        <button type="button" id="btn-act-withdraw" class="btn-cream">📤 WITHDRAW</button>
                     </div>
 
-                    <!-- DYNAMIC ACTION DRAWER -->
-                    <div id="pocket-drawer-box" class="drawer-card" style="display:none;"></div>
+                    <div id="pocket-drawer-box" class="card-cream" style="display: none;"></div>
+                    <div id="pocket-pending-box" class="card-cream" style="display: none;"></div>
 
-                    <!-- PENDING BITCOIN TIMECHAIN ACTIVITY -->
-                    <div id="pocket-pending-box" style="display:none; margin-top:11px;"></div>
-
-                    <!-- COMMUNITY ZAP HUB (ZAP CIRCLE + ACTIVE STATION POCKETS) -->
-                    <div class="hub-card" style="margin-top:12px;">
-                        <div class="sub-heading" style="margin-bottom:5px;">⚡ MY ZAP CIRCLE (1-TAP PEERS &amp; CREATORS)</div>
-                        <div class="peer-add-grid">
-                            <input type="text" id="zap-peer-addr-input" class="sovereign-input" placeholder="Paste bc1p... or #nah: link" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false">
-                            <input type="text" id="zap-peer-name-input" class="sovereign-input" maxlength="28" placeholder="Handle (optional)" autocomplete="off">
-                            <button type="button" id="btn-add-zap-peer" class="btn-cream btn-auto">+ SAVE</button>
+                    <!-- COMMUNITY ZAP HUB: ZAP CIRCLE + ACTIVE STATION POCKETS -->
+                    <div class="card-cream">
+                        <div class="flex-between" style="margin-bottom:8px;">
+                            <span class="sub-heading" style="margin:0;">⚡ COMMUNITY ZAP HUB</span>
+                            <button type="button" id="btn-board-checkin" class="zap-inline-btn" title="Send the minimum tap to this Station's register feed so members on this Station can discover and zap your bc1p address">
+                                📣 CHECK IN ON BOARD
+                            </button>
                         </div>
-                        <div id="pocket-zap-circle-list" class="peer-list-box">
+                        <p class="prose" style="font-size:11.5px; margin-bottom:8px;">
+                            Save a friend's <span class="inline-code">#nah:</span> link or <span class="inline-code">bc1p</span> address with an optional nickname, or zap active members on this Station in one tap:
+                        </p>
+                        <div class="zap-peer-form">
+                            <input type="text" id="zap-peer-addr-input" class="sovereign-input input-compact" placeholder="Paste #nah: link or bc1p..." autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false">
+                            <input type="text" id="zap-peer-name-input" maxlength="28" class="sovereign-input input-compact" placeholder="Nickname (optional)" autocomplete="off">
+                            <button type="button" id="btn-add-zap-peer" class="btn-primary btn-auto" style="padding:8px 13px;">+ SAVE</button>
+                        </div>
+
+                        <div class="sub-heading" style="margin-bottom:5px;">MY ZAP CIRCLE (RECENT &amp; SAVED PEERS)</div>
+                        <div id="pocket-zap-circle-list" class="zap-peer-list" style="margin-bottom:11px; font-size:11.5px; color:#64748b;">
                             Peers you zap or save appear here for 1-tap zapping.
                         </div>
 
-                        <div class="flex-between" style="margin-top:12px; padding-top:10px; border-top:1.5px dashed #cbd5e1; margin-bottom:6px; gap:6px; flex-wrap:wrap;">
-                            <span class="sub-heading" style="margin:0;">📣 ACTIVE POCKETS ON THIS STATION</span>
-                            <div style="display:flex; gap:5px;">
-                                <button type="button" id="btn-board-checkin" class="zap-inline-btn">📣 CHECK IN ON BOARD</button>
-                                <button type="button" id="btn-refresh-zap-board" class="zap-mini-btn" title="Refresh active Station Pockets">↻</button>
-                            </div>
+                        <div class="flex-between" style="margin-bottom:5px;">
+                            <span class="sub-heading" style="margin:0;">ACTIVE POCKETS ON THIS STATION</span>
+                            <button type="button" id="btn-refresh-zap-board" class="zap-mini-btn">↻ REFRESH</button>
                         </div>
-                        <div id="pocket-zap-board-list" class="peer-list-box">
-                            Connect to a Station above to load active Pockets.
+                        <div id="pocket-zap-board-list" class="zap-peer-list" style="font-size:11.5px; color:#64748b;">
+                            Loading verified Station check-ins...
                         </div>
                     </div>
 
-                    <!-- VERIFIED RECEIPTS HISTORY -->
-                    <div style="margin-top:12px;">
-                        <div class="sub-heading" style="margin-bottom:6px;">🧾 RECENT SIGNED STATION RECEIPTS</div>
-                        <div id="pocket-history-list" class="receipt-list-box">
+                    <div class="card-cream">
+                        <div class="sub-heading" style="margin-bottom: 6px;">🧾 VERIFIED PAYMENT RECEIPTS</div>
+                        <div id="pocket-history-list" style="font-size: 12px; font-weight: 500; color: #475569;">
                             No Pocket transfers yet on this Station.
                         </div>
                     </div>
                 </div>
-            </div>
-        </section>
 
-        <!-- ================================================================ -->
-        <!-- TAB 4: MERCHANT (KEYLESS COUNTER POS & SELF-HOSTING KIT)         -->
-        <!-- ================================================================ -->
-        <section id="tab-merchant" class="tab-pane">
-            <div class="surface-card">
-                <div class="hero-kicker">🏪 KEYLESS COUNTER REGISTER (0 KEYS ON TABLET)</div>
-                <h2 class="section-heading" style="margin-top:4px;">Accept 0.1s Pocket Taps &amp; Bitcoin Timechain Payouts Straight to Cold Storage</h2>
-                <p style="font-size:12px; color:#334155; line-height:1.52; margin:0 0 10px 0;">
-                    Load any Station HTTPS URL below. Every QR points directly to the Station's offline Cold Wallet (<span class="inline-code">STATION_COLD_ADDRESS</span>)—requiring <strong>0 private keys</strong> on your counter tablet or staff phone.
+            </div>
+        </div>
+
+        <!-- ================================================================
+             TAB 4: MERCHANT — POS -> LAUNCH STATION -> TUNE -> COUNTER SETUP
+             ================================================================ -->
+        <div id="tab-merchant" class="tab-content">
+
+            <!-- PART 1: LIVE KEYLESS REGISTER & COMMUNITY JAR POS -->
+            <div class="terminal-card">
+                <div class="flex-between" style="margin-bottom: 7px;">
+                    <h2 class="section-heading" style="border: none; margin: 0; padding: 0;">🏪 Keyless Register &amp; Community POS</h2>
+                    <span class="pill-badge pill-green" style="margin: 0;">0 WALLET KEYS ON TABLET</span>
+                </div>
+                <p class="prose" style="font-size: 12.5px; margin-bottom: 11px;">
+                    Load your Station URL, match your Cold Wallet's first and last 6 characters, and display either an exact-price QR or a reusable Static Counter / Tip Jar QR.
                 </p>
 
-                <div class="input-action-row" style="margin-bottom:8px;">
-                    <input type="url" id="pos-station-input" class="sovereign-input" value="https://station.nahkahmotors.com" placeholder="https://pay.yourshop.com" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false">
-                    <button type="button" id="btn-pos-connect" class="btn-primary btn-auto">LOAD POS</button>
+                <div class="station-bar">
+                    <div class="sub-heading" style="margin-bottom: 6px;">STATION HTTPS URL</div>
+                    <div class="station-row">
+                        <input type="url" id="pos-station-input" class="sovereign-input" value="https://station.nahkahmotors.com" placeholder="https://pay-api.yourshop.com" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" style="flex: 1;">
+                        <button type="button" id="btn-pos-connect" class="btn-primary btn-auto" style="padding: 11px 14px;">
+                            LOAD POS
+                        </button>
+                    </div>
+                    <div id="pos-register-card" style="margin-top: 9px; font-size: 12px; font-weight: 500; color: #334155; line-height: 1.48;">
+                        Your Station's Cold Wallet receiving address loads automatically when you tap <strong>LOAD POS</strong>.
+                    </div>
                 </div>
 
-                <div id="pos-register-card" class="quote-box" style="margin-bottom:9px;">
-                    Tap <strong>LOAD POS</strong> to verify your Station register &amp; offline Cold Wallet target.
+                <!-- INLINE POS STATUS BANNER (ZERO BLOCKING ALERTS ON PWA TABLETS) -->
+                <div id="pos-status-msg" class="notice-box notice-error" style="display: none; margin: 0 0 12px 0;"></div>
+
+                <!-- PURE NAH SALE ENTRY + STATIC COUNTER QR -->
+                <div class="card-cream">
+                    <div class="sub-heading" style="margin-bottom: 5px;">EXACT SALE PRICE IN WHOLE-NUMBER nah (OPTIONAL FOR STATIC QR)</div>
+                    <input type="text" inputmode="numeric" maxlength="26" id="pos-amount-input" class="sovereign-input mono-input-lg" placeholder="e.g. 250,000" style="font-size: 19px; margin-bottom: 9px;">
+
+                    <div class="sub-heading" style="margin-bottom: 5px;">OPTIONAL ORDER / TABLE / POOL NOTE</div>
+                    <input type="text" maxlength="60" id="pos-memo-input" class="sovereign-input" placeholder="e.g. Table 4 - Iced Latte" style="margin-bottom: 11px;">
+
+                    <div class="cta-grid-2" style="margin-top: 0;">
+                        <button type="button" id="btn-pos-make-qr" class="btn-green">🧾 SHOW PAYMENT QR</button>
+                        <button type="button" id="btn-pos-static-qr" class="btn-dark">🪧 STATIC COUNTER QR</button>
+                    </div>
+                    <button type="button" id="btn-pos-clear-qr" class="btn-cream" style="margin-top: 8px; padding: 9.5px 12px;">
+                        ✕ NEW / CLEAR SALE
+                    </button>
                 </div>
 
-                <div id="pos-status-msg" class="notice-box" style="display:none; margin-bottom:9px;"></div>
-
-                <div class="sub-heading" style="margin-bottom:4px;">SALE AMOUNT IN WHOLE-NUMBER nah (OR SHOW STATIC COUNTER QR)</div>
-                <div class="pos-input-grid" style="margin-bottom:9px;">
-                    <input type="text" inputmode="numeric" maxlength="26" id="pos-amount-input" class="sovereign-input mono-input-lg" placeholder="e.g. 250,000">
-                    <input type="text" maxlength="60" id="pos-memo-input" class="sovereign-input" placeholder="Order / Table / Note (optional)">
-                </div>
-
-                <div class="cta-grid-2">
-                    <button type="button" id="btn-pos-make-qr" class="btn-orange">🧾 SHOW PAYMENT QR</button>
-                    <button type="button" id="btn-pos-static-qr" class="btn-dark">🪧 STATIC COUNTER QR</button>
-                </div>
-
-                <!-- LIVE COUNTER QR & AUDIO/RECEIPT CONFIRMATION STAGE -->
-                <div id="pos-qr-display-box" class="pos-qr-stage" style="display:none;">
-                    <div id="pos-sale-headline" class="pos-sale-title"></div>
-                    <div id="pos-paid-banner" class="pos-paid-box" style="display:none;"></div>
-                    <div id="pos-mempool-banner" class="card-dark" style="display:none; margin:0 0 9px 0; font-size:11.5px;"></div>
-
-                    <div class="no-print" style="text-align:center;">
-                        <div class="qr-mode-toggle" role="group" aria-label="Counter QR Format">
+                <!-- HOLOGRAPHIC REGISTER QR & VERIFIED RECEIPT STAGE -->
+                <div id="pos-qr-display-box" class="card-cream" style="display: none; text-align: center;">
+                    <div id="pos-paid-banner" class="pos-banner-paid" style="display: none;"></div>
+                    <div id="pos-mempool-banner" class="pos-banner-mempool" style="display: none;"></div>
+                    <div id="pos-sale-headline" style="font-family:var(--font-mono); font-size: 15.5px; font-weight: 700; color: #05224d; margin-bottom: 4px;"></div>
+                    <div>
+                        <div class="qr-mode-toggle" role="group" aria-label="QR Link Format">
                             <button type="button" id="btn-pos-mode-web" class="qr-mode-btn active">🌐 PHONE CAMERA QR</button>
-                            <button type="button" id="btn-pos-mode-raw" class="qr-mode-btn">⚡ WALLET-ONLY nah: URI</button>
+                            <button type="button" id="btn-pos-mode-raw" class="qr-mode-btn">⚡ WALLET-ONLY QR</button>
                         </div>
                     </div>
-
                     <div id="pos-qr-svg-slot" class="qr-frame"></div>
-                    <div id="pos-uri-text" class="uri-banner" style="font-size:10.5px; text-align:left;"></div>
-
-                    <div class="cta-grid-2 no-print" style="margin-top:7px;">
-                        <button type="button" id="btn-pos-copy-uri" class="btn-zap">📋 COPY QR LINK</button>
-                        <button type="button" id="btn-pos-clear-qr" class="btn-cream">✕ CLEAR / NEW SALE</button>
+                    <div id="pos-poll-status" style="font-size: 12px; font-weight: 600; color: #0b4594; margin: 8px 0;">
+                        ⏳ Waiting for customer scan...
                     </div>
-                    <div id="pos-poll-status" class="pos-poll-line"></div>
+                    <div id="pos-uri-text" class="uri-banner" style="font-size: 10.5px; text-align: left;"></div>
+                    <button type="button" id="btn-pos-copy-uri" class="btn-cream" style="margin-top: 5px;">
+                        📋 COPY PAYMENT QR LINK
+                    </button>
                 </div>
 
-                <div style="margin-top:13px;">
-                    <div class="sub-heading" style="margin-bottom:6px;">📋 RECENT VERIFIED PAYMENTS</div>
-                    <div id="pos-recent-list" class="receipt-list-box">
-                        Load a Station register above to view verified incoming payments.
+                <div class="card-cream">
+                    <div class="sub-heading" style="margin-bottom: 6px;">📋 RECENT VERIFIED PAYMENTS</div>
+                    <div id="pos-recent-list" style="font-size: 12px; font-weight: 500; color: #475569;">
+                        Load your Station URL above to view verified payment receipts.
                     </div>
                 </div>
             </div>
 
-            <!-- LAUNCH YOUR OWN STATION (nah_back v8.0) -->
-            <div class="surface-card no-print">
-                <div class="section-heading">🚀 LAUNCH YOUR OWN STATION (<span class="mono-accent">nah_back v8.0</span>)</div>
-                <p style="font-size:12px; color:#334155; line-height:1.52; margin:0 0 10px 0;">
-                    Run an independent Community Zap Hub or Retail Register (<span class="inline-code">nah_back v8.0</span>, ~25 MB RAM, pure Python standard library, zero external packages) on a local pruned Bitcoin Core node or a $0/month Free-Tier Cloud VM:
+            <!-- PART 2: LAUNCH YOUR OWN STATION + ONE-TAP LLM CO-PILOT -->
+            <div class="terminal-card">
+                <h2 class="section-heading">⚙️ Launch Your Own Station</h2>
+                <p class="prose" style="font-size: 12.5px;">
+                    Any shop or community can use <strong>pay.nahkahmotors.com</strong> as its web wallet and POS while running the lightweight Python server (<span class="inline-code">nah_back v8.0</span>, ~25 MB RAM):
                 </p>
 
-                <div class="sub-heading" style="margin-bottom:4px;">1. ONE-PROMPT AI COPILOT SETUP (PASTE INTO ANY CODING ASSISTANT)</div>
-                <pre id="llm-copilot-prompt" class="code-box">Clone https://github.com/geminibrc9999/nah-core.git into /opt/nah-core under a dedicated system user `nahop`, run `python3 nah_core.py --selftest` and `python3 nah_back_test.py`, then walk me step-by-step through `python3 nah_back_pocket.py --setup --env /opt/nah-core/nah_station.env`, backing up `/opt/nah-core/nah_station.key` offline, routing a free Cloudflare Tunnel (`HTTP` -> `127.0.0.1:8090`), funding the Hot Vault, and verifying `READY FOR PAYMENTS` with `--doctor`.</pre>
-                <button type="button" id="btn-copy-llm-prompt" class="btn-cream btn-compact" style="margin-bottom:11px;">📋 COPY AI SETUP PROMPT</button>
-
-                <div class="preset-grid-2">
-                    <div>
-                        <div class="sub-heading" style="margin-bottom:4px;">2A. COMMUNITY / FORUM ZAP HUB (.ENV)</div>
-                        <pre id="env-preset-community" class="code-box">SEND_FEE_PPM=0
-L1_EXIT_FEE_SATS=330
-MIN_TRANSFER_NAH=1
-MIN_POCKET_BALANCE_NAH=1000
-MIN_L1_WITHDRAW_NAH=100000</pre>
-                        <button type="button" id="btn-copy-env-community" class="btn-cream btn-compact">📋 COPY ZAP HUB PRESET</button>
+                <div class="tier-grid">
+                    <div class="tier-box pocket-tier">
+                        <div>
+                            <span class="pill-badge pill-orange">PATH 1 • RECOMMENDED</span>
+                            <div class="tier-title" style="color: #05224d; font-size: 14px;">Own Mini-PC / Node</div>
+                            <p class="prose" style="font-size: 12px;">
+                                Pruned <strong>Bitcoin Core</strong> (<span class="inline-code">prune=5000</span>, under 15 GB disk) + local <span class="inline-code">nah_core.py</span> (under 10 MB) on your own hardware.
+                            </p>
+                        </div>
                     </div>
-                    <div>
-                        <div class="sub-heading" style="margin-bottom:4px;">2B. RETAIL CAFE / SHOP REGISTER (.ENV)</div>
-                        <pre id="env-preset-retail" class="code-box">SEND_FEE_PPM=0
-L1_EXIT_FEE_SATS=330
-MIN_TRANSFER_NAH=100
-MIN_POCKET_BALANCE_NAH=100000
-COLD_SWEEP_MAX_FEERATE=5.0</pre>
-                        <button type="button" id="btn-copy-env-retail" class="btn-cream btn-compact">📋 COPY RETAIL PRESET</button>
+                    <div class="tier-box pocket-tier" style="background: #ffffff; box-shadow: inset 0 1.5px 0 #ffffff, 0 5px 0 #05224d;">
+                        <div>
+                            <span class="pill-badge pill-green">PATH 2 • $0 STARTER</span>
+                            <div class="tier-title" style="color: #05224d; font-size: 14px;">Free-Tier Cloud VM</div>
+                            <p class="prose" style="font-size: 12px;">
+                                Google Cloud <span class="inline-code">e2-micro</span> VM + free Cloudflare Tunnel using <span class="inline-code">api.nahkahmotors.com</span> + <span class="inline-code">mempool.space</span> cross-check.
+                            </p>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="step-list" style="margin-bottom: 13px;">
+                    <div class="step-item">
+                        <span class="step-num">1</span><strong>Offline Cold Wallet:</strong> Create a Pure Cold Wallet (<span class="inline-code">bc1p...</span>) in Airplane Mode at <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer" style="color: #0b4594; font-weight: 700;" class="nowrap">nahkahmotors.com ↗</a> and keep the 12 seed words on paper.
+                    </div>
+                    <div class="step-item">
+                        <span class="step-num">2</span><strong>Clone &amp; Run --setup:</strong> Clone <span class="inline-code code-wrap">github.com/geminibrc9999/nah-core</span>, run <span class="inline-code">nah_back_pocket.py --setup</span>, copy your 64-character <span class="inline-code">nah_station.key</span> offline once, and paste either tuning preset below if customizing zaps or fees.
+                    </div>
+                    <div class="step-item">
+                        <span class="step-num">3</span><strong>Tunnel, Fund &amp; Run --doctor:</strong> Route Cloudflare Tunnel to <span class="inline-code">127.0.0.1:8090</span>, send <span class="inline-code">75,000–100,000</span> plain <span class="inline-code">sats</span> (in 1 transaction) + working <span class="inline-code">nah</span> (in a 2nd transaction) to your Hot Vault, and run <span class="inline-code">--doctor</span> until it prints <strong>READY FOR PAYMENTS</strong>.
+                    </div>
+                </div>
+
+                <div class="card-cream">
+                    <div class="sub-heading">🤖 ONE-TAP AI SETUP &amp; AUDIT ASSISTANT PROMPT</div>
+                    <p class="prose" style="font-size: 12px;">
+                        Paste this prompt into an AI coding assistant to audit the Python source or get guided step-by-step through setup:
+                    </p>
+                    <div id="llm-copilot-prompt" class="llm-prompt-box">Read the nah-core repository at https://github.com/geminibrc9999/nah-core (README.md plus all 7 pure-stdlib Python files). First, summarize in plain English how 1-for-1 Proof-of-Reserves, keyless STATION_COLD_ADDRESS counter checkout, and Pocket-to-Pocket community zaps work. Then ask me (1) whether I am setting up a Retail Counter Register or a 1-nah Community Zap Hub, and (2) whether I am using Path 1 (own Linux/Umbrel hardware with pruned Bitcoin Core) or Path 2 (Google Cloud e2-micro VM + Cloudflare Tunnel). Guide me one command at a time—including exact live tuning settings in nah_station.env—until `--doctor` prints READY FOR PAYMENTS.</div>
+                    <div class="cta-grid-2">
+                        <button type="button" id="btn-copy-llm-prompt" class="btn-primary">
+                            📋 COPY SETUP &amp; AUDIT PROMPT
+                        </button>
+                        <a href="https://github.com/geminibrc9999/nah-core/blob/main/README.md" target="_blank" rel="noopener noreferrer" class="btn-dark">
+                            📖 FULL GITHUB README ↗
+                        </a>
                     </div>
                 </div>
             </div>
-        </section>
+
+            <!-- PART 3: DETAILED LIVE TUNING FOR COMMUNITY ZAP HUBS & RETAIL SHOPS -->
+            <div class="terminal-card">
+                <h2 class="section-heading">⚡ Tune <span class="inline-code">nah_station.env</span> for Community Zaps or Retail</h2>
+                <p class="prose" style="font-size: 12.5px;">
+                    <strong>Genesis Station #1</strong> (<span class="inline-code">station.nahkahmotors.com</span>) keeps the conservative out-of-the-box defaults (<span class="inline-code">100,000 nahs</span> to open a new Pocket, <span class="inline-code">100 nahs</span> minimum zap once open, <span class="inline-code">20</span> small zaps/min). If you host your own Station for an online forum, podcast, or coffee shop, open <span class="inline-code code-wrap">/opt/nah-core/nah_station.env</span> and update the settings below—your running Station applies saved edits automatically within <strong>20 seconds with no restart</strong>:
+                </p>
+
+                <div class="env-spec-stack" style="margin-bottom: 13px;">
+                    <div class="env-spec-item">
+                        <div class="env-spec-top">
+                            <span class="inline-code code-wrap">MIN_POCKET_BALANCE_NAH</span>
+                            <span class="env-val-badges">Default: <strong>100000</strong> &rarr; Zap Hub: <span class="env-val-hub">1</span></span>
+                        </div>
+                        <p class="env-spec-desc">
+                            Minimum <span class="inline-code">nah</span> required to open a brand-new <span class="inline-code">0</span>-balance Pocket (and minimum remaining balance unless emptying to <span class="inline-code">0</span>). Setting <span class="inline-code">1</span> lets a newcomer with <span class="inline-code">0 nahs</span> receive a <span class="inline-code">1-nah</span> first welcome zap right away.
+                        </p>
+                    </div>
+
+                    <div class="env-spec-item">
+                        <div class="env-spec-top">
+                            <span class="inline-code code-wrap">MIN_TRANSFER_NAH</span>
+                            <span class="env-val-badges">Default: <strong>100</strong> &rarr; Zap Hub: <span class="env-val-hub">1</span></span>
+                        </div>
+                        <p class="env-spec-desc">
+                            Smallest local Pocket-to-Pocket zap or counter QR payment allowed. Setting <span class="inline-code">1</span> enables single-<span class="inline-code">nah</span> zaps and multi-way reward splits.
+                        </p>
+                    </div>
+
+                    <div class="env-spec-item">
+                        <div class="env-spec-top">
+                            <span class="inline-code code-wrap">SEND_FEE_PPM</span>
+                            <span class="env-val-badges">Default: <strong>1</strong> &rarr; Zap Hub: <span class="env-val-hub">0</span></span>
+                        </div>
+                        <p class="env-spec-desc">
+                            Local zap fee per <span class="inline-code">1,000,000 nahs</span> (<span class="inline-code">1</span> charges <span class="inline-code">0.0001%</span>, rounded up to at least <span class="inline-code">1 nah</span>; <span class="inline-code">0</span> makes local zaps and counter checkouts completely free).
+                        </p>
+                    </div>
+
+                    <div class="env-spec-item">
+                        <div class="env-spec-top">
+                            <span class="inline-code code-wrap">POCKET_MICRO_TX_LIMIT_PER_MIN</span>
+                            <span class="env-val-badges">Default: <strong>20</strong> &rarr; Zap Hub: <span class="env-val-hub">600</span></span>
+                        </div>
+                        <p class="env-spec-desc">
+                            Per-wallet speed limit (zaps/minute) for small zaps below <span class="inline-code">POCKET_MICRO_TX_THRESHOLD_NAH</span> (<span class="inline-code">10000</span>). Raise up to <span class="inline-code">10000</span>/min for rapid-fire forum thread zapping.
+                        </p>
+                    </div>
+
+                    <div class="env-spec-item">
+                        <div class="env-spec-top">
+                            <span class="inline-code code-wrap">WALLET_TX_LIMIT_PER_MIN</span>
+                            <span class="env-val-badges">Default: <strong>60</strong> &rarr; Zap Hub: <span class="env-val-hub">1200</span></span>
+                        </div>
+                        <p class="env-spec-desc">
+                            Overall transfers/minute per wallet (also scales per-IP request limits automatically so busy community threads do not hit rate limits).
+                        </p>
+                    </div>
+
+                    <div class="env-spec-item">
+                        <div class="env-spec-top">
+                            <span class="inline-code code-wrap">MAX_ACTIVE_POCKETS</span>
+                            <span class="env-val-badges">Default: <strong>100000</strong> &rarr; Zap Hub: <span class="env-val-hub">500000</span></span>
+                        </div>
+                        <p class="env-spec-desc">
+                            Maximum simultaneous open Pockets on your Station (up to <span class="inline-code">50,000,000</span>). Keep plenty of headroom—above 80% capacity, the new-Pocket opening minimum doubles automatically to block spam.
+                        </p>
+                    </div>
+
+                    <div class="env-spec-item">
+                        <div class="env-spec-top">
+                            <span class="inline-code code-wrap">MIN_L1_WITHDRAW_NAH</span> &amp; <span class="inline-code code-wrap">L1_EXIT_FEE_SATS</span>
+                            <span class="env-val-badges">Default: <strong>100000</strong> / <strong>330</strong></span>
+                        </div>
+                        <p class="env-spec-desc">
+                            Minimum <span class="inline-code">nah</span> to withdraw onto the Bitcoin timechain (full-Pocket withdrawals to your own address below that minimum also work when paying the fee in <span class="inline-code">sats</span>), plus the <span class="inline-code">sats</span> exit fee (<span class="inline-code">0</span> or <span class="inline-code">330..50000</span>) added to your Vault's fee reserve.
+                        </p>
+                    </div>
+
+                    <div class="env-spec-item">
+                        <div class="env-spec-top">
+                            <span class="inline-code code-wrap">SPONSORED_NAH_PER_KSAT</span>
+                            <span class="env-val-badges">Default: <strong>0 (off)</strong> &rarr; Optional</span>
+                        </div>
+                        <p class="env-spec-desc">
+                            Leave at <span class="inline-code">0</span> so timechain withdrawals pay network fees in the user's own <span class="inline-code">sats</span> (protecting your Vault's <span class="inline-code">sats</span>), or set a price in <span class="inline-code">nahs</span> per <span class="inline-code">1,000 sats</span> (e.g. <span class="inline-code">1000000</span>) to offer optional <span class="inline-code">nah</span>-paid withdrawals when Bitcoin fee rates are at or below <span class="inline-code">SPONSORED_MAX_FEERATE</span> (<span class="inline-code">25.0</span> sats/vB).
+                        </p>
+                    </div>
+                </div>
+
+                <!-- 1-TAP COPYABLE LIVE TUNING PRESETS -->
+                <div class="card-cream">
+                    <div class="sub-heading">📋 1-TAP PRESET A: 1-nah COMMUNITY ZAP HUB</div>
+                    <p class="prose" style="font-size:12px;">
+                        Edit <span class="inline-code code-wrap">sudo -H -u nahop nano /opt/nah-core/nah_station.env</span>, update these lines, save, and wait 20 seconds (check live with <span class="inline-code">--status</span>):
+                    </p>
+                    <div id="env-preset-community" class="llm-prompt-box">SEND_FEE_PPM=0
+MIN_TRANSFER_NAH=1
+MIN_POCKET_BALANCE_NAH=1
+MIN_L1_WITHDRAW_NAH=100000
+L1_EXIT_FEE_SATS=330
+POCKET_MICRO_TX_THRESHOLD_NAH=10000
+POCKET_MICRO_TX_LIMIT_PER_MIN=600
+WALLET_TX_LIMIT_PER_MIN=1200
+MAX_ACTIVE_POCKETS=500000
+MAX_TRANSFERS_RING_BUFFER=500000</div>
+                    <button type="button" id="btn-copy-env-community" class="btn-zap">
+                        ⚡ COPY COMMUNITY ZAP HUB PRESET
+                    </button>
+                </div>
+
+                <div class="card-cream">
+                    <div class="sub-heading">📋 1-TAP PRESET B: FREE-TAP RETAIL SHOP COUNTER</div>
+                    <div id="env-preset-retail" class="llm-prompt-box">SEND_FEE_PPM=0
+MIN_TRANSFER_NAH=100
+MIN_POCKET_BALANCE_NAH=100000
+MIN_L1_WITHDRAW_NAH=100000
+L1_EXIT_FEE_SATS=330
+COLD_SWEEP_MAX_FEERATE=5.0</div>
+                    <button type="button" id="btn-copy-env-retail" class="btn-cream">
+                        🏪 COPY RETAIL COUNTER PRESET
+                    </button>
+                </div>
+            </div>
+
+            <!-- PART 4: TABLET & PHONE COUNTER SETUP GUIDE -->
+            <div class="terminal-card">
+                <h2 class="section-heading">📱 Tablet &amp; Phone Counter Setup</h2>
+                <div class="step-list">
+                    <div class="step-item">
+                        <span class="step-num">POS 1</span><strong>Pin to Home Screen:</strong> Open <strong>pay.nahkahmotors.com</strong> on your shop tablet or phone, tap <strong>🏪 MERCHANT</strong>, and select <strong>Add to Home Screen</strong>.
+                    </div>
+                    <div class="step-item">
+                        <span class="step-num">POS 2</span><strong>Check Your Cold Wallet Address:</strong> Paste your Station URL at the top of this tab and tap <strong>LOAD POS</strong>. Match the highlighted <strong>first 6 and last 6 characters</strong> of your Cold Wallet address against your paper backup.
+                    </div>
+                    <div class="step-item">
+                        <span class="step-num">POS 3</span><strong>Ring Up Sales or Print a Static QR:</strong> Tap <strong>🧾 SHOW PAYMENT QR</strong> for an exact bill (or <strong>🪧 STATIC COUNTER QR</strong> where buyers enter the amount). Phone cameras can scan <strong>🌐 PHONE CAMERA QR</strong> straight from the lock screen. Local Pocket taps flash green <strong>PAID</strong> with a <span class="inline-code">#XXXX</span> Receipt Code; direct Bitcoin timechain payments show an amber pending notice and turn green once confirmed in a block.
+                    </div>
+                    <div class="step-item">
+                        <span class="step-num">POS 4</span><strong>Automatic Cold Sweeps:</strong> Local Pocket sales convert customer Pocket balances into shop surplus, which your Station sweeps onto the Bitcoin timechain to your offline Cold Wallet automatically when network fees are low.
+                    </div>
+                </div>
+            </div>
+
+        </div>
 
         <!-- FOOTER -->
-        <footer class="pay-footer no-print">
-            <div class="footer-links">
-                <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer">Cold / Cool Wallet ↗</a>
-                <span>•</span>
-                <a href="https://github.com/geminibrc9999/nah-core" target="_blank" rel="noopener noreferrer">nah_back v8.0 ↗</a>
-                <span>•</span>
-                <a href="https://github.com/geminibrc9999/nah-pay" target="_blank" rel="noopener noreferrer">nah-pay Source ↗</a>
-                <span>•</span>
-                <a href="https://station.nahkahmotors.com/station/v1/info" target="_blank" rel="noopener noreferrer">Genesis Station #1 ↗</a>
-            </div>
-            <div class="footer-meta">
-                Client-Side BIP-86 / BIP-340 Taproot Enclave • Live 2-Source Bitcoin Timechain PoR
-            </div>
-        </footer>
+        <div class="footer-bar">
+            <span class="nowrap">NAH•SOVEREIGN•DIAMOND</span> • <span class="nowrap">0 DECIMALS</span> • <span class="nowrap">0% INFLATION</span><br>
+            <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer">Cold Wallet &amp; Audit Hub</a> •
+            <a href="https://www.satflow.com/runes/NAH%E2%80%A2SOVEREIGN%E2%80%A2DIAMOND" target="_blank" rel="noopener noreferrer">Satflow</a> •
+            <a href="https://unisat.io/market/v2/runes/NAH%E2%80%A2SOVEREIGN%E2%80%A2DIAMOND" target="_blank" rel="noopener noreferrer">UniSat</a> •
+            <a href="https://github.com/geminibrc9999/nah-pay" target="_blank" rel="noopener noreferrer">nah-pay GitHub</a> •
+            <a href="https://github.com/geminibrc9999/nah-core" target="_blank" rel="noopener noreferrer">nah_back v8.0</a> •
+            <a href="https://station.nahkahmotors.com/station/v1/info" target="_blank" rel="noopener noreferrer">Genesis Station #1</a>
+        </div>
 
     </div>
 
-    <!-- STRICT 1-WAY ACYCLIC MODULE LOAD ORDER (v3.8) -->
-    <script src="nah-pay-keys.js?v=38"></script>
-    <script src="nah-pay-core.js?v=38"></script>
-    <script src="nah-pay-pocket.js?v=38"></script>
-    <script src="nah-pay-app.js?v=38"></script>
+    <script src="nah-pay-keys.js?v=38" defer></script>
+    <script src="nah-pay-core.js?v=38" defer></script>
+    <script src="nah-pay-pocket.js?v=38" defer></script>
+    <script src="nah-pay-app.js?v=38" defer></script>
 </body>
 </html>
