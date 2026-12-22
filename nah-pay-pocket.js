@@ -1,5 +1,5 @@
 // ============================================================================
-// NAH-PAY-POCKET.JS (v2.9): LAYER 2 UI/QR TOOLKIT, STATION VERIFIER & POCKET
+// NAH-PAY-POCKET.JS (v3.0): LAYER 2 UI/QR TOOLKIT, STATION VERIFIER & POCKET
 // Design Philosophy: Pure Whole-Number nah • Fail-Closed PoR • Strict 1-Way DAG
 // Load Order: nah-pay-core.js (Layer 1) -> nah-pay-pocket.js (Layer 2) -> nah-pay-app.js (Layer 3)
 // ============================================================================
@@ -18,6 +18,7 @@
 
     const EVT_TEARDOWN_DRAWERS = "nah:teardown-drawers";
     const EVT_UNLOCK_DEEPLINK = "nah:unlock-deeplink";
+    const EVT_WITHDRAW_LOCK_CLEARED = "nah:withdraw-lock-cleared";
 
     const MAX_SAVED_SHOPS = 5;
     const MAX_SAVED_ZAP_PEERS = 24;
@@ -46,6 +47,8 @@
     let walletStateSnap = null;
     let lastPorCheck = null;
     let pendingDeepLinkUri = "";
+    let lastPocketSyncAt = 0;
+    let pocketActionBusyCount = 0;
 
     // Community Zap Board Cache
     let zapBoardSeq = 0;
@@ -746,14 +749,11 @@
         if (!raw) throw new Error("Paste a friend's #nah: zap link or bc1p address first.");
 
         const parsed = C.tryParseNahInput(raw, activePocketStationUrl, true);
+        const addrErr = C.explainInvalidRecipientAddress(parsed.rawAddress || parsed.address, pocketStationInfo);
+        if (addrErr) throw new Error(addrErr);
         const cleanAddr = parsed.address;
         const memoFallbackHandle = (parsed.decoded && parsed.decoded.memo) || "";
 
-        if (!C.isValidP2trAddress(cleanAddr)) {
-            throw new Error("Peer address must be a valid bc1p Taproot address or #nah: zap link.");
-        }
-        const forbidden = C.getForbiddenRecipientReason(cleanAddr, pocketStationInfo);
-        if (forbidden) throw new Error(forbidden);
         if (unlockedAccount && cleanAddr === unlockedAccount.address) {
             throw new Error("That is your own Pocket bc1p address — paste another member's address.");
         }
@@ -875,21 +875,26 @@
         if (!accAddr || !pubHex) {
             throw new Error("Pocket wallet or Station connection is not ready.");
         }
-        const auth = await C.buildSignedStationAuth({
-            stationPubkeyHex: pubHex,
-            action,
-            parts,
-            serverTimeOffsetSec: pocketServerOffsetSec,
-            expectedAddress: accAddr
-        });
-        if (stationUrl !== activePocketStationUrl || !isUnlockedFor(accAddr)) {
-            throw new Error("Pocket session or Station changed before submission — review and confirm again.");
+        pocketActionBusyCount++;
+        try {
+            const auth = await C.buildSignedStationAuth({
+                stationPubkeyHex: pubHex,
+                action,
+                parts,
+                serverTimeOffsetSec: pocketServerOffsetSec,
+                expectedAddress: accAddr
+            });
+            if (stationUrl !== activePocketStationUrl || !isUnlockedFor(accAddr)) {
+                throw new Error("Pocket session or Station changed before submission — review and confirm again.");
+            }
+            const resp = await postStationJson(stationUrl, path, { ...payload, ...auth });
+            if (stationUrl === activePocketStationUrl && isUnlockedFor(accAddr)) {
+                applyImmediatePocketSync(resp);
+            }
+            return resp;
+        } finally {
+            pocketActionBusyCount = Math.max(0, pocketActionBusyCount - 1);
         }
-        const resp = await postStationJson(stationUrl, path, { ...payload, ...auth });
-        if (stationUrl === activePocketStationUrl && isUnlockedFor(accAddr)) {
-            applyImmediatePocketSync(resp);
-        }
-        return resp;
     }
 
     async function getVerifiedVaultStatus(vaultAddress, requiredLiabilitiesBig, forceRefresh = false) {
@@ -1274,6 +1279,7 @@
     function resetPocketDisplayForStationSwitch() {
         walletStateSnap = null;
         lastPorCheck = null;
+        lastPocketSyncAt = 0;
         zapBoardCache = { stationUrl: "", coldAddr: "", ts: 0, peers: [] };
         const balEl = byId("pocket-nah-bal");
         const subEl = byId("pocket-bounds-sub");
@@ -1737,6 +1743,7 @@
         }
         pocketSyncSeq++;
         zapBoardSeq++;
+        lastPocketSyncAt = 0;
         emitPocketEvent(EVT_TEARDOWN_DRAWERS);
         core().lockSessionRamKey();
         if (isStatelessSession) {
@@ -1758,6 +1765,7 @@
         }
         pocketSyncSeq++;
         zapBoardSeq++;
+        lastPocketSyncAt = 0;
         emitPocketEvent(EVT_TEARDOWN_DRAWERS);
         core().wipeStoredVaultAndSession();
         clearBrowserStationPrefs();
@@ -1808,7 +1816,7 @@
     }
 
     async function refreshPocketState(forceVaultRefresh = false) {
-        if (!unlockedAccount || !navigator.onLine) return;
+        if (!unlockedAccount || !navigator.onLine) return false;
         const C = core();
         const addr = unlockedAccount.address;
         const stUrl = activePocketStationUrl;
@@ -1820,7 +1828,7 @@
                 fetchStationJson(stUrl, "/station/v1/info"),
                 fetchStationJson(stUrl, `/station/v1/state/${encodeURIComponent(addr)}`)
             ]);
-            if (mySeq !== pocketSyncSeq || !isUnlockedFor(addr) || stUrl !== activePocketStationUrl) return;
+            if (mySeq !== pocketSyncSeq || !isUnlockedFor(addr) || stUrl !== activePocketStationUrl) return false;
 
             const urlBind = C.inspectStationUrlBinding(stUrl, info.public_url);
             const balBig = C.parseNonNegBigInt(st.pocket_sync && st.pocket_sync.pocket_nahs, C.MAX_NAH_SUPPLY) ?? 0n;
@@ -1907,7 +1915,7 @@
             const reqLiabBig = infoLiabBig > leafLiabBig ? infoLiabBig : leafLiabBig;
             const vaultStatus = await getVerifiedVaultStatus(info.vault_address, reqLiabBig, forceVaultRefresh);
 
-            if (mySeq !== pocketSyncSeq || !isUnlockedFor(addr) || stUrl !== activePocketStationUrl) return;
+            if (mySeq !== pocketSyncSeq || !isUnlockedFor(addr) || stUrl !== activePocketStationUrl) return false;
 
             pocketStationInfo = info;
             pocketInfoPorCheck = infoPorCheck;
@@ -1916,6 +1924,7 @@
             walletStateSnap = st;
             lastPorCheck = leafPorCheck;
             pocketServerOffsetSec = computeClockOffset(st.server_unix_time);
+            lastPocketSyncAt = Date.now();
 
             const health = evaluateStationReserveHealth({
                 stationUrl: stUrl,
@@ -1946,10 +1955,12 @@
             await renderVerifiedTransferHistory(st.recent_transfers || [], info.station_pubkey_hex || st.station_pubkey_hex, addr);
             renderCommunityZapCircle();
             refreshZapBoard(forceVaultRefresh).catch(() => {});
+            return true;
         } catch (err) {
             if (mySeq === pocketSyncSeq && isUnlockedFor(addr)) {
                 showPocketNotice("⚠️ Sync error: " + esc(err.message || "Could not load Pocket state"), true);
             }
+            return false;
         }
     }
 
@@ -2064,6 +2075,7 @@
                 payload: { withdrawal_id: wid }
             });
             await refreshPocketState(false);
+            emitPocketEvent(EVT_WITHDRAW_LOCK_CLEARED, { withdrawalId: wid });
             return true;
         } catch (err) {
             showPocketNotice("⚠️ " + esc(err.message || "Could not cancel withdrawal"), true);
@@ -2363,6 +2375,7 @@
         HIGH_MINER_FEE_WARN_SATS,
         EVT_TEARDOWN_DRAWERS,
         EVT_UNLOCK_DEEPLINK,
+        EVT_WITHDRAW_LOCK_CLEARED,
         byId,
         esc,
         bindEnterKey,
@@ -2425,6 +2438,8 @@
         renderSavedShopsBar,
         findSavedPeerHandle,
         isUnlockedFor,
+        isPocketActionBusy: () => pocketActionBusyCount > 0,
+        getLastPocketSyncAt: () => lastPocketSyncAt,
         getActivePocketStationUrl: () => activePocketStationUrl,
         setActivePocketStationUrl: (u) => { activePocketStationUrl = u; },
         getPocketStationInfo: () => pocketStationInfo,
