@@ -1,5 +1,5 @@
 /* ============================================================================
-   NAH-PAY.CSS (v3.5): 3D NEON SAPPHIRE, SIGNATURE ORANGE & ZAP-GOLD THEME
+   NAH-PAY.CSS (v3.6): 3D NEON SAPPHIRE, SIGNATURE ORANGE & ZAP-GOLD THEME
    Typography: IBM Plex Sans (UI) • IBM Plex Mono (Data) • Orbitron (Nameplate)
    ============================================================================ */
 
@@ -1406,6 +1406,13 @@ body {
 .bip39-suggest-btn:is(:active, .is-pressed) {
     transform: translateY(2px);
     box-shadow: 0 1px 0 var(--emerald-deep);
+}
+
+.bip39-suggest-btn.exact-match {
+    background: linear-gradient(180deg, #134e9e 0%, #071f46 100%);
+    color: var(--champagne);
+    border: 1.5px solid var(--nah-orange);
+    box-shadow: 0 3px 0 #030a18;
 }
 
 .bip39-suggest-btn.single-match {
