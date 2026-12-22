@@ -11,7 +11,7 @@
     <meta name="description" content="nah pay — Instant counter checkout, community zaps, and keyless Merchant Register with 1-for-1 reserve proofs verified live on the Bitcoin timechain for NAH•SOVEREIGN•DIAMOND.">
     <title>NAH PAY 💎 — Instant Counter Checkout &amp; Community Zaps on Bitcoin</title>
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23060e20' stroke='%2300f0ff' stroke-width='4'/%3E%3Cpolygon points='32,10 52,26 32,54 12,26' fill='%2300f0ff'/%3E%3Cpolygon points='32,10 52,26 32,26' fill='%237df9ff'/%3E%3Cpolygon points='12,26 32,26 32,54' fill='%230b4594'/%3E%3C/svg%3E">
-    <link rel="stylesheet" href="nah-pay.css?v=33">
+    <link rel="stylesheet" href="nah-pay.css?v=34">
 </head>
 <body>
     <div class="mainframe">
@@ -446,7 +446,7 @@
                         </button>
                     </div>
                     <div id="pocket-saved-shops" class="saved-shops-bar" style="display: none;"></div>
-                    <div id="pocket-station-metrics" class="telemetry-grid">
+                    <div class="telemetry-grid">
                         <div class="telemetry-tile">
                             <div class="telemetry-label">Station Bitcoin Vault</div>
                             <div id="st-metric-vault" class="telemetry-val">...</div>
@@ -547,14 +547,14 @@
                         <div id="pay-import-pwd-meter" style="font-size: 11px; font-weight: 700; min-height: 15px; margin-bottom: 8px;"></div>
 
                         <label class="storage-choice-card">
-                            <input type="radio" name="pay-storage-mode" id="pay-mode-save" value="save" checked style="margin-top: 2px; accent-color: #0b4594;">
+                            <input type="radio" name="pay-storage-mode" id="pay-mode-save" value="save" checked>
                             <div>
                                 <strong style="color: #05224d;">🔒 My Personal Phone / Computer (Recommended — Normal Safari Tab):</strong><br>
                                 <span style="color: #475569;">Saves your encrypted Pocket vault in this browser with 600,000-round AES-256-GCM (auto-wipes after 5 wrong password tries; avoid Private Safari tabs).</span>
                             </div>
                         </label>
                         <label class="storage-choice-card" style="margin-bottom: 11px;">
-                            <input type="radio" name="pay-storage-mode" id="pay-mode-ram" value="ram" style="margin-top: 2px; accent-color: #e11d48;">
+                            <input type="radio" name="pay-storage-mode" id="pay-mode-ram" value="ram">
                             <div>
                                 <strong style="color: #be123c;">🔥 One-Time RAM Session (Shared Device):</strong><br>
                                 <span style="color: #475569;">Wipes from memory when you lock or close this tab.</span>
@@ -615,7 +615,7 @@
                     <div id="pocket-pending-box" class="card-cream" style="display: none;"></div>
 
                     <!-- COMMUNITY ZAP HUB: ZAP CIRCLE + ACTIVE STATION POCKETS -->
-                    <div id="pocket-community-card" class="card-cream">
+                    <div class="card-cream">
                         <div class="flex-between" style="margin-bottom:8px;">
                             <span class="sub-heading" style="margin:0;">⚡ COMMUNITY ZAP HUB</span>
                             <button type="button" id="btn-board-checkin" class="zap-inline-btn" title="Send the minimum tap to this Station's register feed so members on this Station can discover and zap your bc1p address">
@@ -948,8 +948,9 @@ COLD_SWEEP_MAX_FEERATE=5.0</div>
 
     </div>
 
-    <script src="nah-pay-core.js?v=33" defer></script>
-    <script src="nah-pay-pocket.js?v=33" defer></script>
-    <script src="nah-pay-app.js?v=33" defer></script>
+    <script src="nah-pay-keys.js?v=34" defer></script>
+    <script src="nah-pay-core.js?v=34" defer></script>
+    <script src="nah-pay-pocket.js?v=34" defer></script>
+    <script src="nah-pay-app.js?v=34" defer></script>
 </body>
 </html>
