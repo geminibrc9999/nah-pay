@@ -1,5 +1,5 @@
 // ============================================================================
-// NAH-PAY-POCKET.JS (v3.1): LAYER 2 UI/QR TOOLKIT, STATION VERIFIER & POCKET
+// NAH-PAY-POCKET.JS (v3.2): LAYER 2 UI/QR TOOLKIT, STATION VERIFIER & POCKET
 // Design Philosophy: Pure Whole-Number nah • Fail-Closed PoR • Strict 1-Way DAG
 // Load Order: nah-pay-core.js (Layer 1) -> nah-pay-pocket.js (Layer 2) -> nah-pay-app.js (Layer 3)
 // ============================================================================
@@ -247,31 +247,46 @@
         }
     }
 
+    // Complete ISO/IEC 18004 4-Rule Mask Penalty Evaluator (Runs, 2x2 Blocks, 1:1:3:1:1 Finder Patterns, Dark Ratio)
     function qrPenaltyScore(grid, size) {
         let score = 0;
         for (let r = 0; r < size; r++) {
-            let runColor = grid[r][0], runLen = 1;
+            let runColor = grid[r][0] ? 1 : 0;
+            let runLen = 1;
+            let rowBits = runColor;
             for (let c = 1; c < size; c++) {
-                if (grid[r][c] === runColor) {
+                const bit = grid[r][c] ? 1 : 0;
+                if (bit === runColor) {
                     runLen++;
                     if (runLen === 5) score += 3;
                     else if (runLen > 5) score += 1;
                 } else {
-                    runColor = grid[r][c];
+                    runColor = bit;
                     runLen = 1;
+                }
+                rowBits = ((rowBits << 1) & 0x7ff) | bit;
+                if (c >= 10 && (rowBits === 0x5d0 || rowBits === 0x05d)) {
+                    score += 40;
                 }
             }
         }
         for (let c = 0; c < size; c++) {
-            let runColor = grid[0][c], runLen = 1;
+            let runColor = grid[0][c] ? 1 : 0;
+            let runLen = 1;
+            let colBits = runColor;
             for (let r = 1; r < size; r++) {
-                if (grid[r][c] === runColor) {
+                const bit = grid[r][c] ? 1 : 0;
+                if (bit === runColor) {
                     runLen++;
                     if (runLen === 5) score += 3;
                     else if (runLen > 5) score += 1;
                 } else {
-                    runColor = grid[r][c];
+                    runColor = bit;
                     runLen = 1;
+                }
+                colBits = ((colBits << 1) & 0x7ff) | bit;
+                if (r >= 10 && (colBits === 0x5d0 || colBits === 0x05d)) {
+                    score += 40;
                 }
             }
         }
@@ -1100,13 +1115,28 @@
             showPocketNotice("✈️ <strong>Offline / Airplane Mode:</strong> Connect to Wi-Fi or 5G to sync with the Station.", true);
             return false;
         }
+        let attemptedStateSync = false;
         if (!pocketStationInfo) {
             showPocketNotice("⏳ Connecting to Station &amp; checking Bitcoin timechain Vault reserves...");
+            attemptedStateSync = Boolean(unlockedAccount);
             const ok = await connectPocketStation(activePocketStationUrl, false, false);
             if (!ok) return false;
-            hidePocketNotice();
-        } else if (unlockedAccount && !walletStateSnap) {
-            await refreshPocketState(false);
+            if (!unlockedAccount || (walletStateSnap && !isColdRegisterUnlocked())) {
+                hidePocketNotice();
+            }
+        }
+        if (unlockedAccount && !walletStateSnap) {
+            if (!attemptedStateSync) {
+                await refreshPocketState(false);
+            }
+            if (!walletStateSnap) {
+                emitPocketEvent(EVT_TEARDOWN_DRAWERS);
+                const msgBox = byId("pocket-status-msg");
+                if (!msgBox || msgBox.style.display === "none" || !msgBox.classList.contains("notice-error")) {
+                    showPocketNotice("⚠️ Could not sync your Pocket state on this Station — tap <strong>↻ SYNC</strong> and try again.", true);
+                }
+                return false;
+            }
         }
 
         if ((mode === "deposit" || mode === "send" || mode === "withdraw") && isColdRegisterUnlocked()) {
@@ -1307,14 +1337,14 @@
         );
     }
 
-    function resetPocketDisplayForStationSwitch() {
+    function resetUnlockedPocketDom({ isOffline = false, clearBoardCache = false } = {}) {
         walletStateSnap = null;
         lastPorCheck = null;
         lastPocketSyncAt = 0;
-        zapBoardCache = { stationUrl: "", coldAddr: "", ts: 0, peers: [] };
-        if (!pendingDeepLinkUri) {
-            hidePocketNotice();
+        if (clearBoardCache) {
+            zapBoardCache = { stationUrl: "", coldAddr: "", ts: 0, peers: [] };
         }
+        const addrEl = byId("pocket-addr-display");
         const balEl = byId("pocket-nah-bal");
         const subEl = byId("pocket-bounds-sub");
         const porBadge = byId("pocket-por-badge");
@@ -1322,17 +1352,43 @@
         const pendBox = byId("pocket-pending-box");
         const histEl = byId("pocket-history-list");
         const boardEl = byId("pocket-zap-board-list");
+        const circleEl = byId("pocket-zap-circle-list");
 
-        if (balEl) balEl.textContent = "SYNCING...";
-        if (subEl) subEl.textContent = "Syncing Pocket state on this Station...";
+        if (!unlockedAccount && addrEl) addrEl.textContent = "...";
+        if (balEl) balEl.textContent = isOffline ? "✈️ OFFLINE" : "SYNCING...";
+        if (subEl) {
+            subEl.textContent = isOffline
+                ? "Turn OFF Airplane Mode to sync balance & verify Bitcoin Vault proof"
+                : "Syncing Pocket state on this Station...";
+        }
         if (porBadge) {
             porBadge.className = "pill-badge pill-amber";
-            porBadge.textContent = "🛡️ BITCOIN VAULT PROOF: VERIFYING...";
+            porBadge.textContent = isOffline
+                ? "✈️ OFFLINE • CONNECT TO VERIFY"
+                : "🛡️ BITCOIN VAULT PROOF: VERIFYING...";
         }
         if (porBox) { porBox.style.display = "none"; porBox.innerHTML = ""; }
         if (pendBox) { pendBox.style.display = "none"; pendBox.innerHTML = ""; }
-        if (histEl) histEl.innerHTML = "Syncing verified receipts...";
-        if (boardEl) boardEl.innerHTML = "Loading verified Station check-ins...";
+        if (histEl) {
+            histEl.innerHTML = isOffline
+                ? "Connect to Wi-Fi or 5G to load verified receipts."
+                : "Syncing verified receipts...";
+        }
+        if (boardEl && (clearBoardCache || isOffline || !unlockedAccount)) {
+            boardEl.innerHTML = isOffline
+                ? "Connect to Wi-Fi or 5G to load Station check-ins."
+                : "Loading verified Station check-ins...";
+        }
+        if (!unlockedAccount && circleEl) {
+            circleEl.innerHTML = "Peers you zap or save appear here for 1-tap zapping.";
+        }
+    }
+
+    function resetPocketDisplayForStationSwitch() {
+        if (!pendingDeepLinkUri) {
+            hidePocketNotice();
+        }
+        resetUnlockedPocketDom({ isOffline: !navigator.onLine, clearBoardCache: true });
     }
 
     function applyStationHudUI(info, porRes, vaultStatus, urlBind) {
@@ -1437,7 +1493,7 @@
 
             applyStationHudUI(bundle.info, bundle.porRes, bundle.vaultStatus, bundle.urlBind);
 
-            if (unlockedAccount && C.isSessionUnlocked()) {
+            if (unlockedAccount && C.isSessionUnlocked() && (isStationSwitch || forceVaultRefresh || !walletStateSnap)) {
                 await refreshPocketState(false);
             } else if (pendingDeepLinkUri) {
                 renderPendingDeepLinkNotice();
@@ -1777,7 +1833,6 @@
         }
         pocketSyncSeq++;
         zapBoardSeq++;
-        lastPocketSyncAt = 0;
         emitPocketEvent(EVT_TEARDOWN_DRAWERS);
         core().lockSessionRamKey();
         if (isStatelessSession) {
@@ -1785,8 +1840,7 @@
         }
         unlockedAccount = null;
         isStatelessSession = false;
-        walletStateSnap = null;
-        lastPorCheck = null;
+        resetUnlockedPocketDom({ isOffline: false, clearBoardCache: false });
         showPocketEntryOrUnlockScreen();
         if (isAuto) {
             showPocketNotice("🔒 Pocket locked automatically due to inactivity or screen lock.");
@@ -1799,14 +1853,12 @@
         }
         pocketSyncSeq++;
         zapBoardSeq++;
-        lastPocketSyncAt = 0;
         emitPocketEvent(EVT_TEARDOWN_DRAWERS);
         core().wipeStoredVaultAndSession();
         clearBrowserStationPrefs();
         unlockedAccount = null;
         isStatelessSession = false;
-        walletStateSnap = null;
-        lastPorCheck = null;
+        resetUnlockedPocketDom({ isOffline: false, clearBoardCache: true });
         showPocketEntryOrUnlockScreen();
     }
 
@@ -1816,6 +1868,9 @@
         hideAllPocketScreens();
         hidePocketNotice();
         C.refreshSessionTimeout(handleAutoSessionTimeout);
+
+        const onlineNow = navigator.onLine;
+        resetUnlockedPocketDom({ isOffline: !onlineNow, clearBoardCache: false });
 
         const panel = byId("pocket-vault-panel");
         if (panel) panel.style.display = "block";
@@ -1834,11 +1889,8 @@
 
         renderCommunityZapCircle();
 
-        if (navigator.onLine) {
+        if (onlineNow) {
             await refreshPocketState(false);
-        } else {
-            const balEl = byId("pocket-nah-bal");
-            if (balEl) balEl.textContent = "✈️ OFFLINE";
         }
 
         if (pendingDeepLinkUri && isUnlockedFor(unlockedAccount && unlockedAccount.address)) {
