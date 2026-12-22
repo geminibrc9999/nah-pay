@@ -1,5 +1,5 @@
 /* ============================================================================
-   NAH-PAY.CSS (v3.2): 3D NEON SAPPHIRE, SIGNATURE ORANGE & ZAP-GOLD THEME
+   NAH-PAY.CSS (v3.3): 3D NEON SAPPHIRE, SIGNATURE ORANGE & ZAP-GOLD THEME
    Typography: IBM Plex Sans (UI) • IBM Plex Mono (Data) • Orbitron (Nameplate)
    ============================================================================ */
 
@@ -1631,6 +1631,18 @@ body {
     font-weight: 700;
     cursor: pointer;
     white-space: nowrap;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    transition: background 0.12s ease, border-color 0.12s ease, transform 0.09s ease;
+}
+
+.zap-mini-btn:hover:not(:disabled) {
+    background: #dbeafe;
+    border-color: var(--cobalt-bright);
+}
+
+.zap-mini-btn:is(:active, .is-pressed):not(:disabled) {
+    transform: translateY(1px);
 }
 
 /* --- QR FORMAT TOGGLE & POS QR STAGE --- */
