@@ -1,5 +1,5 @@
 // ============================================================================
-// NAH-PAY-POCKET.JS (v3.7): LAYER 2 POCKET STATE, QR ENGINE, POR GATE & ZAP HUB
+// NAH-PAY-POCKET.JS (v3.8): LAYER 2 POCKET STATE, QR ENGINE, POR GATE & ZAP HUB
 // Design Philosophy: Pure Whole-Number nah • Verify On-Chain • Strict 1-Way DAG
 // Load Order: keys (1A) -> core (1B) -> nah-pay-pocket.js (2) -> app (3)
 // ============================================================================
@@ -19,6 +19,7 @@
 
     const HIGH_MINER_FEE_WARN_SATS = 5000;
     const VAULT_L1_CACHE_TTL_MS = 15000;
+    const VAULT_L1_NEG_CACHE_TTL_MS = 2500;
     const POS_VAULT_BG_TTL_MS = 30000;
     const ZAP_BOARD_CACHE_TTL_MS = 18000;
     const MAX_CLOCK_OFFSET_SEC = 600;
@@ -284,6 +285,18 @@
         return `<a href="${SATFLOW_NAH_URL}" target="_blank" rel="noopener noreferrer" style="color:#0b4594; font-weight:700; text-decoration:underline;">Satflow ↗</a> or <a href="${UNISAT_NAH_URL}" target="_blank" rel="noopener noreferrer" style="color:#0b4594; font-weight:700; text-decoration:underline;">UniSat ↗</a>`;
     }
 
+    function buildReceiptProofUrl(stationUrl, transferId) {
+        const C = core();
+        const cleanTid = String(transferId || "").trim().toLowerCase();
+        if (!/^[0-9a-f]{32}$/.test(cleanTid)) return "";
+        try {
+            const base = C.normalizeStationUrl(stationUrl || activePocketStationUrl, true);
+            return `${base}/station/v1/receipt/${cleanTid}`;
+        } catch (e) {
+            return "";
+        }
+    }
+
     function isTimechainRailPreference(prefRail) {
         const r = String(prefRail || "").trim().toUpperCase();
         return r === "POCKET_WITHDRAW" || r === "SPONSORED_WITHDRAW" || r === "WITHDRAW" || r === "L1";
@@ -391,7 +404,6 @@
             }
         }
 
-        // Reserve Format Info & Dark Module
         for (let i = 0; i <= 8; i++) {
             if (i !== 6) {
                 setFunc(i, 8, false);
@@ -402,7 +414,6 @@
         for (let i = 0; i < 7; i++) setFunc(size - 1 - i, 8, false);
         setFunc(size - 8, 8, true);
 
-        // Stamp Version Info if v >= 7
         if (ver >= 7) {
             let rem = ver;
             for (let i = 0; i < 12; i++) rem = (rem << 1) ^ ((rem >> 11) * 0x1f25);
@@ -533,7 +544,6 @@
             return null;
         };
 
-        // Prefer 15% ECC M up to V9 for crisp camera scans; scale up to V16 ECC L for long URIs
         chosen = tryLevel(QR_ECC_M_SPECS, 0, 9) || tryLevel(QR_ECC_L_SPECS, 1, 16);
         if (!chosen) {
             throw new Error("QR payload exceeds maximum QR capacity — shorten the optional note.");
@@ -763,12 +773,15 @@
 
         if (!forceRefresh && cached) {
             const ageMs = now - cached.fetchedAtMs;
-            const cachedEnough = !cached.status.reachable || cached.status.mempoolAdjustedNah >= reqBig;
-            if (ageMs < VAULT_L1_CACHE_TTL_MS && cachedEnough) {
+            const isReachable = Boolean(cached.status && cached.status.reachable);
+            const cachedEnough = !isReachable || cached.status.mempoolAdjustedNah >= reqBig;
+            const fgTtlMs = isReachable ? VAULT_L1_CACHE_TTL_MS : VAULT_L1_NEG_CACHE_TTL_MS;
+            if (ageMs < fgTtlMs && cachedEnough) {
                 return recomputeFromCached(cached.status);
             }
             if (allowStaleBackground && cachedEnough) {
-                if (!cached.bgInFlight && ageMs >= POS_VAULT_BG_TTL_MS) {
+                const bgRefreshDue = ageMs >= (isReachable ? POS_VAULT_BG_TTL_MS : VAULT_L1_NEG_CACHE_TTL_MS);
+                if (!cached.bgInFlight && bgRefreshDue) {
                     cached.bgInFlight = true;
                     C.verifyIndependentVaultL1Nah(cleanV, reqBig, reportedTip, false)
                         .then((fresh) => {
@@ -841,7 +854,7 @@
                 explorerOfflineOnly: false,
                 confirmedDeficit: false,
                 equivocation: false,
-                reason: "Live 1-for-1 Bitcoin Vault reserve proof verified"
+                reason: "Live 1-for-1 reserve proof verified"
             };
         }
         if (vaultStatus.confirmingCovers) {
@@ -905,7 +918,7 @@
         return { normUrl, info, urlBind, porRootCheck, seqCheck, vaultStatus, health };
     }
 
-    // Live Solvency & PoR Verifier for Tab 4 Merchant POS (0-ms RAM L1 cache on 2.2s counter polls)
+    // Live Solvency & PoR Verifier for Tab 4 Merchant POS (evaluates live stateSnap.por_proof + L1 Vault without stale LOAD POS flags)
     async function verifyPosStateProof({
         stationInfo,
         urlBind,
@@ -953,7 +966,7 @@
             { allowStaleBackground: Boolean(nonBlockingVaultRefresh) }
         );
         const health = evaluateStationReserveHealth({
-            info: stationInfo,
+            info: null,
             porRootCheck: leafCheck,
             seqCheck,
             vaultStatus
@@ -1045,7 +1058,7 @@
             if (!urlBind.ok) {
                 subEl.innerHTML = `<span style="color:#be123c; font-weight:700;">🛡️ URL Mismatch: ${esc(urlBind.reason)}</span>${fixBtn}`;
             } else if (health.reserveHealthy) {
-                subEl.innerHTML = `<span style="color:#059669; font-weight:700;">✓ 1-for-1 Bitcoin Vault Verified${esc(privateTag)}</span> • Min zap: <strong>${C.formatNahInt(minTap)}</strong> (open: <strong>${C.formatNahInt(openFl)}</strong>)`;
+                subEl.innerHTML = `<span style="color:#059669; font-weight:700;">✓ 1-for-1 Verified${esc(privateTag)}</span> • Min zap: <strong>${C.formatNahInt(minTap)}</strong> (open: <strong>${C.formatNahInt(openFl)}</strong>)`;
             } else if (health.confirmingOnly) {
                 subEl.innerHTML = `<span style="color:#0b4594; font-weight:700;">⏳ ${esc(health.reason)}</span>`;
             } else if (health.explorerOfflineOnly) {
@@ -1147,7 +1160,7 @@
         const reqStartMs = Date.now();
         if (inp) inp.value = normUrl;
         if (subEl && !isSilentBoot) {
-            subEl.textContent = `Connecting to ${formatShopChipLabel(normUrl)} & checking live Bitcoin Vault backing...`;
+            subEl.textContent = `Connecting to ${formatShopChipLabel(normUrl)} & checking live 1-for-1 backing...`;
         }
 
         const runFetch = async () => {
@@ -1503,8 +1516,9 @@
 
         if (!pocketStationInfo || !leaf) {
             badgeEl.className = "pill-badge pill-amber";
-            badgeEl.textContent = navigator.onLine ? "🛡️ BITCOIN VAULT PROOF: SYNCING..." : "✈️ OFFLINE";
-            boxEl.innerHTML = "Connect to the Station and tap ↻ SYNC to verify your 1-for-1 Bitcoin Vault reserve proof.";
+            badgeEl.style.background = "";
+            badgeEl.textContent = navigator.onLine ? "🛡️ 1-FOR-1 PROOF: SYNCING..." : "✈️ OFFLINE";
+            boxEl.innerHTML = "Connect to the Station and tap ↻ SYNC to verify your 1-for-1 reserve proof.";
             return;
         }
 
@@ -1515,11 +1529,11 @@
         } else if (gate.reserveHealthy) {
             badgeEl.className = "pill-badge pill-green";
             badgeEl.style.background = "";
-            badgeEl.textContent = "✓ 1-FOR-1 BITCOIN VAULT VERIFIED";
+            badgeEl.textContent = "✓ 1-FOR-1 VERIFIED";
         } else {
             badgeEl.className = "pill-badge pill-amber";
             badgeEl.style.background = "";
-            badgeEl.textContent = "⏳ VAULT PROOF SIGNED (CHECKING L1)";
+            badgeEl.textContent = "⏳ 1-FOR-1 PROOF SIGNED (CHECKING L1)";
         }
 
         const cachedV = VAULT_STATUS_CACHE.get(String(pocketStationInfo.vault_address || "").toLowerCase());
@@ -1626,6 +1640,10 @@
             if (!tx) continue;
             const sigOk = await C.verifyPaymentReceipt(tx, stPk);
             const code = C.formatReceiptMatchCode(tx.transfer_id);
+            const proofUrl = buildReceiptProofUrl(activePocketStationUrl, tx.transfer_id);
+            const proofLinkHtml = proofUrl
+                ? ` <a href="${esc(proofUrl)}" target="_blank" rel="noopener noreferrer" class="receipt-proof-link" title="Open signed Station receipt proof">Receipt ↗</a>`
+                : "";
             const rail = String(tx.rail || "").trim().toUpperCase();
             const isDep = rail === "POCKET_DEPOSIT";
             const isWd = rail === "POCKET_WITHDRAW" || rail === "SPONSORED_WITHDRAW";
@@ -1656,7 +1674,7 @@
             if (isSent && stSats > 0) feeParts.push(`+${stSats.toLocaleString("en-US")} sats exit`);
             const feeTxt = feeParts.length ? ` • ${feeParts.join(" ")}` : "";
 
-            const canQuickZap = !isDep && peerAddr && peerAddr !== myAddr && C.isValidP2trAddress(peerAddr);
+            const canQuickZap = !isDep && peerAddr && peerAddr !== myAddr && C.isValidP2trAddress(peerAddr) && !C.getForbiddenRecipientReason(peerAddr, pocketStationInfo);
             const zapAgainBtn = canQuickZap
                 ? `<button type="button" class="zap-mini-btn" data-zap-addr="${esc(peerAddr)}" style="margin-left:5px;">⚡ ZAP</button>`
                 : "";
@@ -1668,6 +1686,7 @@
                             <strong style="font-family:var(--font-mono); color:${color};">${sign}${C.formatNahInt(tx.amount_nah)}</strong>
                             <span class="receipt-code-tag" style="margin-left:4px;">${esc(code)}</span>
                             ${sigOk ? '<span style="color:#059669; font-weight:700;" title="Signed Station Receipt Verified"> ✓</span>' : '<span style="color:#be123c;" title="Receipt signature warning"> ⚠️</span>'}
+                            ${proofLinkHtml}
                             ${zapAgainBtn}
                         </div>
                         <div style="font-size:11px; color:#64748b; margin-top:2px; overflow-wrap:anywhere;">
@@ -1809,7 +1828,7 @@
         const merged = [];
         const seen = new Set();
         for (const p of savedZapPeers) {
-            if (p.address === myAddr) continue;
+            if (p.address === myAddr || C.getForbiddenRecipientReason(p.address, pocketStationInfo)) continue;
             seen.add(p.address);
             merged.push({ ...p, isSaved: true });
         }
@@ -1823,7 +1842,7 @@
             const rAddr = String(tx.recipient_address || "").toLowerCase();
             const peerAddr = sAddr === myAddr ? rAddr : sAddr;
             if (!peerAddr || peerAddr === myAddr || peerAddr === coldAddr || seen.has(peerAddr)) continue;
-            if (!C.isValidP2trAddress(peerAddr)) continue;
+            if (!C.isValidP2trAddress(peerAddr) || C.getForbiddenRecipientReason(peerAddr, pocketStationInfo)) continue;
             seen.add(peerAddr);
             merged.push({ address: peerAddr, handle: "", stationUrl: "", isSaved: false });
             if (merged.length >= 12) break;
@@ -1924,8 +1943,10 @@
 
             for (const tx of txs) {
                 if (!tx || String(tx.recipient_address || "").toLowerCase() !== coldAddr) continue;
+                if (String(tx.rail || "").trim().toUpperCase() !== "POCKET_TO_POCKET") continue;
                 const sAddr = String(tx.sender_address || "").trim().toLowerCase();
                 if (!sAddr || sAddr === coldAddr || seen.has(sAddr) || !C.isValidP2trAddress(sAddr)) continue;
+                if (C.getForbiddenRecipientReason(sAddr, pocketStationInfo)) continue;
                 if (!(await C.verifyPaymentReceipt(tx, stPk))) continue;
                 seen.add(sAddr);
                 senders.push({ address: sAddr, lastTs: Number(tx.created_at || 0) });
@@ -2115,6 +2136,19 @@
         clearImportPadState();
     }
 
+    function focusUnlockPasswordOnDesktop() {
+        try {
+            if (!window.matchMedia || !window.matchMedia("(pointer: fine)").matches) return;
+            setTimeout(() => {
+                const unlockScreen = byId("pocket-unlock-screen");
+                const pwdEl = byId("pay-unlock-pwd");
+                if (unlockScreen && unlockScreen.style.display === "block" && pwdEl) {
+                    pwdEl.focus({ preventScroll: true });
+                }
+            }, 60);
+        } catch (e) {}
+    }
+
     function showPocketEntryOrUnlockScreen() {
         const C = core();
         clearSensitiveInputs();
@@ -2125,6 +2159,7 @@
         unlockedAccount = null;
         if (C.hasStoredVault()) {
             showOnlyPocketScreen("pocket-unlock-screen");
+            if (pendingDeepLinkUri) focusUnlockPasswordOnDesktop();
         } else {
             showOnlyPocketScreen("pocket-entry-screen");
         }
@@ -2510,6 +2545,9 @@
         const copyAmtBtn = amtBig > 0n
             ? `<button type="button" class="zap-inline-btn" data-copy-text="${esc(amtBig.toString())}">📋 COPY ${esc(C.formatNahInt(amtBig))}</button>`
             : "";
+        const unlockPrompt = (unlockedAccount && isColdRegisterUnlocked())
+            ? "Your unlocked wallet is this Station's Cold Register address — import a daily Cool Wallet below to zap in 0.1s, or send on Bitcoin from Cool Wallet:"
+            : "Unlock or import your Pocket below to zap in 0.1s — or send directly on Bitcoin from your Cool Wallet:";
 
         const html = `
             <div class="flex-between" style="align-items:flex-start; margin-bottom:5px;">
@@ -2522,7 +2560,7 @@
             ${memoLine}
             ${stationLine}
             <div style="font-size:11.5px; color:#334155; margin-top:6px;">
-                Unlock or import your Pocket below to zap in 0.1s — or send directly on Bitcoin from your Cool Wallet:
+                ${esc(unlockPrompt)}
             </div>
             <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:7px;">
                 <button type="button" class="zap-inline-btn" data-copy-text="${esc(dec.recipient_address)}">📋 COPY bc1p ADDRESS</button>
@@ -2531,11 +2569,18 @@
             </div>
         `;
         setNoticeBox("pocket-status-msg", html, false, scrollIntoView ? "always" : "none");
+        if (!unlockedAccount && C.hasStoredVault()) {
+            focusUnlockPasswordOnDesktop();
+        }
     }
 
     function maybeConsumePendingDeepLink() {
         const C = core();
         if (!pendingDeepLinkUri || !unlockedAccount || !C.isSessionUnlocked() || pocketActionBusy || !walletStateSnap) {
+            return;
+        }
+        if (isColdRegisterUnlocked()) {
+            renderPendingDeepLinkNotice(false);
             return;
         }
         const uri = pendingDeepLinkUri;
@@ -2574,6 +2619,7 @@
         formatFeeRatePlain,
         formatLocalTime,
         buildAcquireNahLinksHtml,
+        buildReceiptProofUrl,
         isTimechainRailPreference,
         generateQrSvg,
         renderQrModeStage,
