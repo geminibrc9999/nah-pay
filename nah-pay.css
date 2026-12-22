@@ -1,5 +1,5 @@
 /* ============================================================================
-   NAH-PAY.CSS (v3.3): 3D NEON SAPPHIRE, SIGNATURE ORANGE & ZAP-GOLD THEME
+   NAH-PAY.CSS (v3.4): 3D NEON SAPPHIRE, SIGNATURE ORANGE & ZAP-GOLD THEME
    Typography: IBM Plex Sans (UI) • IBM Plex Mono (Data) • Orbitron (Nameplate)
    ============================================================================ */
 
@@ -7,10 +7,7 @@
 
 :root {
     --bg-void: #040914;
-    --bg-vault: #08152e;
     --obsidian: #060d1c;
-    --obsidian-raised: #0b1833;
-    --obsidian-rim: #132a56;
 
     --surface-main: #f5f9ff;
     --surface-card: #ffffff;
@@ -21,12 +18,10 @@
     --cobalt-deep: #05224d;
 
     --neon-cyan: #00f0ff;
-    --neon-cyan-dim: rgba(0, 240, 255, 0.22);
 
     --nah-orange: #f4a261;
     --nah-orange-deep: #e76f51;
     --nah-orange-plinth: #9a3412;
-    --btc-orange: #ff9900;
 
     --zap-gold: #fada5e;
     --zap-gold-deep: #b45309;
@@ -97,10 +92,35 @@ body {
     flex-wrap: wrap;
 }
 
-.flex-row-gap {
+/* Shared non-selectable touch-control reset */
+.tab-btn,
+.btn-primary,
+.btn-orange,
+.btn-dark,
+.btn-green,
+.btn-coral,
+.btn-cream,
+.btn-zap,
+.seed-chip-box,
+.bip39-suggest-btn,
+.az-pad-grid,
+.az-key-btn,
+.zap-chip,
+.zap-inline-btn,
+.zap-mini-btn {
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-tap-highlight-color: transparent;
+}
+
+/* Shared vertical flex stacks */
+.compare-stack,
+.spec-list,
+.env-spec-stack,
+.zap-peer-list,
+.step-list {
     display: flex;
-    gap: 7px;
-    align-items: center;
+    flex-direction: column;
 }
 
 /* --- 3D NEON HARDWARE HEADER CHASSIS --- */
@@ -216,9 +236,6 @@ body {
     text-align: center;
     line-height: 1.2;
     text-shadow: 0 1px 1px rgba(124, 45, 18, 0.50);
-    user-select: none;
-    -webkit-user-select: none;
-    -webkit-tap-highlight-color: transparent;
     box-shadow:
         inset 0 1.5px 0 rgba(255, 255, 255, 0.42),
         0 5px 0 var(--nah-orange-plinth),
@@ -580,8 +597,6 @@ body {
 }
 
 .compare-stack {
-    display: flex;
-    flex-direction: column;
     gap: 10px;
     margin-top: 8px;
 }
@@ -660,8 +675,6 @@ body {
 
 .spec-list,
 .env-spec-stack {
-    display: flex;
-    flex-direction: column;
     gap: 8px;
     margin-top: 8px;
 }
@@ -732,7 +745,7 @@ body {
     margin: 0;
 }
 
-/* --- TYPOGRAPHY, DARK-CARD CONTRAST OVERRIDES & CODE TOKENS --- */
+/* --- TYPOGRAPHY, DARK-CARD CONTRAST OVERRIDES & OBSIDIAN CODE BLOCKS --- */
 .section-heading {
     font-size: 15.5px;
     font-weight: 700;
@@ -811,19 +824,31 @@ body {
     border-radius: 3px;
 }
 
-.uri-banner {
+.uri-banner,
+.llm-prompt-box {
     font-family: var(--font-mono);
     font-size: 11px;
-    font-weight: 600;
     background: var(--obsidian);
-    color: var(--neon-cyan);
     border: 1.5px solid #1e4282;
     border-radius: 11px;
-    padding: 10px 12px;
     margin: 8px 0;
+    box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.68);
+}
+
+.uri-banner {
+    font-weight: 600;
+    color: var(--neon-cyan);
+    padding: 10px 12px;
     word-break: break-all;
     line-height: 1.48;
-    box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.7);
+}
+
+.llm-prompt-box {
+    color: var(--champagne);
+    padding: 11px 12px;
+    line-height: 1.52;
+    white-space: pre-wrap;
+    word-break: break-word;
 }
 
 /* --- BADGES & PILLS --- */
@@ -922,9 +947,6 @@ body {
     text-decoration: none;
     text-align: center;
     cursor: pointer;
-    user-select: none;
-    -webkit-user-select: none;
-    -webkit-tap-highlight-color: transparent;
     line-height: 1.25;
     box-shadow:
         inset 0 1.5px 0 var(--btn-highlight),
@@ -994,27 +1016,23 @@ body {
     border: 1.5px solid #93b8eb;
 }
 
-.btn-auto {
+.btn-auto,
+.btn-compact,
+.btn-primary.btn-switch-station {
     width: auto;
     white-space: nowrap;
     flex-shrink: 0;
 }
 
 .btn-compact {
-    width: auto;
     padding: 5px 10px;
     font-size: 10.5px;
-    white-space: nowrap;
-    flex-shrink: 0;
 }
 
 .btn-primary.btn-switch-station {
-    width: auto;
     min-width: 164px;
     padding: 12px 18px;
     font-size: 12.5px;
-    white-space: nowrap;
-    flex-shrink: 0;
 }
 
 :is(.btn-primary, .btn-orange, .btn-dark, .btn-green, .btn-coral, .btn-cream, .btn-zap):hover:not(:disabled) {
@@ -1103,7 +1121,7 @@ body {
     align-items: center;
     border-radius: 999px;
     border: 1px solid #93b8eb;
-    background: #f5f9ff;
+    background: var(--surface-main);
     overflow: hidden;
 }
 
@@ -1336,8 +1354,6 @@ body {
     flex-wrap: wrap;
     gap: 5px;
     align-items: center;
-    user-select: none;
-    -webkit-user-select: none;
     box-shadow: inset 0 3px 8px rgba(0, 0, 0, 0.72);
 }
 
@@ -1378,8 +1394,6 @@ body {
     font-size: 11.5px;
     font-weight: 700;
     cursor: pointer;
-    user-select: none;
-    -webkit-user-select: none;
     box-shadow: 0 3px 0 var(--emerald-deep);
     transition: transform 0.09s ease, box-shadow 0.09s ease;
 }
@@ -1403,8 +1417,6 @@ body {
     grid-template-columns: repeat(7, 1fr);
     gap: 6px;
     margin-bottom: 11px;
-    user-select: none;
-    -webkit-user-select: none;
 }
 
 .az-key-btn {
@@ -1418,7 +1430,6 @@ body {
     font-weight: 700;
     cursor: pointer;
     text-align: center;
-    -webkit-tap-highlight-color: transparent;
     box-shadow:
         inset 0 1.5px 0 #ffffff,
         0 4px 0 var(--cobalt),
@@ -1455,6 +1466,15 @@ body {
     cursor: pointer;
     font-size: 12px;
     line-height: 1.45;
+}
+
+.storage-choice-card input[type="radio"] {
+    margin-top: 2px;
+    accent-color: var(--cobalt);
+}
+
+#pay-mode-ram {
+    accent-color: var(--crimson);
 }
 
 /* --- POCKET BALANCE REACTOR, QUICK-ZAP CHIPS & COMMUNITY ZAP HUB --- */
@@ -1515,9 +1535,6 @@ body {
     cursor: pointer;
     text-align: center;
     white-space: nowrap;
-    user-select: none;
-    -webkit-user-select: none;
-    -webkit-tap-highlight-color: transparent;
     box-shadow: 0 3px 0 #030915;
     transition: transform 0.10s ease, box-shadow 0.10s ease, border-color 0.12s ease;
 }
@@ -1543,8 +1560,6 @@ body {
 }
 
 .zap-peer-list {
-    display: flex;
-    flex-direction: column;
     gap: 6px;
 }
 
@@ -1585,6 +1600,15 @@ body {
     flex-shrink: 0;
 }
 
+.zap-inline-btn,
+.zap-mini-btn {
+    border-radius: 999px;
+    font-family: var(--font-mono);
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
 .zap-inline-btn {
     display: inline-flex;
     align-items: center;
@@ -1592,15 +1616,8 @@ body {
     background: var(--obsidian);
     color: var(--zap-gold);
     border: 1px solid rgba(250, 218, 94, 0.78);
-    border-radius: 999px;
     padding: 4px 10px;
-    font-family: var(--font-mono);
     font-size: 10px;
-    font-weight: 700;
-    cursor: pointer;
-    white-space: nowrap;
-    user-select: none;
-    -webkit-tap-highlight-color: transparent;
     box-shadow: 0 2px 0 #030915;
     transition: transform 0.09s ease, box-shadow 0.09s ease;
 }
@@ -1615,24 +1632,12 @@ body {
     box-shadow: none;
 }
 
-:is(.zap-inline-btn, .zap-mini-btn):disabled {
-    opacity: 0.45;
-    cursor: not-allowed;
-}
-
 .zap-mini-btn {
     background: #eef5ff;
     color: var(--cobalt-deep);
     border: 1px solid #93b8eb;
-    border-radius: 999px;
     padding: 3.5px 8px;
-    font-family: var(--font-mono);
     font-size: 9.5px;
-    font-weight: 700;
-    cursor: pointer;
-    white-space: nowrap;
-    user-select: none;
-    -webkit-tap-highlight-color: transparent;
     transition: background 0.12s ease, border-color 0.12s ease, transform 0.09s ease;
 }
 
@@ -1643,6 +1648,11 @@ body {
 
 .zap-mini-btn:is(:active, .is-pressed):not(:disabled) {
     transform: translateY(1px);
+}
+
+:is(.zap-inline-btn, .zap-mini-btn):disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
 }
 
 /* --- QR FORMAT TOGGLE & POS QR STAGE --- */
@@ -1738,10 +1748,8 @@ body {
     margin: 3px 2px;
 }
 
-/* --- STEPS, CODE / LLM PROMPT BOXES & FOOTER --- */
+/* --- STEPS & FOOTER --- */
 .step-list {
-    display: flex;
-    flex-direction: column;
     gap: 8px;
 }
 
@@ -1769,21 +1777,6 @@ body {
     margin-right: 7px;
     text-transform: uppercase;
     white-space: nowrap;
-}
-
-.llm-prompt-box {
-    background: var(--obsidian);
-    color: var(--champagne);
-    border: 1.5px solid #1e4282;
-    border-radius: 11px;
-    padding: 11px 12px;
-    font-family: var(--font-mono);
-    font-size: 11px;
-    line-height: 1.52;
-    white-space: pre-wrap;
-    word-break: break-word;
-    margin: 8px 0;
-    box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.65);
 }
 
 .footer-bar {
