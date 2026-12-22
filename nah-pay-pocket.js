@@ -1,5 +1,5 @@
 // ============================================================================
-// NAH-PAY-POCKET.JS (v3.4): LAYER 2 UI/QR TOOLKIT, STATION VERIFIER & POCKET
+// NAH-PAY-POCKET.JS (v3.5): LAYER 2 UI/QR TOOLKIT, STATION VERIFIER & POCKET
 // Design Philosophy: Pure Whole-Number nah • Fail-Closed PoR • Strict 1-Way DAG
 // Load Order: keys (1A) -> core (1B) -> nah-pay-pocket.js (2) -> app (3)
 // ============================================================================
@@ -996,6 +996,12 @@
         return core().postApiJson(`${stationUrl}${path}`, payloadObj, timeoutMs);
     }
 
+    function isL1CeremonyEndpoint(path) {
+        const p = String(path || "");
+        return p === "/station/v1/pocket/deposit" ||
+            (p.startsWith("/station/v1/pocket/withdraw/") && !p.endsWith("/cancel"));
+    }
+
     async function withPocketActionBusy(fn) {
         pocketActionBusyCount++;
         try {
@@ -1012,7 +1018,8 @@
         payload = {},
         stationUrl = activePocketStationUrl,
         stationPubkeyHex = "",
-        expectedAddress = ""
+        expectedAddress = "",
+        timeoutMs = 0
     }) {
         const C = core();
         const accAddr = expectedAddress || (unlockedAccount && unlockedAccount.address) || "";
@@ -1020,6 +1027,9 @@
         if (!accAddr || !pubHex) {
             throw new Error("Pocket wallet or Station connection is not ready.");
         }
+        const effTimeout = timeoutMs > 0
+            ? timeoutMs
+            : (isL1CeremonyEndpoint(path) ? C.HTTP_CEREMONY_TIMEOUT_MS : C.HTTP_DEFAULT_TIMEOUT_MS);
         return await withPocketActionBusy(async () => {
             const auth = await C.buildSignedStationAuth({
                 stationPubkeyHex: pubHex,
@@ -1031,7 +1041,7 @@
             if (stationUrl !== activePocketStationUrl || !isUnlockedFor(accAddr)) {
                 throw new Error("Pocket session or Station changed before submission — review and confirm again.");
             }
-            const resp = await postStationJson(stationUrl, path, { ...payload, ...auth });
+            const resp = await postStationJson(stationUrl, path, { ...payload, ...auth }, effTimeout);
             if (stationUrl === activePocketStationUrl && isUnlockedFor(accAddr)) {
                 applyImmediatePocketSync(resp);
             }
@@ -1116,8 +1126,13 @@
         const reserveHealthy = Boolean(proofsOk && vaultCovers);
         const isLoopback = stationUrl ? C.isLoopbackStationUrl(stationUrl) : false;
 
-        const displayVaultBig = (vaultReachable && vaultStatus.effectiveVaultNah !== null)
-            ? (vaultStatus.confirmingCovers ? vaultStatus.mempoolAdjustedNah : vaultStatus.effectiveVaultNah)
+        const hasVerifiedVaultNah = Boolean(
+            vaultReachable &&
+            vaultStatus.confirmedVaultNah !== null &&
+            vaultStatus.confirmedVaultNah !== undefined
+        );
+        const displayVaultBig = hasVerifiedVaultNah
+            ? (vaultStatus.confirmingCovers ? vaultStatus.mempoolAdjustedNah : vaultStatus.confirmedVaultNah)
             : reportedVaultBig;
 
         let reason = "";
@@ -1169,10 +1184,12 @@
         state = null,
         userAddress = "",
         forceVaultRefresh = false,
-        requestStartedAtMs = null
+        requestStartedAtMs = null,
+        stateRequestStartedAtMs = null
     }) {
         const C = core();
-        const reqStart = requestStartedAtMs || Date.now();
+        const infoReqStart = requestStartedAtMs || Date.now();
+        const stateReqStart = stateRequestStartedAtMs || infoReqStart;
         const urlBind = C.inspectStationUrlBinding(stationUrl, info.public_url);
         const hasState = Boolean(state && userAddress);
         const balBig = hasState ? getPocketBalanceBig(state) : 0n;
@@ -1221,7 +1238,8 @@
                     vaultAddress: info.vault_address,
                     infoPorSeq: infoPor.porSeq,
                     statePorSeq: hasState ? leafPor.porSeq : null,
-                    requestStartedAtMs: reqStart
+                    requestStartedAtMs: infoReqStart,
+                    stateRequestStartedAtMs: hasState ? stateReqStart : null
                 });
                 if (!seqCheck.ok) {
                     infoPor = {
@@ -1262,7 +1280,6 @@
             info,
             state,
             urlBind,
-            porRes: infoPor,
             infoPor,
             leafPor,
             vaultStatus,
@@ -1667,7 +1684,7 @@
             applyStationHudUI(bundle.info, bundle.infoPor, bundle.vaultStatus, bundle.urlBind);
 
             if (unlockedAccount && C.isSessionUnlocked() && (isStationSwitch || forceVaultRefresh || !walletStateSnap)) {
-                await refreshPocketState(false, bundle.info);
+                await refreshPocketState(false, bundle.info, reqStartedAtMs);
             } else if (pendingDeepLinkUri) {
                 renderPendingDeepLinkNotice();
             }
@@ -2065,13 +2082,16 @@
         }
     }
 
-    async function refreshPocketState(forceVaultRefresh = false, prefetchedInfo = null) {
+    async function refreshPocketState(forceVaultRefresh = false, prefetchedInfo = null, prefetchedInfoStartedAtMs = null) {
         if (!unlockedAccount || !navigator.onLine) return false;
         const C = core();
         const addr = unlockedAccount.address;
         const stUrl = activePocketStationUrl;
         const mySeq = ++pocketSyncSeq;
-        const reqStartedAtMs = Date.now();
+        const stateReqStartedAtMs = Date.now();
+        const infoReqStartedAtMs = (prefetchedInfo && prefetchedInfoStartedAtMs)
+            ? prefetchedInfoStartedAtMs
+            : stateReqStartedAtMs;
 
         try {
             await C.ensureNumsColdAddress();
@@ -2093,7 +2113,8 @@
                 state: st,
                 userAddress: addr,
                 forceVaultRefresh,
-                requestStartedAtMs: reqStartedAtMs
+                requestStartedAtMs: infoReqStartedAtMs,
+                stateRequestStartedAtMs: stateReqStartedAtMs
             });
             if (mySeq !== pocketSyncSeq || !isUnlockedFor(addr) || stUrl !== activePocketStationUrl) return false;
 
@@ -2616,8 +2637,6 @@
         initTactilePressEngine,
         shortAddress,
         formatAddressHighlight,
-        generateQrSvg,
-        renderSafeQrSvg,
         renderQrModeStage,
         renderErrorNoticeHtml,
         buildAcquireNahLinksHtml,
@@ -2634,7 +2653,6 @@
         resolveQuotedPocketBalance,
         getLivePocketCooldowns,
         checkExpiredPreparedLock,
-        formatPocketFloorWarning,
         formatShopChipLabel,
         buildSafeBoundSwitchBtn,
         canPersistPosStation,
@@ -2643,7 +2661,6 @@
         postStationJson,
         withPocketActionBusy,
         postSignedPocketAction,
-        evaluateStationReserveHealth,
         fetchAndVerifyStationBundle,
         getPocketStationGate,
         ensurePocketStationReady,
