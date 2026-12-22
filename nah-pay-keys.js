@@ -1,5 +1,5 @@
 // ============================================================================
-// NAH-PAY-KEYS.JS (v3.4): LAYER 1A SECP256K1, BIP-86/340, URI & AES-GCM VAULT
+// NAH-PAY-KEYS.JS (v3.5): LAYER 1A SECP256K1, BIP-86/340, URI & AES-GCM VAULT
 // Design Philosophy: Pure-nah BigInt Precision • Zero-Keyboard • Zero-String RAM
 // Load Order: nah-pay-keys.js (1A) -> nah-pay-core.js (1B) -> pocket (2) -> app (3)
 // ============================================================================
@@ -44,13 +44,16 @@
     const MAX_SAFE_MINER_FEE_SATS = 50000n;
     const MIN_L1_CONFIRMATIONS = 3;
     const MAX_VAULT_MEMPOOL_DEPTH = 4;
+    const MAX_DEPOSIT_PACKETS_PER_TX = 12;
     const MAX_MEMO_UTF8_BYTES = 64;
     const HTTP_DEFAULT_TIMEOUT_MS = 12000;
+    const HTTP_CEREMONY_TIMEOUT_MS = 25000;
 
     const DEFAULT_WEB_PAY_URL = "https://pay.nahkahmotors.com/";
     const NAH_INDEXER_API = "https://api.nahkahmotors.com/api/v1";
     const MEMPOOL_REST_API = "https://mempool.space/api";
     const NUMS_DOMAIN_TAG = "nah/nums/v8";
+    const MULTIPLE_LINKS_SENTINEL = "nah:__multiple_links__";
 
     const PBKDF2_ROUNDS = 600000;
     const VAULT_AAD_BYTES = TEXT_ENCODER.encode("NAH-PAY-POCKET-VAULT-V80-PBKDF2-600000-TAPROOT");
@@ -274,12 +277,15 @@
             const txt = (await res.text()).trim();
 
             if (!res.ok) {
+                let errMsg = `HTTP ${res.status}`;
                 if (txt.startsWith("{")) {
                     let errObj = null;
                     try { errObj = parseLosslessJson(txt); } catch (e) {}
-                    if (errObj && errObj.error) throw new Error(String(errObj.error));
+                    if (errObj && errObj.error) errMsg = String(errObj.error);
                 }
-                throw new Error(`HTTP ${res.status}`);
+                const httpErr = new Error(errMsg);
+                httpErr.httpStatus = res.status;
+                throw httpErr;
             }
 
             if (!txt) return {};
@@ -524,6 +530,7 @@
     // --- 4. BECH32M P2TR (bc1p), NUMS BURN GUARD, STATION URLS & NAH: URI CODEC ---
     const BECH32_CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
     const BECH32M_CONST = 0x2bc830a3;
+    const EMBEDDED_PAY_TOKEN_RE = /(?:https?:\/\/[^\s<>()[\]"'`]+|(?:[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+|localhost|127\.0\.0\.1|\[::1\])(?::\d+)?\/[^\s<>()[\]"'`]*#(?:nah|bitcoin)(?::|%3a)[^\s<>()[\]"'`]+|#?(?:nah|bitcoin):[a-zA-Z0-9][^\s<>()[\]"'`]*)/gi;
 
     function bech32Polymod(values) {
         const GEN = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3];
@@ -804,7 +811,7 @@
         return "nah:" + cleanRecip + (params.length ? "?" + params.join("&") : "");
     }
 
-    // Unwraps Markdown [label](url), <url>, quotes, https://.../#nah:..., scheme-less domain/#nah:..., or ?uri=nah:...
+    // Unwraps Markdown [label](url), <url>, quotes, embedded chat/forum pastes, https://.../#nah:..., scheme-less domain/#nah:..., or ?uri=nah:...
     function unwrapNahPaymentInput(rawInput) {
         let s = String(rawInput || "").trim();
         if (!s || s.length > 1600) return "";
@@ -823,6 +830,17 @@
         }
         if (!s || s.length > 1400) return "";
 
+        if (/^(?:nah|bitcoin):/i.test(s)) {
+            if (/\s(?:#?(?:nah|bitcoin):|https?:\/\/)/i.test(s)) return MULTIPLE_LINKS_SENTINEL;
+        } else if (/\s/.test(s)) {
+            const tokens = s.match(EMBEDDED_PAY_TOKEN_RE) || [];
+            const payHits = tokens
+                .map(tok => tok.replace(/[.,;:!?]+$/, ""))
+                .filter(tok => /(?:#|[?&](?:uri|qr|nah)=|^#?)(?:nah|bitcoin)(?::|%3a)/i.test(tok));
+            if (payHits.length > 1) return MULTIPLE_LINKS_SENTINEL;
+            if (payHits.length === 1) s = payHits[0];
+        }
+
         const decodeOuterIfPercentEncoded = (val) => {
             if (/^(nah|bitcoin)%3a/i.test(val)) {
                 try { return decodeURIComponent(val).trim(); } catch (e) { return val; }
@@ -837,8 +855,9 @@
             return /^(nah:|bitcoin:|bc1p)/i.test(qp) ? qp : "";
         };
 
-        const isHttpUrl = /^https?:\/\//i.test(s);
-        const isSchemelessHostUrl = !isHttpUrl &&
+        const hasWhitespace = /\s/.test(s);
+        const isHttpUrl = !hasWhitespace && /^https?:\/\//i.test(s);
+        const isSchemelessHostUrl = !hasWhitespace && !isHttpUrl &&
             /^(?:[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+|localhost|127\.0\.0\.1|\[::1\])(?::\d+)?[/?#]/i.test(s);
         if (isHttpUrl || isSchemelessHostUrl) {
             try {
@@ -856,7 +875,7 @@
         const nahUri = typeof nahUriOrParams === "string"
             ? unwrapNahPaymentInput(nahUriOrParams)
             : encodeNahPaymentUri(nahUriOrParams || {});
-        if (!nahUri.toLowerCase().startsWith("nah:")) {
+        if (!nahUri.toLowerCase().startsWith("nah:") || nahUri === MULTIPLE_LINKS_SENTINEL) {
             throw new Error("Expected a valid nah: payment URI");
         }
         let base = String(baseWebUrl || "").trim();
@@ -872,6 +891,9 @@
 
     function decodeNahPaymentUri(rawInput, localStationUrl = "", allowLoopbackHttp = true) {
         const s = unwrapNahPaymentInput(rawInput);
+        if (s === MULTIPLE_LINKS_SENTINEL) {
+            throw new Error("Multiple payment links found in pasted text — paste one link at a time.");
+        }
         if (!s || s.length > 1024) throw new Error("QR code is empty or too long");
 
         if (!s.toLowerCase().startsWith("nah:")) {
@@ -1626,7 +1648,7 @@
                 if (mat.address !== "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr" || explainInvalidRecipientAddress(mat.address) !== "") {
                     throw new Error("BIP-86 Taproot vector check failed");
                 }
-                const msg32 = await sha256(utf8Bytes("nah_pay_v80_v34_keys_selftest"));
+                const msg32 = await sha256(utf8Bytes("nah_pay_v80_v35_keys_selftest"));
                 const sig64 = await signSchnorrBip340(msg32, mat.tweakedPriv32);
                 if (!(await verifySchnorrBip340(msg32, mat.outputKey32, sig64))) {
                     throw new Error("BIP-340 Schnorr verify self-test failed");
@@ -1650,9 +1672,16 @@
                 const parsedLink = tryParseNahInput(webQr, "https://station.nahkahmotors.com", true);
                 const parsedAngle = tryParseNahInput(`<${webQr}>`, "https://station.nahkahmotors.com", true);
                 const parsedMd = tryParseNahInput(`[Zap Me](${webQr})`, "https://station.nahkahmotors.com", true);
+                const parsedChat = tryParseNahInput(`Read https://nahkahmotors.com and zap me: ${webQr}!`, "https://station.nahkahmotors.com", true);
                 const decSchemeless = decodeNahPaymentUri(webQr.replace(/^https:\/\//i, ""), "https://station.nahkahmotors.com", true);
                 const decBtcSlash = decodeNahPaymentUri(`bitcoin://${mat.address}?amount=0.01`, "https://station.nahkahmotors.com", true);
                 const plainAddrParse = tryParseNahInput(mat.address.toUpperCase(), "https://station.nahkahmotors.com", true);
+                let blockedMultiLinks = false;
+                try {
+                    decodeNahPaymentUri(`Alice ${webQr} or Bob ${webQr}`, "https://station.nahkahmotors.com", true);
+                } catch (e) {
+                    blockedMultiLinks = String((e && e.message) || "").includes("Multiple payment links");
+                }
                 if (
                     !parsedLink.isUri ||
                     !parsedLink.decoded ||
@@ -1663,12 +1692,16 @@
                     parsedAngle.decoded.amount_nah_big !== 250000n ||
                     !parsedMd.isUri ||
                     parsedMd.decoded.amount_nah_big !== 250000n ||
+                    !parsedChat.isUri ||
+                    parsedChat.decoded.memo !== "Tea & Cake (Iced) = #1!" ||
+                    parsedChat.decoded.amount_nah_big !== 250000n ||
+                    !blockedMultiLinks ||
                     decSchemeless.amount_nah_big !== 250000n ||
                     decBtcSlash.recipient_address !== mat.address ||
                     plainAddrParse.isUri ||
                     plainAddrParse.address !== mat.address
                 ) {
-                    throw new Error("Universal Web-Camera, Markdown & scheme-less URI codec self-test failed");
+                    throw new Error("Universal Web-Camera, Markdown, chat-paste & scheme-less URI codec self-test failed");
                 }
             } finally {
                 zeroize(vecBytes, mat.tweakedPriv32);
@@ -1720,8 +1753,10 @@
         MAX_SAFE_MINER_FEE_SATS,
         MIN_L1_CONFIRMATIONS,
         MAX_VAULT_MEMPOOL_DEPTH,
+        MAX_DEPOSIT_PACKETS_PER_TX,
         MAX_MEMO_UTF8_BYTES,
         HTTP_DEFAULT_TIMEOUT_MS,
+        HTTP_CEREMONY_TIMEOUT_MS,
         NAH_INDEXER_API,
         MEMPOOL_REST_API,
         pointMulG,
