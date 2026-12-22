@@ -1,5 +1,5 @@
 // ============================================================================
-// NAH-PAY-CORE.JS (v2.9): LAYER 1 TAPROOT, V80 POR & TIMECHAIN ENGINE
+// NAH-PAY-CORE.JS (v3.0): LAYER 1 TAPROOT, V80 POR & TIMECHAIN ENGINE
 // Design Philosophy: Pure-nah BigInt Precision • Zero-Keyboard • Zero-String RAM
 // Compatibility: BIP-86 (bc1p) & BIP-340 parity with nahkahmotors.com v27.0
 //                and v80 protocol parity with frozen nah-core v8.0.
@@ -46,8 +46,8 @@
     const MAX_MEMO_UTF8_BYTES = 64;
     const POR_MAX_PAST_AGE_SEC = 900n;
     const POR_MAX_FUTURE_SKEW_SEC = 300n;
-    const POR_MAX_ENDPOINT_SEQ_SPREAD = 500;
-    const POR_SEQ_JITTER_TOLERANCE = 2;
+    const POR_MAX_ENDPOINT_SEQ_SPREAD = 5000;
+    const POR_SEQ_JITTER_TOLERANCE = 50;
     const HTTP_DEFAULT_TIMEOUT_MS = 12000;
 
     const DEFAULT_WEB_PAY_URL = "https://pay.nahkahmotors.com/";
@@ -702,6 +702,30 @@
         return "";
     }
 
+    function explainInvalidRecipientAddress(rawAddr, stationInfo = null) {
+        const s = String(rawAddr || "").trim();
+        if (!s) return "";
+        const low = s.toLowerCase();
+        if (low.startsWith("bc1q")) {
+            return "Native SegWit (bc1q...) address detected — Station Pockets and nah Runestone carriers require a Taproot bc1p... address.";
+        }
+        if (/^[13][a-km-zA-HJ-NP-Z1-9]{24,35}$/.test(s)) {
+            return "Legacy Bitcoin (1... / 3...) address detected — Station Pockets and nah Runestone carriers require a Taproot bc1p... address.";
+        }
+        if (low.startsWith("tb1") || low.startsWith("bcrt1")) {
+            return "Testnet / Regtest address detected — enter a Bitcoin mainnet Taproot bc1p... address.";
+        }
+        if (low.startsWith("bc1p") && s !== low && s !== s.toUpperCase()) {
+            return "Taproot bc1p... address cannot mix uppercase and lowercase characters — check for a copy/paste typo.";
+        }
+        if (!isValidP2trAddress(s)) {
+            return low.startsWith("bc1p")
+                ? "Invalid Taproot bc1p... address — Bech32m checksum failed (check for a missing or mistyped character)."
+                : "Enter a valid Bitcoin Taproot bc1p... address (or paste a #nah: payment link).";
+        }
+        return getForbiddenRecipientReason(low, stationInfo);
+    }
+
     function isLoopbackHostname(host) {
         const h = String(host || "").trim().replace(/^\[|\]$/g, "").toLowerCase();
         return h === "localhost" || h === "127.0.0.1" || h === "::1";
@@ -809,13 +833,9 @@
     }
 
     function encodeNahPaymentUri({ recipientAddress, amountNah = 0n, stationUrl = "", memo = "", rail = "" }) {
-        if (!isValidP2trAddress(recipientAddress)) {
-            throw new Error("Recipient must be a valid bc1p Taproot address");
-        }
+        const addrErr = explainInvalidRecipientAddress(recipientAddress);
+        if (addrErr) throw new Error(addrErr);
         const cleanRecip = recipientAddress.trim().toLowerCase();
-        if (DEFAULT_NUMS_COLD_ADDRESS && cleanRecip === DEFAULT_NUMS_COLD_ADDRESS) {
-            throw new Error("Unspendable Station placeholder address cannot receive nah payments");
-        }
         const params = [];
         const hasAmount = amountNah !== null && amountNah !== undefined && String(amountNah).trim() !== "" && String(amountNah) !== "0";
         if (hasAmount) {
@@ -911,13 +931,9 @@
 
         if (!s.toLowerCase().startsWith("nah:")) {
             const stripped = s.toLowerCase().startsWith("bitcoin:") ? s.slice(8).split("?")[0] : s;
-            if (!isValidP2trAddress(stripped)) {
-                throw new Error("QR code must be a nah: payment link or a bc1p Taproot address");
-            }
+            const addrErr = explainInvalidRecipientAddress(stripped);
+            if (addrErr) throw new Error(addrErr);
             const cleanAddr = stripped.trim().toLowerCase();
-            if (DEFAULT_NUMS_COLD_ADDRESS && cleanAddr === DEFAULT_NUMS_COLD_ADDRESS) {
-                throw new Error("Unspendable Station placeholder address cannot receive nah payments");
-            }
             return {
                 nah_uri: "nah:" + cleanAddr,
                 recipient_address: cleanAddr,
@@ -933,13 +949,10 @@
         const qPos = body.indexOf("?");
         const addrPart = qPos >= 0 ? body.slice(0, qPos) : body;
         const qs = qPos >= 0 ? body.slice(qPos + 1) : "";
-        const decodedAddr = decodeURIComponent(addrPart).trim().toLowerCase();
-        if (!isValidP2trAddress(decodedAddr)) {
-            throw new Error("QR recipient must be a valid bc1p Taproot address");
-        }
-        if (DEFAULT_NUMS_COLD_ADDRESS && decodedAddr === DEFAULT_NUMS_COLD_ADDRESS) {
-            throw new Error("Unspendable Station placeholder address cannot receive nah payments");
-        }
+        const rawDecodedAddr = decodeURIComponent(addrPart).trim();
+        const addrErr = explainInvalidRecipientAddress(rawDecodedAddr);
+        if (addrErr) throw new Error(addrErr);
+        const decodedAddr = rawDecodedAddr.toLowerCase();
 
         const allowedKeys = new Set(["amount", "station", "rail", "memo"]);
         const q = {};
@@ -990,23 +1003,23 @@
         };
     }
 
-    // Single-call input parser for #nah: web links, nah:/bitcoin: URIs, and plain bc1p addresses
+    // Single-call input parser for #nah: web links, nah:/bitcoin: URIs, and plain Bitcoin addresses
     function tryParseNahInput(rawInput, localStationUrl = "", strictUri = false) {
         const raw = String(rawInput || "").trim();
         if (!raw) {
-            return { isUri: false, decoded: null, address: "" };
+            return { isUri: false, decoded: null, address: "", rawAddress: "" };
         }
         const unwrapped = unwrapNahPaymentInput(raw);
         const isUriLike = Boolean(unwrapped && (/^(nah|bitcoin):/i.test(unwrapped) || unwrapped !== raw));
         if (!isUriLike) {
-            return { isUri: false, decoded: null, address: raw.toLowerCase() };
+            return { isUri: false, decoded: null, address: raw.toLowerCase(), rawAddress: raw };
         }
         try {
             const decoded = decodeNahPaymentUri(unwrapped, localStationUrl, true);
-            return { isUri: true, decoded, address: decoded.recipient_address };
+            return { isUri: true, decoded, address: decoded.recipient_address, rawAddress: decoded.recipient_address };
         } catch (err) {
             if (strictUri) throw err;
-            return { isUri: false, decoded: null, address: raw.toLowerCase(), error: err.message };
+            return { isUri: false, decoded: null, address: raw.toLowerCase(), rawAddress: raw, error: err.message };
         }
     }
 
@@ -1721,7 +1734,7 @@
         return h;
     }
 
-    // Guards against per-user por_seq sharding between /info and /state plus SQLite por_seq rollback
+    // Guards against per-user por_seq sharding between /info and /state plus SQLite por_seq rollback (tolerating LTE burst jitter)
     function verifyPorSeqCoherence({ stationPublicUrl = "", stationPubkeyHex = "", vaultAddress = "", infoPorSeq, statePorSeq = null }) {
         try {
             const normPubUrl = normalizeOptionalStationUrl(stationPublicUrl, true);
@@ -2418,7 +2431,7 @@
         };
     }
 
-    // Zero-Scan 2-of-2 Cross-Quorum Timechain Coin Hydration (Steady 0..2 Conf Incoming nah & Largest-First >= 1k-sat Hints)
+    // Zero-Scan 2-of-2 Cross-Quorum Timechain Coin Hydration (Skips Station /coins round-trip when all UTXOs are < 3 confs)
     async function fetchCrossVerifiedL1Coins(address, stationUrl) {
         const cleanAddr = String(address || "").trim().toLowerCase();
         if (!isValidP2trAddress(cleanAddr)) throw new Error("Invalid wallet bc1p address");
@@ -2495,42 +2508,40 @@
 
         const hintCandidates = [];
         let fallbackHintOp = "";
+        let hasAny3ConfCoin = false;
         for (const u of rawBtcUtxos) {
             const norm = normalizeCoinItem(u);
             if (!norm || isSessionOutpointSpent(norm.outpoint)) continue;
-            if (!fallbackHintOp) fallbackHintOp = norm.outpoint;
             const isConf = Boolean(u.status && u.status.confirmed);
-            if (!isConf || indepNahMap.has(norm.outpoint) || norm.sats < MIN_WITHDRAW_FEE_COIN_SATS) continue;
             const bh = Math.floor(Number((u.status && u.status.block_height) || 0));
-            const confs = (bh >= 1 && bh <= effTip) ? (effTip - bh + 1) : 0;
-            if (confs >= MIN_L1_CONFIRMATIONS && bh <= nahSyncedBlock) {
+            const confs = (isConf && bh >= 1 && bh <= effTip) ? (effTip - bh + 1) : 0;
+            if (!isConf || confs < MIN_L1_CONFIRMATIONS || bh > nahSyncedBlock) continue;
+            hasAny3ConfCoin = true;
+            if (!fallbackHintOp) fallbackHintOp = norm.outpoint;
+            if (!indepNahMap.has(norm.outpoint) && norm.sats >= MIN_WITHDRAW_FEE_COIN_SATS) {
                 hintCandidates.push({ outpoint: norm.outpoint, sats: norm.sats });
             }
         }
-        hintCandidates.sort((a, b) => cmpBigDesc(a.sats, b.sats));
-        const satHints = hintCandidates.slice(0, 32).map(c => c.outpoint);
-        const queryHints = satHints.length > 0 ? satHints : (fallbackHintOp ? [fallbackHintOp] : []);
-
-        if (queryHints.length === 0) {
-            return makeEmptyWalletCoins(cleanAddr, effTip);
-        }
-
-        const stCoins = await fetchApiJson(
-            `${normSt}/station/v1/coins/${encodeURIComponent(cleanAddr)}?sat_hints=${encodeURIComponent(queryHints.join(","))}`,
-            {},
-            10000
-        );
 
         const stationNahMap = new Map();
-        for (const sn of ((stCoins && stCoins.nah_coins) || [])) {
-            const norm = normalizeCoinItem(sn);
-            if (norm && norm.nah > 0n) stationNahMap.set(norm.outpoint, norm.nah);
-        }
-
         const stationFeeSet = new Set();
-        for (const sf of ((stCoins && stCoins.btc_fee_coins) || [])) {
-            const norm = normalizeCoinItem(sf);
-            if (norm && norm.nah === 0n) stationFeeSet.add(norm.outpoint);
+        if (hasAny3ConfCoin) {
+            hintCandidates.sort((a, b) => cmpBigDesc(a.sats, b.sats));
+            const satHints = hintCandidates.slice(0, 32).map(c => c.outpoint);
+            const queryHints = satHints.length > 0 ? satHints : [fallbackHintOp];
+            const stCoins = await fetchApiJson(
+                `${normSt}/station/v1/coins/${encodeURIComponent(cleanAddr)}?sat_hints=${encodeURIComponent(queryHints.join(","))}`,
+                {},
+                10000
+            );
+            for (const sn of ((stCoins && stCoins.nah_coins) || [])) {
+                const norm = normalizeCoinItem(sn);
+                if (norm && norm.nah > 0n) stationNahMap.set(norm.outpoint, norm.nah);
+            }
+            for (const sf of ((stCoins && stCoins.btc_fee_coins) || [])) {
+                const norm = normalizeCoinItem(sf);
+                if (norm && norm.nah === 0n) stationFeeSet.add(norm.outpoint);
+            }
         }
 
         const nahCoins = [];
@@ -2916,11 +2927,28 @@
     }
 
     // 3-Tier Withdrawal Fee Coin Selector (>= 1,000 change -> >= 600 change -> dead-zone-free absorbed fee <= 50k cap)
-    function selectFeeCoinsForWithdrawal({ recommendedFeeSats, stationFeeSats = 330, btcFeeCoins = [], feerateSatVb = 1.5 }) {
+    function selectFeeCoinsForWithdrawal({
+        recommendedFeeSats,
+        stationFeeSats = 330,
+        btcFeeCoins = [],
+        confirmingCoins = [],
+        feerateSatVb = 1.5
+    }) {
         const pool = btcFeeCoins
             .map(normalizeCoinItem)
             .filter(c => c && !isSessionOutpointSpent(c.outpoint) && c.nah === 0n && c.sats >= MIN_WITHDRAW_FEE_COIN_SATS);
         if (!pool.length) {
+            const pendingFeeCoins = (confirmingCoins || [])
+                .map(normalizeCoinItem)
+                .filter(c => c && !isSessionOutpointSpent(c.outpoint) && c.nah === 0n && c.sats >= MIN_WITHDRAW_FEE_COIN_SATS);
+            if (pendingFeeCoins.length > 0) {
+                const pendingSats = pendingFeeCoins.reduce((acc, c) => acc + c.sats, 0n);
+                const bestConfs = pendingFeeCoins.reduce((mx, c) => Math.max(mx, c.confirmations), 0);
+                return {
+                    ok: false,
+                    reason: `Incoming plain Bitcoin fee coin (${pendingSats.toLocaleString("en-US")} sats, ${bestConfs}/${MIN_L1_CONFIRMATIONS} confirmations) detected on your Pocket bc1p address — wait for ${MIN_L1_CONFIRMATIONS} confirmations (~10–30 mins), then tap ↻ SYNC.`
+                };
+            }
             return {
                 ok: false,
                 reason: "No confirmed plain Bitcoin fee coin (1,000+ sats, 3+ confirmations) found on your Pocket bc1p address — send a small BTC fee balance (e.g. 5,000–10,000 sats) to your bc1p address above, wait 3 confirmations, and tap ↻ SYNC."
@@ -3312,6 +3340,15 @@
             throw new Error("NUMS burn guard URI rejection self-test failed");
         }
 
+        if (
+            !explainInvalidRecipientAddress("bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu").includes("bc1q") ||
+            !explainInvalidRecipientAddress("1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa").includes("Legacy") ||
+            !explainInvalidRecipientAddress("bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcx").includes("checksum") ||
+            explainInvalidRecipientAddress("") !== ""
+        ) {
+            throw new Error("Recipient address diagnostic self-test failed");
+        }
+
         const jsonProbe = parseLosslessJson('{"big":90071992547409993,"memo":"Order: 111111111111111111","hash":"00000000000000000002a7"}');
         if (jsonProbe.big !== "90071992547409993" || jsonProbe.memo !== "Order: 111111111111111111" || jsonProbe.hash !== "00000000000000000002a7") {
             throw new Error("Lossless 64-bit JSON parser self-test failed");
@@ -3329,10 +3366,10 @@
         const mat = await deriveTweakedTaprootMaterial(vecBytes, true);
         let vaultPriv = null;
         try {
-            if (mat.address !== "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr") {
+            if (mat.address !== "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr" || explainInvalidRecipientAddress(mat.address) !== "") {
                 throw new Error("BIP-86 Taproot vector check failed");
             }
-            const msg32 = await sha256(utf8Bytes("nah_pay_v80_v29_selftest"));
+            const msg32 = await sha256(utf8Bytes("nah_pay_v80_v30_selftest"));
             const sig64 = await signSchnorrBip340(msg32, mat.tweakedPriv32);
             if (!(await verifySchnorrBip340(msg32, mat.outputKey32, sig64))) {
                 throw new Error("BIP-340 Schnorr verify self-test failed");
@@ -3356,7 +3393,7 @@
             const freshRootDigest = await taggedHash(POR_ROOT_DOMAIN_TAG, utf8Bytes(formatProtocolTranscript("por_root", vaultAddr, freshEmptyHex, "0", "0", String(nowSec))));
             const freshBindDigest = await taggedHash(VAULT_BIND_DOMAIN_TAG, utf8Bytes(formatProtocolTranscript("vault_bind", testStUrl, stPkHex, vaultAddr, freshEmptyHex, String(nowSec))));
             const freshPor = {
-                por_seq: 20,
+                por_seq: 120,
                 vault_address: vaultAddr,
                 por_root_hex: freshEmptyHex,
                 por_total_liabilities_nah: 0,
@@ -3370,13 +3407,14 @@
             const staleEmptyHex = bytesToHex(await taggedHash(POR_ROOT_DOMAIN_TAG, utf8Bytes(`${PROTOCOL_TAG_V}|EMPTY|${vaultAddr}|${staleTs}`)));
             const staleCheck = await verifyPorRootEnvelope({ ...freshPor, por_root_hex: staleEmptyHex, por_root_ts: staleTs }, stPkHex, vaultAddr, testStUrl);
 
-            const seqCoherent = verifyPorSeqCoherence({ stationPublicUrl: testStUrl, stationPubkeyHex: stPkHex, vaultAddress: vaultAddr, infoPorSeq: 20, statePorSeq: 21 });
-            const seqShard = verifyPorSeqCoherence({ stationPublicUrl: testStUrl, stationPubkeyHex: stPkHex, vaultAddress: vaultAddr, infoPorSeq: 20, statePorSeq: 10020 });
-            const seqRollback = verifyPorSeqCoherence({ stationPublicUrl: testStUrl, stationPubkeyHex: stPkHex, vaultAddress: vaultAddr, infoPorSeq: 5, statePorSeq: 5 });
+            const seqCoherent = verifyPorSeqCoherence({ stationPublicUrl: testStUrl, stationPubkeyHex: stPkHex, vaultAddress: vaultAddr, infoPorSeq: 120, statePorSeq: 121 });
+            const seqJitterOk = verifyPorSeqCoherence({ stationPublicUrl: testStUrl, stationPubkeyHex: stPkHex, vaultAddress: vaultAddr, infoPorSeq: 115, statePorSeq: 116 });
+            const seqShard = verifyPorSeqCoherence({ stationPublicUrl: testStUrl, stationPubkeyHex: stPkHex, vaultAddress: vaultAddr, infoPorSeq: 120, statePorSeq: 10120 });
+            const seqRollback = verifyPorSeqCoherence({ stationPublicUrl: testStUrl, stationPubkeyHex: stPkHex, vaultAddress: vaultAddr, infoPorSeq: 20, statePorSeq: 20 });
 
-            SESSION_POR_ROOTS.delete(`${testStUrl}|${stPkHex}|${vaultAddr}|20`);
+            SESSION_POR_ROOTS.delete(`${testStUrl}|${stPkHex}|${vaultAddr}|120`);
             SESSION_POR_SEQ_WATERMARK.delete(`${testStUrl}|${stPkHex}|${vaultAddr}`);
-            if (!porOk.ok || staleCheck.ok || !seqCoherent.ok || seqShard.ok || seqRollback.ok) {
+            if (!porOk.ok || staleCheck.ok || !seqCoherent.ok || !seqJitterOk.ok || seqShard.ok || seqRollback.ok) {
                 throw new Error("Wall-clock PoR freshness & sequence coherence self-test failed");
             }
 
@@ -3419,8 +3457,21 @@
                 stationFeeSats: 330,
                 btcFeeCoins: [{ outpoint: "33".repeat(32) + ":0", sats: 1700, nah: 0 }]
             });
-            if (!tierPick.ok || tierPick.selected[0].sats !== 3000n || !absorbPick.ok || absorbPick.feeSats !== 824) {
-                throw new Error("3-tier withdrawal fee-coin selector self-test failed");
+            const pendingFeePick = selectFeeCoinsForWithdrawal({
+                recommendedFeeSats: 250,
+                stationFeeSats: 330,
+                btcFeeCoins: [],
+                confirmingCoins: [{ outpoint: "66".repeat(32) + ":0", sats: 5000, nah: 0, confirmations: 1 }]
+            });
+            if (
+                !tierPick.ok ||
+                tierPick.selected[0].sats !== 3000n ||
+                !absorbPick.ok ||
+                absorbPick.feeSats !== 824 ||
+                pendingFeePick.ok ||
+                !pendingFeePick.reason.includes("1/3 confirmations")
+            ) {
+                throw new Error("3-tier & confirming withdrawal fee-coin selector self-test failed");
             }
 
             const fullDepPlan = planPocketDepositTx({
@@ -3521,6 +3572,7 @@
         ensureNumsColdAddress,
         getDefaultNumsColdAddress,
         getForbiddenRecipientReason,
+        explainInvalidRecipientAddress,
         isLoopbackStationUrl,
         normalizeStationUrl,
         coerceStationInputUrl,
