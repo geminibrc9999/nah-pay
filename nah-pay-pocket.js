@@ -1,5 +1,5 @@
 // ============================================================================
-// NAH-PAY-POCKET.JS (v3.3): LAYER 2 UI/QR TOOLKIT, STATION VERIFIER & POCKET
+// NAH-PAY-POCKET.JS (v3.4): LAYER 2 UI/QR TOOLKIT, STATION VERIFIER & POCKET
 // Design Philosophy: Pure Whole-Number nah • Fail-Closed PoR • Strict 1-Way DAG
 // Load Order: keys (1A) -> core (1B) -> nah-pay-pocket.js (2) -> app (3)
 // ============================================================================
@@ -68,7 +68,7 @@
     let pocketSyncSeq = 0;
     const VAULT_STATUS_CACHE = new Map();
 
-    // --- 1. CORE ACCESSORS, DOM HELPERS, TACTILE ENGINE & LIFECYCLE EVENTS ---
+    // --- 1. CORE ACCESSORS, STORAGE, DOM HELPERS, TACTILE ENGINE & EVENTS ---
     function core() {
         if (!window.NahPayCore) {
             throw new Error("Core Taproot module (nah-pay-core.js) has not finished loading — refresh the page.");
@@ -81,14 +81,31 @@
     }
 
     function esc(v) {
-        return window.NahPayCore
-            ? window.NahPayCore.escapeHtml(v)
-            : String(v === null || v === undefined ? "" : v)
-                .replace(/&/g, "&amp;")
-                .replace(/</g, "&lt;")
-                .replace(/>/g, "&gt;")
-                .replace(/"/g, "&quot;")
-                .replace(/'/g, "&#39;");
+        return core().escapeHtml(v);
+    }
+
+    function readStorageStr(key) {
+        try { return localStorage.getItem(key) || ""; } catch (e) { return ""; }
+    }
+
+    function writeStorageStr(key, val) {
+        try { localStorage.setItem(key, String(val)); return true; } catch (e) { return false; }
+    }
+
+    function readStorageJson(key) {
+        const raw = readStorageStr(key);
+        if (!raw) return null;
+        try { return JSON.parse(raw); } catch (e) { return null; }
+    }
+
+    function writeStorageJson(key, val) {
+        return writeStorageStr(key, JSON.stringify(val));
+    }
+
+    function removeStorageKeys(...keys) {
+        for (const k of keys) {
+            try { localStorage.removeItem(k); } catch (e) {}
+        }
     }
 
     function emitPocketEvent(name, detail = null) {
@@ -112,10 +129,49 @@
         const el = typeof elOrId === "string" ? byId(elOrId) : elOrId;
         if (!el) return;
         setTimeout(() => {
-            try {
-                el.scrollIntoView({ behavior: "smooth", block: "nearest" });
-            } catch (e) {}
+            try { el.scrollIntoView({ behavior: "smooth", block: "nearest" }); } catch (e) {}
         }, 45);
+    }
+
+    async function withButtonBusy(btnOrId, busyLabel, fn, restoreLabel = "") {
+        const btn = typeof btnOrId === "string" ? byId(btnOrId) : btnOrId;
+        if (btn && btn.disabled) return undefined;
+        const prevText = btn ? (restoreLabel || btn.textContent) : "";
+        if (btn) {
+            btn.disabled = true;
+            if (busyLabel) btn.textContent = busyLabel;
+        }
+        try {
+            return await fn(btn);
+        } finally {
+            if (btn) {
+                btn.disabled = false;
+                if (prevText) btn.textContent = prevText;
+            }
+        }
+    }
+
+    function setNoticeBox(boxOrId, htmlMsg = "", isError = false, scrollMode = "none") {
+        const box = typeof boxOrId === "string" ? byId(boxOrId) : boxOrId;
+        if (!box) return;
+        if (!htmlMsg) {
+            box.classList.remove("notice-error");
+            box.style.display = "none";
+            box.innerHTML = "";
+            return;
+        }
+        box.classList.toggle("notice-error", Boolean(isError));
+        box.style.display = "block";
+        box.innerHTML = htmlMsg;
+        if (scrollMode === "always") {
+            scrollElementIntoViewSmooth(box);
+        } else if (scrollMode === "ifOffscreen") {
+            try {
+                const rect = box.getBoundingClientRect();
+                const vh = window.innerHeight || document.documentElement.clientHeight || 800;
+                if (rect.top < 0 || rect.top > (vh - 40)) scrollElementIntoViewSmooth(box);
+            } catch (e) {}
+        }
     }
 
     function initTactilePressEngine() {
@@ -128,11 +184,10 @@
             const elToClear = activeEl;
             const elapsed = Date.now() - pressStartMs;
             activeEl = null;
-            const waitMs = Math.max(0, 85 - elapsed);
             if (releaseTimer) clearTimeout(releaseTimer);
             releaseTimer = setTimeout(() => {
                 elToClear.classList.remove("is-pressed");
-            }, waitMs);
+            }, Math.max(0, 85 - elapsed));
         };
 
         document.addEventListener("pointerdown", (e) => {
@@ -140,9 +195,7 @@
             if (!e.target || typeof e.target.closest !== "function") return;
             const btn = e.target.closest(TACTILE_SELECTOR);
             if (!btn || btn.disabled || btn.classList.contains("dead-key")) return;
-            if (activeEl && activeEl !== btn) {
-                activeEl.classList.remove("is-pressed");
-            }
+            if (activeEl && activeEl !== btn) activeEl.classList.remove("is-pressed");
             activeEl = btn;
             pressStartMs = Date.now();
             btn.classList.add("is-pressed");
@@ -251,48 +304,34 @@
         }
     }
 
+    function scoreQrLines(size, getBit) {
+        let pts = 0;
+        for (let i = 0; i < size; i++) {
+            let runColor = getBit(i, 0);
+            let runLen = 1;
+            let window11 = runColor;
+            for (let j = 1; j < size; j++) {
+                const bit = getBit(i, j);
+                if (bit === runColor) {
+                    runLen++;
+                    if (runLen === 5) pts += 3;
+                    else if (runLen > 5) pts += 1;
+                } else {
+                    runColor = bit;
+                    runLen = 1;
+                }
+                window11 = ((window11 << 1) & 0x7ff) | bit;
+                if (j >= 10 && (window11 === 0x5d0 || window11 === 0x05d)) {
+                    pts += 40;
+                }
+            }
+        }
+        return pts;
+    }
+
     function qrPenaltyScore(grid, size) {
-        let score = 0;
-        for (let r = 0; r < size; r++) {
-            let runColor = grid[r][0] ? 1 : 0;
-            let runLen = 1;
-            let rowBits = runColor;
-            for (let c = 1; c < size; c++) {
-                const bit = grid[r][c] ? 1 : 0;
-                if (bit === runColor) {
-                    runLen++;
-                    if (runLen === 5) score += 3;
-                    else if (runLen > 5) score += 1;
-                } else {
-                    runColor = bit;
-                    runLen = 1;
-                }
-                rowBits = ((rowBits << 1) & 0x7ff) | bit;
-                if (c >= 10 && (rowBits === 0x5d0 || rowBits === 0x05d)) {
-                    score += 40;
-                }
-            }
-        }
-        for (let c = 0; c < size; c++) {
-            let runColor = grid[0][c] ? 1 : 0;
-            let runLen = 1;
-            let colBits = runColor;
-            for (let r = 1; r < size; r++) {
-                const bit = grid[r][c] ? 1 : 0;
-                if (bit === runColor) {
-                    runLen++;
-                    if (runLen === 5) score += 3;
-                    else if (runLen > 5) score += 1;
-                } else {
-                    runColor = bit;
-                    runLen = 1;
-                }
-                colBits = ((colBits << 1) & 0x7ff) | bit;
-                if (r >= 10 && (colBits === 0x5d0 || colBits === 0x05d)) {
-                    score += 40;
-                }
-            }
-        }
+        let score = scoreQrLines(size, (r, c) => grid[r][c] ? 1 : 0) +
+            scoreQrLines(size, (c, r) => grid[r][c] ? 1 : 0);
         let dark = 0;
         for (let r = 0; r < size; r++) {
             for (let c = 0; c < size; c++) {
@@ -529,7 +568,7 @@
         return displayedUri;
     }
 
-    // --- 3. ADDRESS FORMATTERS, POLICY BOUNDS, COOLDOWNS, CLIPBOARD & STORAGE ---
+    // --- 3. ADDRESS FORMATTERS, POLICY BOUNDS, COOLDOWNS, CLIPBOARD & PREFS ---
     function shortAddress(addr) {
         const s = String(addr || "").trim();
         return s.length <= 20 ? esc(s) : esc(s.slice(0, 8) + "..." + s.slice(-6));
@@ -614,6 +653,18 @@
         return (dyn !== null && dyn >= baseFl) ? dyn : baseFl;
     }
 
+    function getStationColdAddress(infoObj = pocketStationInfo) {
+        return String((infoObj && infoObj.cold_address) || "").trim().toLowerCase();
+    }
+
+    function getPocketBalanceBig(snapObj = walletStateSnap) {
+        const C = core();
+        return C.parseNonNegBigInt(
+            snapObj && snapObj.pocket_sync && snapObj.pocket_sync.pocket_nahs,
+            C.MAX_NAH_SUPPLY
+        ) ?? 0n;
+    }
+
     function isTimechainRailPreference(railStr) {
         const r = String(railStr || "").trim().toUpperCase();
         return r === "L1" || r === "TIMECHAIN" || r === "WITHDRAW" || r === "POCKET_WITHDRAW" || r === "SPONSORED_WITHDRAW";
@@ -622,7 +673,7 @@
     function isColdRegisterUnlocked() {
         if (!unlockedAccount) return false;
         if (walletStateSnap && walletStateSnap.is_cold_register) return true;
-        const coldAddr = String((pocketStationInfo && pocketStationInfo.cold_address) || "").trim().toLowerCase();
+        const coldAddr = getStationColdAddress();
         return Boolean(coldAddr && unlockedAccount.address === coldAddr);
     }
 
@@ -691,12 +742,13 @@
     function resolveQuotedPocketBalance(quoteObj) {
         const C = core();
         checkExpiredPreparedLock();
-        const snapBal = C.parseNonNegBigInt(walletStateSnap && walletStateSnap.pocket_sync && walletStateSnap.pocket_sync.pocket_nahs, C.MAX_NAH_SUPPLY);
+        const hasSnap = Boolean(walletStateSnap && walletStateSnap.pocket_sync);
+        const snapBal = getPocketBalanceBig();
         const liveBal = C.parseNonNegBigInt(quoteObj && quoteObj.pocket_bounds && quoteObj.pocket_bounds.pocket_nahs, C.MAX_NAH_SUPPLY);
-        if (liveBal !== null && snapBal !== null && liveBal !== snapBal) {
+        if (liveBal !== null && hasSnap && liveBal !== snapBal) {
             refreshPocketState(false).catch(() => {});
         }
-        return liveBal !== null ? liveBal : (snapBal ?? 0n);
+        return liveBal !== null ? liveBal : snapBal;
     }
 
     function formatPocketFloorWarning(remBig, minFloorBig) {
@@ -749,44 +801,35 @@
         const C = core();
         const list = [activePocketStationUrl];
         if (C.hasStoredVault()) {
-            try {
-                const raw = localStorage.getItem(SAVED_SHOPS_KEY);
-                if (raw) {
-                    const arr = JSON.parse(raw);
-                    if (Array.isArray(arr)) {
-                        for (const item of arr) {
-                            try {
-                                const norm = C.coerceStationInputUrl(item, true);
-                                if (!list.includes(norm)) list.push(norm);
-                            } catch (e) {}
-                            if (list.length >= MAX_SAVED_SHOPS) break;
-                        }
-                    }
+            const arr = readStorageJson(SAVED_SHOPS_KEY);
+            if (Array.isArray(arr)) {
+                for (const item of arr) {
+                    try {
+                        const norm = C.coerceStationInputUrl(item, true);
+                        if (!list.includes(norm)) list.push(norm);
+                    } catch (e) {}
+                    if (list.length >= MAX_SAVED_SHOPS) break;
                 }
-            } catch (e) {}
+            }
         }
         sessionSavedShops = list.slice(0, MAX_SAVED_SHOPS);
     }
 
     function persistSavedShopsIfAllowed() {
-        if (!canPersistBrowserPrefs()) return;
-        try {
-            localStorage.setItem(SAVED_SHOPS_KEY, JSON.stringify(sessionSavedShops.slice(0, MAX_SAVED_SHOPS)));
-        } catch (e) {}
+        if (canPersistBrowserPrefs()) {
+            writeStorageJson(SAVED_SHOPS_KEY, sessionSavedShops.slice(0, MAX_SAVED_SHOPS));
+        }
     }
 
     function rememberVerifiedShop(normUrl) {
-        const filtered = sessionSavedShops.filter(u => u !== normUrl);
-        sessionSavedShops = [normUrl, ...filtered].slice(0, MAX_SAVED_SHOPS);
+        sessionSavedShops = [normUrl, ...sessionSavedShops.filter(u => u !== normUrl)].slice(0, MAX_SAVED_SHOPS);
         persistSavedShopsIfAllowed();
         renderSavedShopsBar();
     }
 
     function removeSavedShop(urlToRemove) {
         const next = sessionSavedShops.filter(u => u !== urlToRemove);
-        if (!next.includes(activePocketStationUrl)) {
-            next.unshift(activePocketStationUrl);
-        }
+        if (!next.includes(activePocketStationUrl)) next.unshift(activePocketStationUrl);
         sessionSavedShops = next.slice(0, MAX_SAVED_SHOPS);
         persistSavedShopsIfAllowed();
         renderSavedShopsBar();
@@ -796,36 +839,31 @@
         const C = core();
         savedZapPeers = [];
         if (!C.hasStoredVault()) return;
-        try {
-            const raw = localStorage.getItem(ZAP_PEERS_KEY);
-            if (!raw) return;
-            const arr = JSON.parse(raw);
-            if (!Array.isArray(arr)) return;
-            const seen = new Set();
-            for (const item of arr) {
-                const addr = String((item && item.address) || "").trim().toLowerCase();
-                if (!C.isValidP2trAddress(addr) || C.getForbiddenRecipientReason(addr) || seen.has(addr)) continue;
-                seen.add(addr);
-                let peerStUrl = "";
-                if (item && item.stationUrl) {
-                    try { peerStUrl = C.normalizeOptionalStationUrl(item.stationUrl, true); } catch (e) {}
-                }
-                savedZapPeers.push({
-                    address: addr,
-                    handle: C.truncateUtf8Str(String((item && item.handle) || "").trim(), 28),
-                    stationUrl: peerStUrl,
-                    addedAt: Number((item && item.addedAt) || Date.now())
-                });
-                if (savedZapPeers.length >= MAX_SAVED_ZAP_PEERS) break;
+        const arr = readStorageJson(ZAP_PEERS_KEY);
+        if (!Array.isArray(arr)) return;
+        const seen = new Set();
+        for (const item of arr) {
+            const addr = String((item && item.address) || "").trim().toLowerCase();
+            if (!C.isValidP2trAddress(addr) || C.getForbiddenRecipientReason(addr) || seen.has(addr)) continue;
+            seen.add(addr);
+            let peerStUrl = "";
+            if (item && item.stationUrl) {
+                try { peerStUrl = C.normalizeOptionalStationUrl(item.stationUrl, true); } catch (e) {}
             }
-        } catch (e) {}
+            savedZapPeers.push({
+                address: addr,
+                handle: C.truncateUtf8Str(String((item && item.handle) || "").trim(), 28),
+                stationUrl: peerStUrl,
+                addedAt: Number((item && item.addedAt) || Date.now())
+            });
+            if (savedZapPeers.length >= MAX_SAVED_ZAP_PEERS) break;
+        }
     }
 
     function persistZapPeersIfAllowed() {
-        if (!canPersistBrowserPrefs()) return;
-        try {
-            localStorage.setItem(ZAP_PEERS_KEY, JSON.stringify(savedZapPeers.slice(0, MAX_SAVED_ZAP_PEERS)));
-        } catch (e) {}
+        if (canPersistBrowserPrefs()) {
+            writeStorageJson(ZAP_PEERS_KEY, savedZapPeers.slice(0, MAX_SAVED_ZAP_PEERS));
+        }
     }
 
     function findSavedPeer(addr) {
@@ -894,12 +932,7 @@
     function clearBrowserStationPrefs() {
         sessionSavedShops = [DEFAULT_STATION_URL];
         savedZapPeers = [];
-        try {
-            localStorage.removeItem(SAVED_SHOPS_KEY);
-            localStorage.removeItem(POCKET_STATION_KEY);
-            localStorage.removeItem(POS_STATION_KEY);
-            localStorage.removeItem(ZAP_PEERS_KEY);
-        } catch (e) {}
+        removeStorageKeys(SAVED_SHOPS_KEY, POCKET_STATION_KEY, POS_STATION_KEY, ZAP_PEERS_KEY);
         renderSavedShopsBar();
     }
 
@@ -930,9 +963,7 @@
             const orig = btnEl.dataset.origLabel || btnEl.textContent;
             btnEl.dataset.origLabel = orig;
             btnEl.textContent = copiedLabel;
-            setTimeout(() => {
-                btnEl.textContent = orig;
-            }, 2100);
+            setTimeout(() => { btnEl.textContent = orig; }, 2100);
         };
         const fallback = () => {
             try {
@@ -956,7 +987,7 @@
         }
     }
 
-    // --- 4. STATION TRANSPORT, SIGNED POST CEREMONY & CANONICAL RESERVE HEALTH ---
+    // --- 4. STATION TRANSPORT, SIGNED POST CEREMONY & UNIFIED POR PIPELINE ---
     function fetchStationJson(stationUrl, path, timeoutMs = 12000) {
         return core().fetchApiJson(`${stationUrl}${path}`, {}, timeoutMs);
     }
@@ -1119,52 +1150,138 @@
         };
     }
 
-    async function fetchAndVerifyStationBundle(normUrl, forceRefresh = false, requestStartedAtMs = null) {
+    function makeFailedPorLeaf(reason, st, balBig) {
+        const C = core();
+        return {
+            ok: false,
+            reason,
+            liabilityNah: balBig,
+            totalLiabilitiesNah: C.parseNonNegBigInt(st && st.por_proof && st.por_proof.por_total_liabilities_nah, C.MAX_NAH_SUPPLY) ?? 0n,
+            leafCount: Number((st && st.por_proof && st.por_proof.por_leaf_count) || 0),
+            porSeq: Number((st && st.por_proof && st.por_proof.por_seq) || 1)
+        };
+    }
+
+    // Single Canonical Station + Optional Pocket Leaf PoR Verification Pipeline
+    async function verifyStationSnapshot({
+        stationUrl,
+        info,
+        state = null,
+        userAddress = "",
+        forceVaultRefresh = false,
+        requestStartedAtMs = null
+    }) {
         const C = core();
         const reqStart = requestStartedAtMs || Date.now();
-        await C.ensureNumsColdAddress();
-        const info = await fetchStationJson(normUrl, "/station/v1/info");
-        const urlBind = C.inspectStationUrlBinding(normUrl, info.public_url);
-        let porRes = urlBind.ok
-            ? await C.verifyPorRootEnvelope(
-                info.por_root,
-                info.station_pubkey_hex,
-                info.vault_address,
-                urlBind.bindUrl
-            )
-            : { ok: false, reason: urlBind.reason };
+        const urlBind = C.inspectStationUrlBinding(stationUrl, info.public_url);
+        const hasState = Boolean(state && userAddress);
+        const balBig = hasState ? getPocketBalanceBig(state) : 0n;
 
-        if (urlBind.ok && porRes.ok) {
-            const seqCheck = C.verifyPorSeqCoherence({
-                stationPublicUrl: urlBind.bindUrl,
-                stationPubkeyHex: info.station_pubkey_hex,
-                vaultAddress: info.vault_address,
-                infoPorSeq: porRes.porSeq,
-                requestStartedAtMs: reqStart
-            });
-            if (!seqCheck.ok) {
-                porRes = {
-                    ...porRes,
-                    ok: false,
-                    equivocation: Boolean(porRes.equivocation || seqCheck.equivocation),
-                    reason: seqCheck.reason
-                };
+        const infoVault = String(info.vault_address || "").trim().toLowerCase();
+        const stateVault = hasState ? String(state.vault_address || "").trim().toLowerCase() : "";
+        const infoPk = String(info.station_pubkey_hex || "").trim().toLowerCase();
+        const statePk = hasState ? String(state.station_pubkey_hex || "").trim().toLowerCase() : "";
+        const crossConsistent = !hasState || Boolean(
+            (!stateVault || stateVault === infoVault) &&
+            (!statePk || statePk === infoPk)
+        );
+
+        let infoPor, leafPor = null;
+        if (!urlBind.ok) {
+            infoPor = { ok: false, reason: urlBind.reason };
+            if (hasState) leafPor = makeFailedPorLeaf(urlBind.reason, state, balBig);
+        } else if (!crossConsistent) {
+            const mismatchReason = "Station /state reserve proof Vault or signing key does not match /info";
+            infoPor = { ok: false, reason: mismatchReason };
+            leafPor = makeFailedPorLeaf(mismatchReason, state, balBig);
+        } else {
+            const tasks = [
+                C.verifyPorRootEnvelope(info.por_root, info.station_pubkey_hex, info.vault_address, urlBind.bindUrl)
+            ];
+            if (hasState) {
+                tasks.push(
+                    C.verifyPorMerkleSumProof(
+                        state.por_proof,
+                        userAddress,
+                        info.station_pubkey_hex,
+                        info.vault_address,
+                        balBig,
+                        urlBind.bindUrl
+                    )
+                );
+            }
+            const results = await Promise.all(tasks);
+            infoPor = results[0];
+            leafPor = hasState ? results[1] : null;
+
+            if (infoPor.ok && (!hasState || leafPor.ok)) {
+                const seqCheck = C.verifyPorSeqCoherence({
+                    stationPublicUrl: urlBind.bindUrl,
+                    stationPubkeyHex: info.station_pubkey_hex,
+                    vaultAddress: info.vault_address,
+                    infoPorSeq: infoPor.porSeq,
+                    statePorSeq: hasState ? leafPor.porSeq : null,
+                    requestStartedAtMs: reqStart
+                });
+                if (!seqCheck.ok) {
+                    infoPor = {
+                        ...infoPor,
+                        ok: false,
+                        equivocation: Boolean(infoPor.equivocation || seqCheck.equivocation),
+                        reason: seqCheck.reason
+                    };
+                    if (hasState) {
+                        leafPor = {
+                            ...leafPor,
+                            ok: false,
+                            equivocation: Boolean(leafPor.equivocation || seqCheck.equivocation),
+                            reason: seqCheck.reason
+                        };
+                    }
+                }
             }
         }
 
-        const reqLiabBig = porRes.ok
-            ? porRes.totalLiabilitiesNah
+        const infoLiabBig = infoPor.ok
+            ? infoPor.totalLiabilitiesNah
             : (C.parseNonNegBigInt(info.pocket_liabilities_nahs ?? 0, C.MAX_NAH_SUPPLY) ?? 0n);
-        const vaultStatus = await getVerifiedVaultStatus(info.vault_address, reqLiabBig, forceRefresh, info.synced_tip);
+        const leafLiabBig = (hasState && leafPor && leafPor.ok) ? leafPor.totalLiabilitiesNah : 0n;
+        const reqLiabBig = infoLiabBig > leafLiabBig ? infoLiabBig : leafLiabBig;
+
+        const vaultStatus = await getVerifiedVaultStatus(info.vault_address, reqLiabBig, forceVaultRefresh, info.synced_tip);
         const health = evaluateStationReserveHealth({
-            stationUrl: normUrl,
+            stationUrl,
             info,
             urlBind,
-            infoPor: porRes,
+            infoPor,
+            leafPor,
             vaultStatus
         });
 
-        return { info, urlBind, porRes, vaultStatus, health };
+        return {
+            info,
+            state,
+            urlBind,
+            porRes: infoPor,
+            infoPor,
+            leafPor,
+            vaultStatus,
+            health,
+            balBig,
+            crossConsistent
+        };
+    }
+
+    async function fetchAndVerifyStationBundle(normUrl, forceRefresh = false, requestStartedAtMs = null) {
+        const reqStart = requestStartedAtMs || Date.now();
+        await core().ensureNumsColdAddress();
+        const info = await fetchStationJson(normUrl, "/station/v1/info");
+        return await verifyStationSnapshot({
+            stationUrl: normUrl,
+            info,
+            forceVaultRefresh: forceRefresh,
+            requestStartedAtMs: reqStart
+        });
     }
 
     function getPocketStationGate() {
@@ -1268,29 +1385,11 @@
     }
 
     function showPocketNotice(htmlMsg, isError = false) {
-        const box = byId("pocket-status-msg");
-        if (!box) return;
-        box.classList.toggle("notice-error", Boolean(isError));
-        box.style.display = "block";
-        box.innerHTML = htmlMsg;
-        if (isError) {
-            try {
-                const rect = box.getBoundingClientRect();
-                const vh = window.innerHeight || document.documentElement.clientHeight || 800;
-                if (rect.top < 0 || rect.top > (vh - 40)) {
-                    scrollElementIntoViewSmooth(box);
-                }
-            } catch (e) {}
-        }
+        setNoticeBox("pocket-status-msg", htmlMsg, isError, isError ? "ifOffscreen" : "none");
     }
 
     function hidePocketNotice() {
-        const box = byId("pocket-status-msg");
-        if (box) {
-            box.classList.remove("notice-error");
-            box.style.display = "none";
-            box.innerHTML = "";
-        }
+        setNoticeBox("pocket-status-msg", "");
     }
 
     function clearAddressBarDeepLink() {
@@ -1335,9 +1434,7 @@
                     Unlock or import your Pocket below to zap in 1 tap, or copy the <span class="inline-code">bc1p</span> address above to send directly on the Bitcoin timechain.
                 </div>
             `);
-            if (scrollBanner) {
-                scrollElementIntoViewSmooth("pocket-status-msg");
-            }
+            if (scrollBanner) scrollElementIntoViewSmooth("pocket-status-msg");
         } catch (e) {
             pendingDeepLinkUri = "";
             clearAddressBarDeepLink();
@@ -1461,9 +1558,7 @@
     }
 
     function resetPocketDisplayForStationSwitch() {
-        if (!pendingDeepLinkUri) {
-            hidePocketNotice();
-        }
+        if (!pendingDeepLinkUri) hidePocketNotice();
         resetUnlockedPocketDom({ isOffline: !navigator.onLine, clearBoardCache: true });
     }
 
@@ -1556,14 +1651,12 @@
 
             activePocketStationUrl = normUrl;
             pocketStationInfo = bundle.info;
-            pocketInfoPorCheck = bundle.porRes;
+            pocketInfoPorCheck = bundle.infoPor;
             pocketUrlBinding = bundle.urlBind;
             pocketVaultStatus = bundle.vaultStatus;
             pocketServerOffsetSec = computeClockOffset(bundle.info.server_unix_time);
 
-            if (canPersistBrowserPrefs()) {
-                try { localStorage.setItem(POCKET_STATION_KEY, normUrl); } catch (e) {}
-            }
+            if (canPersistBrowserPrefs()) writeStorageStr(POCKET_STATION_KEY, normUrl);
 
             if (bundle.health.reserveHealthy) {
                 rememberVerifiedShop(normUrl);
@@ -1571,10 +1664,10 @@
                 renderSavedShopsBar();
             }
 
-            applyStationHudUI(bundle.info, bundle.porRes, bundle.vaultStatus, bundle.urlBind);
+            applyStationHudUI(bundle.info, bundle.infoPor, bundle.vaultStatus, bundle.urlBind);
 
             if (unlockedAccount && C.isSessionUnlocked() && (isStationSwitch || forceVaultRefresh || !walletStateSnap)) {
-                await refreshPocketState(false);
+                await refreshPocketState(false, bundle.info);
             } else if (pendingDeepLinkUri) {
                 renderPendingDeepLinkNotice();
             }
@@ -1593,9 +1686,7 @@
                         if (mEl) mEl.textContent = "—";
                     });
                 }
-                if (sub) {
-                    sub.textContent = "Could not reach Station: " + (err.message || "Network error");
-                }
+                if (sub) sub.textContent = "Could not reach Station: " + (err.message || "Network error");
             }
             if (!silent) {
                 showPocketNotice(`⚠️ Could not reach <strong>${esc(normUrl)}</strong>: ${esc(err.message || "Network error")}`, true);
@@ -1619,17 +1710,12 @@
     }
 
     function showPocketEntryOrUnlockScreen() {
-        const C = core();
         hideAllPocketScreens();
         hidePocketNotice();
         clearSensitiveInputs();
-        if (C.hasStoredVault()) {
-            const unl = byId("pocket-unlock-screen");
-            if (unl) unl.style.display = "block";
-        } else {
-            const ent = byId("pocket-entry-screen");
-            if (ent) ent.style.display = "block";
-        }
+        const targetId = core().hasStoredVault() ? "pocket-unlock-screen" : "pocket-entry-screen";
+        const el = byId(targetId);
+        if (el) el.style.display = "block";
         renderPendingDeepLinkNotice();
     }
 
@@ -1668,8 +1754,7 @@
         const pad = byId("pay-import-az-pad");
         if (!pad) return;
         pad.innerHTML = "";
-        const letters = "abcdefghijklmnopqrstuvwxyz".split("");
-        for (const ch of letters) {
+        for (const ch of "abcdefghijklmnopqrstuvwxyz") {
             const btn = document.createElement("button");
             btn.type = "button";
             btn.className = "az-key-btn";
@@ -1847,31 +1932,30 @@
             return;
         }
         const wantSave = Boolean((byId("pay-mode-save") || {}).checked);
-        try {
-            if (btn) { btn.disabled = true; btn.textContent = "🔐 ENCRYPTING (600,000 ROUNDS)..."; }
-            const copy = importWords.slice();
-            const res = await C.importAndEncryptTaprootWallet(copy, p1, wantSave);
-            copy.fill("");
-            clearImportPadState();
-            clearSensitiveInputs();
-            unlockedAccount = res.account;
-            isStatelessSession = !wantSave || !res.persisted;
-            if (!isStatelessSession) {
-                try { localStorage.setItem(POCKET_STATION_KEY, activePocketStationUrl); } catch (e) {}
-                persistSavedShopsIfAllowed();
-                persistZapPeersIfAllowed();
+        await withButtonBusy(btn, "🔐 ENCRYPTING (600,000 ROUNDS)...", async () => {
+            try {
+                const copy = importWords.slice();
+                const res = await C.importAndEncryptTaprootWallet(copy, p1, wantSave);
+                copy.fill("");
+                clearImportPadState();
+                clearSensitiveInputs();
+                unlockedAccount = res.account;
+                isStatelessSession = !wantSave || !res.persisted;
+                if (!isStatelessSession) {
+                    writeStorageStr(POCKET_STATION_KEY, activePocketStationUrl);
+                    persistSavedShopsIfAllowed();
+                    persistZapPeersIfAllowed();
+                }
+                await openUnlockedPocketPanel();
+                if (wantSave && !res.persisted) {
+                    showPocketNotice("⚠️ Browser storage is unavailable in Private Browsing — opened in One-Time RAM Session Mode. Use a <strong>normal Safari / browser tab</strong> to keep your encrypted Pocket saved.");
+                } else if (!navigator.onLine) {
+                    showPocketNotice("✈️ Pocket encrypted with AES-256-GCM! Turn OFF Airplane Mode to sync your Station balance.");
+                }
+            } catch (err) {
+                showPocketNotice("❌ " + esc(err.message || "Import failed"), true);
             }
-            await openUnlockedPocketPanel();
-            if (wantSave && !res.persisted) {
-                showPocketNotice("⚠️ Browser storage is unavailable in Private Browsing — opened in One-Time RAM Session Mode. Use a <strong>normal Safari / browser tab</strong> to keep your encrypted Pocket saved.");
-            } else if (!navigator.onLine) {
-                showPocketNotice("✈️ Pocket encrypted with AES-256-GCM! Turn OFF Airplane Mode to sync your Station balance.");
-            }
-        } catch (err) {
-            showPocketNotice("❌ " + esc(err.message || "Import failed"), true);
-        } finally {
-            if (btn) { btn.disabled = false; btn.textContent = "🔐 ENCRYPT & OPEN POCKET (bc1p)"; }
-        }
+        }, "🔐 ENCRYPT & OPEN POCKET (bc1p)");
     }
 
     async function handleUnlockPocket() {
@@ -1885,26 +1969,42 @@
             showPocketNotice("⚠️ Enter your Pocket password.", true);
             return;
         }
-        try {
-            if (btn) { btn.disabled = true; btn.textContent = "🔐 UNLOCKING..."; }
-            const acc = await C.unlockStoredTaprootWallet(pwd);
-            inp.value = "";
-            unlockedAccount = acc;
-            isStatelessSession = false;
-            loadSavedShopsFromStorage();
-            loadSavedZapPeersFromStorage();
-            renderSavedShopsBar();
-            await openUnlockedPocketPanel();
-        } catch (err) {
-            inp.value = "";
-            if (err && err.vaultWiped) {
-                clearBrowserStationPrefs();
-                showPocketEntryOrUnlockScreen();
+        await withButtonBusy(btn, "🔐 UNLOCKING...", async () => {
+            try {
+                const acc = await C.unlockStoredTaprootWallet(pwd);
+                inp.value = "";
+                unlockedAccount = acc;
+                isStatelessSession = false;
+                loadSavedShopsFromStorage();
+                loadSavedZapPeersFromStorage();
+                renderSavedShopsBar();
+                await openUnlockedPocketPanel();
+            } catch (err) {
+                inp.value = "";
+                if (err && err.vaultWiped) {
+                    clearBrowserStationPrefs();
+                    showPocketEntryOrUnlockScreen();
+                }
+                showPocketNotice("❌ " + esc(err.message || "Incorrect password"), true);
             }
-            showPocketNotice("❌ " + esc(err.message || "Incorrect password"), true);
-        } finally {
-            if (btn) { btn.disabled = false; btn.textContent = "🔓 UNLOCK POCKET"; }
+        }, "🔓 UNLOCK POCKET");
+    }
+
+    function finishPocketSessionTeardown({ wipeVault = false, clearBoardCache = false } = {}) {
+        pocketSyncSeq++;
+        zapBoardSeq++;
+        emitPocketEvent(EVT_TEARDOWN_DRAWERS);
+        if (wipeVault) {
+            core().wipeStoredVaultAndSession();
+            clearBrowserStationPrefs();
+        } else {
+            core().lockSessionRamKey();
+            if (isStatelessSession) savedZapPeers = [];
         }
+        unlockedAccount = null;
+        isStatelessSession = false;
+        resetUnlockedPocketDom({ isOffline: false, clearBoardCache });
+        showPocketEntryOrUnlockScreen();
     }
 
     function lockPocketSession(isAuto = false) {
@@ -1913,17 +2013,7 @@
                 return;
             }
         }
-        pocketSyncSeq++;
-        zapBoardSeq++;
-        emitPocketEvent(EVT_TEARDOWN_DRAWERS);
-        core().lockSessionRamKey();
-        if (isStatelessSession) {
-            savedZapPeers = [];
-        }
-        unlockedAccount = null;
-        isStatelessSession = false;
-        resetUnlockedPocketDom({ isOffline: false, clearBoardCache: false });
-        showPocketEntryOrUnlockScreen();
+        finishPocketSessionTeardown({ wipeVault: false, clearBoardCache: false });
         if (isAuto) {
             showPocketNotice("🔒 Pocket locked automatically due to inactivity or screen lock.");
         }
@@ -1933,15 +2023,7 @@
         if (!confirm("Remove this Pocket wallet from your browser? Make sure you have your 12 seed words written on physical paper before continuing.")) {
             return;
         }
-        pocketSyncSeq++;
-        zapBoardSeq++;
-        emitPocketEvent(EVT_TEARDOWN_DRAWERS);
-        core().wipeStoredVaultAndSession();
-        clearBrowserStationPrefs();
-        unlockedAccount = null;
-        isStatelessSession = false;
-        resetUnlockedPocketDom({ isOffline: false, clearBoardCache: true });
-        showPocketEntryOrUnlockScreen();
+        finishPocketSessionTeardown({ wipeVault: true, clearBoardCache: true });
     }
 
     // --- 7. UNLOCKED POCKET DASHBOARD, COMMUNITY ZAP HUB & VERIFIED RECEIPTS ---
@@ -1983,7 +2065,7 @@
         }
     }
 
-    async function refreshPocketState(forceVaultRefresh = false) {
+    async function refreshPocketState(forceVaultRefresh = false, prefetchedInfo = null) {
         if (!unlockedAccount || !navigator.onLine) return false;
         const C = core();
         const addr = unlockedAccount.address;
@@ -1993,127 +2075,48 @@
 
         try {
             await C.ensureNumsColdAddress();
-            const [info, st] = await Promise.all([
-                fetchStationJson(stUrl, "/station/v1/info"),
-                fetchStationJson(stUrl, `/station/v1/state/${encodeURIComponent(addr)}`)
-            ]);
+            let info, st;
+            if (prefetchedInfo) {
+                info = prefetchedInfo;
+                st = await fetchStationJson(stUrl, `/station/v1/state/${encodeURIComponent(addr)}`);
+            } else {
+                [info, st] = await Promise.all([
+                    fetchStationJson(stUrl, "/station/v1/info"),
+                    fetchStationJson(stUrl, `/station/v1/state/${encodeURIComponent(addr)}`)
+                ]);
+            }
             if (mySeq !== pocketSyncSeq || !isUnlockedFor(addr) || stUrl !== activePocketStationUrl) return false;
 
-            const urlBind = C.inspectStationUrlBinding(stUrl, info.public_url);
-            const balBig = C.parseNonNegBigInt(st.pocket_sync && st.pocket_sync.pocket_nahs, C.MAX_NAH_SUPPLY) ?? 0n;
-            const maxSendBig = C.parseNonNegBigInt(st.pocket_bounds && st.pocket_bounds.max_spendable_send_nah, C.MAX_NAH_SUPPLY) ?? 0n;
-
-            const infoVault = String(info.vault_address || "").trim().toLowerCase();
-            const stateVault = String(st.vault_address || "").trim().toLowerCase();
-            const infoPk = String(info.station_pubkey_hex || "").trim().toLowerCase();
-            const statePk = String(st.station_pubkey_hex || "").trim().toLowerCase();
-            const crossConsistent = Boolean(
-                (!stateVault || stateVault === infoVault) &&
-                (!statePk || statePk === infoPk)
-            );
-
-            let infoPorCheck, leafPorCheck;
-            if (!urlBind.ok) {
-                infoPorCheck = { ok: false, reason: urlBind.reason };
-                leafPorCheck = {
-                    ok: false,
-                    reason: urlBind.reason,
-                    liabilityNah: balBig,
-                    totalLiabilitiesNah: C.parseNonNegBigInt(st.por_proof && st.por_proof.por_total_liabilities_nah, C.MAX_NAH_SUPPLY) ?? 0n,
-                    leafCount: Number((st.por_proof && st.por_proof.por_leaf_count) || 0),
-                    porSeq: Number((st.por_proof && st.por_proof.por_seq) || 1)
-                };
-            } else if (!crossConsistent) {
-                const mismatchReason = "Station /state reserve proof Vault or signing key does not match /info";
-                infoPorCheck = { ok: false, reason: mismatchReason };
-                leafPorCheck = {
-                    ok: false,
-                    reason: mismatchReason,
-                    liabilityNah: balBig,
-                    totalLiabilitiesNah: C.parseNonNegBigInt(st.por_proof && st.por_proof.por_total_liabilities_nah, C.MAX_NAH_SUPPLY) ?? 0n,
-                    leafCount: Number((st.por_proof && st.por_proof.por_leaf_count) || 0),
-                    porSeq: Number((st.por_proof && st.por_proof.por_seq) || 1)
-                };
-            } else {
-                [infoPorCheck, leafPorCheck] = await Promise.all([
-                    C.verifyPorRootEnvelope(
-                        info.por_root,
-                        info.station_pubkey_hex,
-                        info.vault_address,
-                        urlBind.bindUrl
-                    ),
-                    C.verifyPorMerkleSumProof(
-                        st.por_proof,
-                        addr,
-                        info.station_pubkey_hex,
-                        info.vault_address,
-                        balBig,
-                        urlBind.bindUrl
-                    )
-                ]);
-
-                if (infoPorCheck.ok && leafPorCheck.ok) {
-                    const seqCheck = C.verifyPorSeqCoherence({
-                        stationPublicUrl: urlBind.bindUrl,
-                        stationPubkeyHex: info.station_pubkey_hex,
-                        vaultAddress: info.vault_address,
-                        infoPorSeq: infoPorCheck.porSeq,
-                        statePorSeq: leafPorCheck.porSeq,
-                        requestStartedAtMs: reqStartedAtMs
-                    });
-                    if (!seqCheck.ok) {
-                        infoPorCheck = {
-                            ...infoPorCheck,
-                            ok: false,
-                            equivocation: Boolean(infoPorCheck.equivocation || seqCheck.equivocation),
-                            reason: seqCheck.reason
-                        };
-                        leafPorCheck = {
-                            ...leafPorCheck,
-                            ok: false,
-                            equivocation: Boolean(leafPorCheck.equivocation || seqCheck.equivocation),
-                            reason: seqCheck.reason
-                        };
-                    }
-                }
-            }
-
-            const infoLiabBig = infoPorCheck.ok
-                ? infoPorCheck.totalLiabilitiesNah
-                : (C.parseNonNegBigInt(info.pocket_liabilities_nahs ?? 0, C.MAX_NAH_SUPPLY) ?? 0n);
-            const leafLiabBig = leafPorCheck.ok ? leafPorCheck.totalLiabilitiesNah : 0n;
-            const reqLiabBig = infoLiabBig > leafLiabBig ? infoLiabBig : leafLiabBig;
-            const vaultStatus = await getVerifiedVaultStatus(info.vault_address, reqLiabBig, forceVaultRefresh, info.synced_tip);
-
+            const snap = await verifyStationSnapshot({
+                stationUrl: stUrl,
+                info,
+                state: st,
+                userAddress: addr,
+                forceVaultRefresh,
+                requestStartedAtMs: reqStartedAtMs
+            });
             if (mySeq !== pocketSyncSeq || !isUnlockedFor(addr) || stUrl !== activePocketStationUrl) return false;
 
             pocketStationInfo = info;
-            pocketInfoPorCheck = infoPorCheck;
-            pocketUrlBinding = urlBind;
-            pocketVaultStatus = vaultStatus;
+            pocketInfoPorCheck = snap.infoPor;
+            pocketUrlBinding = snap.urlBind;
+            pocketVaultStatus = snap.vaultStatus;
             walletStateSnap = st;
-            lastPorCheck = leafPorCheck;
+            lastPorCheck = snap.leafPor;
             pocketServerOffsetSec = computeClockOffset(st.server_unix_time);
             lastPocketSyncAt = Date.now();
 
-            const health = evaluateStationReserveHealth({
-                stationUrl: stUrl,
-                info,
-                urlBind,
-                infoPor: infoPorCheck,
-                leafPor: leafPorCheck,
-                vaultStatus
-            });
-            if (crossConsistent && health.reserveHealthy) {
+            if (snap.crossConsistent && snap.health.reserveHealthy) {
                 rememberVerifiedShop(stUrl);
             }
 
-            applyStationHudUI(info, infoPorCheck.ok ? infoPorCheck : leafPorCheck, vaultStatus, urlBind);
+            applyStationHudUI(info, snap.infoPor.ok ? snap.infoPor : snap.leafPor, snap.vaultStatus, snap.urlBind);
 
             const isColdReg = isColdRegisterUnlocked();
+            const maxSendBig = C.parseNonNegBigInt(st.pocket_bounds && st.pocket_bounds.max_spendable_send_nah, C.MAX_NAH_SUPPLY) ?? 0n;
             const balEl = byId("pocket-nah-bal");
             const subEl = byId("pocket-bounds-sub");
-            if (balEl) balEl.textContent = C.formatNahInt(balBig);
+            if (balEl) balEl.textContent = C.formatNahInt(snap.balBig);
             if (subEl) {
                 if (isColdReg) {
                     subEl.textContent = "❄️ Station Cold Register (net counter sales sweep to Bitcoin Cold Storage)";
@@ -2136,7 +2139,7 @@
                 }
             }
 
-            renderPorVerificationStatus(health, leafPorCheck, vaultStatus, urlBind, st.por_proof);
+            renderPorVerificationStatus(snap.health, snap.leafPor, snap.vaultStatus, snap.urlBind, st.por_proof);
             renderPendingActivity(st.pending_deposits || [], st.pending_withdrawals || []);
             await renderVerifiedTransferHistory(st.recent_transfers || [], info.station_pubkey_hex || st.station_pubkey_hex, addr);
             renderCommunityZapCircle();
@@ -2252,22 +2255,24 @@
 
     async function cancelPreparedWithdrawal(wid, btnEl) {
         if (!wid || !unlockedAccount || !pocketStationInfo) return false;
-        try {
-            if (btnEl) { btnEl.disabled = true; btnEl.textContent = "CANCELLING..."; }
-            await postSignedPocketAction({
-                path: "/station/v1/pocket/withdraw/cancel",
-                action: "withdraw_cancel",
-                parts: [wid],
-                payload: { withdrawal_id: wid }
-            });
-            await refreshPocketState(false);
-            emitPocketEvent(EVT_WITHDRAW_LOCK_CLEARED, { withdrawalId: wid });
-            return true;
-        } catch (err) {
-            showPocketNotice("⚠️ " + esc(err.message || "Could not cancel withdrawal"), true);
-            if (btnEl) { btnEl.disabled = false; btnEl.textContent = "✕ CANCEL PREPARED LOCK"; }
-            return false;
-        }
+        if (btnEl && btnEl.disabled) return false;
+        let ok = false;
+        await withButtonBusy(btnEl, "CANCELLING...", async () => {
+            try {
+                await postSignedPocketAction({
+                    path: "/station/v1/pocket/withdraw/cancel",
+                    action: "withdraw_cancel",
+                    parts: [wid],
+                    payload: { withdrawal_id: wid }
+                });
+                await refreshPocketState(false);
+                emitPocketEvent(EVT_WITHDRAW_LOCK_CLEARED, { withdrawalId: wid });
+                ok = true;
+            } catch (err) {
+                showPocketNotice("⚠️ " + esc(err.message || "Could not cancel withdrawal"), true);
+            }
+        }, "✕ CANCEL PREPARED LOCK");
+        return ok;
     }
 
     function renderZapPeerRowHtml({ handle, subHtml, actionHtml }) {
@@ -2288,7 +2293,7 @@
         if (!box) return;
 
         const myAddr = unlockedAccount ? unlockedAccount.address : "";
-        const coldAddr = String((pocketStationInfo && pocketStationInfo.cold_address) || "").trim().toLowerCase();
+        const coldAddr = getStationColdAddress();
         const myIsColdReg = isColdRegisterUnlocked();
         const merged = [];
         const seen = new Set();
@@ -2392,7 +2397,7 @@
 
         const stUrl = activePocketStationUrl;
         const stPubkey = String(pocketStationInfo.station_pubkey_hex || "").trim();
-        const coldAddr = String(pocketStationInfo.cold_address || "").trim().toLowerCase();
+        const coldAddr = getStationColdAddress();
 
         if (!C.isValidP2trAddress(coldAddr) || C.getForbiddenRecipientReason(coldAddr, pocketStationInfo)) {
             box.innerHTML = `<div style="padding:4px 0; color:#64748b;">This Station has not configured a public register address yet.</div>`;
@@ -2448,7 +2453,7 @@
         if (!(await ensurePocketStationReady("send")) || !pocketStationInfo) return "";
         const C = core();
 
-        const coldAddr = String(pocketStationInfo.cold_address || "").trim().toLowerCase();
+        const coldAddr = getStationColdAddress();
         if (!C.isValidP2trAddress(coldAddr) || C.getForbiddenRecipientReason(coldAddr, pocketStationInfo)) {
             showPocketNotice("⚠️ This Station has not configured a personal <span class='inline-code'>STATION_COLD_ADDRESS</span> for its register board yet.", true);
             return "";
@@ -2488,7 +2493,7 @@
             listEl.innerHTML = "No Pocket transfers yet on this Station.";
             return;
         }
-        const coldAddr = String((pocketStationInfo && pocketStationInfo.cold_address) || "").trim().toLowerCase();
+        const coldAddr = getStationColdAddress();
         const myIsColdReg = Boolean(
             (walletStateSnap && walletStateSnap.is_cold_register) ||
             (coldAddr && myAddress === coldAddr)
@@ -2602,8 +2607,12 @@
         EVT_WITHDRAW_LOCK_CLEARED,
         byId,
         esc,
+        readStorageStr,
+        writeStorageStr,
         bindEnterKey,
         scrollElementIntoViewSmooth,
+        withButtonBusy,
+        setNoticeBox,
         initTactilePressEngine,
         shortAddress,
         formatAddressHighlight,
@@ -2617,6 +2626,8 @@
         formatFeeRatePlain,
         getPolicyBound,
         getEffectiveOpenFloor,
+        getStationColdAddress,
+        getPocketBalanceBig,
         isTimechainRailPreference,
         isColdRegisterUnlocked,
         checkPocketDebitFeasibility,
