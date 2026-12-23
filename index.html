@@ -154,7 +154,7 @@
                                 <span class="env-val-hub">NO OFF-CHAIN MILLISATS</span>
                             </div>
                             <p class="env-spec-desc">
-                                On the Bitcoin timechain, <span class="inline-code">1 sat</span> cannot be divided, and off-chain Lightning <span class="inline-code">millisats</span> cannot settle on L1 (rounding away when channels close). With <span class="inline-code">85.3 trillion</span> whole-number <span class="inline-code">nahs</span> (roughly <span class="inline-code">1,000–1,000,000 nahs</span> per <span class="inline-code">sat</span> at early market rates), single-upvote zaps, per-request AI/API metering, and multi-way creator splits settle in exact integers and withdraw 1-for-1 onto Bitcoin.
+                                On the Bitcoin timechain, <span class="inline-code">1 sat</span> cannot be divided, and off-chain Lightning <span class="inline-code">millisats</span> cannot settle on L1 (rounding away when channels close). With <span class="inline-code">85.3 trillion</span> whole-number <span class="inline-code">nahs</span> (roughly <span class="inline-code">1,000–1,000,000 nahs</span> per <span class="inline-code">sat</span> at early market rates), single-upvote zaps, per-request API metering, and multi-way creator splits settle in exact integers and withdraw 1-for-1 onto Bitcoin.
                             </p>
                         </div>
 
@@ -774,9 +774,14 @@
                         ⏳ Waiting for customer scan...
                     </div>
                     <div id="pos-uri-text" class="uri-banner" style="font-size: 10.5px; text-align: left;"></div>
-                    <button type="button" id="btn-pos-copy-uri" class="btn-cream" style="margin-top: 5px;">
-                        📋 COPY PAYMENT QR LINK
-                    </button>
+                    <div class="cta-grid-2" style="margin-top: 6px;">
+                        <button type="button" id="btn-pos-copy-uri" class="btn-cream">
+                            📋 COPY PAYMENT QR LINK
+                        </button>
+                        <button type="button" id="btn-pos-print-qr" class="btn-cream">
+                            🖨️ PRINT COUNTER QR
+                        </button>
+                    </div>
                 </div>
 
                 <div class="card-cream pos-hide-print">
