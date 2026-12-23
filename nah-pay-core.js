@@ -1,6 +1,6 @@
 // ============================================================================
-// NAH-PAY-CORE.JS (v4.3): LAYER 1B — RUNESTONES, POR, L1 VERIFIERS & QR SVG
-// Design Philosophy: Pure Whole-Number nah • Verify On-Chain • Strict 1-Way DAG
+// NAH-PAY-CORE.JS (v4.4): LAYER 1B — RUNESTONES, POR, TIMECHAIN VERIFIERS & QR
+// Design Philosophy: Pure Whole-Number nahs • Verify On-Chain • Strict 1-Way DAG
 // Load Order: keys (1A) -> core (1B) -> pocket (2) -> drawers (3A) -> app (3B)
 // ============================================================================
 
@@ -60,9 +60,7 @@
     function writeTimedCache(map, key, val, maxEntries = TX_CACHE_MAX) {
         if (map.has(key)) map.delete(key);
         map.set(key, { val, at: Date.now() });
-        while (map.size > maxEntries) {
-            map.delete(map.keys().next().value);
-        }
+        while (map.size > maxEntries) map.delete(map.keys().next().value);
     }
 
     function normalizeExplorerAddress(addr) {
@@ -172,9 +170,7 @@
             fallbackStatusTip || 0
         ));
         if (Number.isSafeInteger(direct) && direct >= minBlock) {
-            if (direct > cachedNahIndexerTip.value) {
-                cachedNahIndexerTip = { value: direct, fetchedAt: Date.now() };
-            }
+            if (direct > cachedNahIndexerTip.value) cachedNahIndexerTip = { value: direct, fetchedAt: Date.now() };
             return direct;
         }
         if (nahData && Array.isArray(nahData.history)) {
@@ -232,11 +228,40 @@
         );
     }
 
+    // Distinguishes explicit HTTP 404 ({ notFound: true }) from network/timeout failures (null) so tracers fail closed on errors
     async function fetchNahIndexerTx(txid) {
         const clean = String(txid ?? "").trim().toLowerCase();
-        return /^[0-9a-f]{64}$/.test(clean)
-            ? await fetchCachedJson(NAH_TX_CACHE, clean, TX_CACHE_TTL_MS, `${EXPLORER_API_BASE}/tx/${clean}`, 8500, (d) => !d.error)
-            : null;
+        if (!/^[0-9a-f]{64}$/.test(clean)) return null;
+        const cached = readTimedCache(NAH_TX_CACHE, clean, TX_CACHE_TTL_MS);
+        if (cached) {
+            if (!cached.notFound) return cached;
+            const nfEntry = NAH_TX_CACHE.get(clean);
+            if (nfEntry && (Date.now() - nfEntry.at) <= STATUS_CACHE_TTL_MS) return cached;
+            NAH_TX_CACHE.delete(clean);
+        }
+        try {
+            const res = await requestRawWithTimeout(`${EXPLORER_API_BASE}/tx/${clean}`, {}, 8500);
+            if (res.status === 404) {
+                const nf = { notFound: true };
+                writeTimedCache(NAH_TX_CACHE, clean, nf);
+                return nf;
+            }
+            if (!res.ok) return null;
+            const data = await res.json();
+            if (data && typeof data === "object") {
+                if (data.error) {
+                    if (/not\s*found/i.test(String(data.error))) {
+                        const nf = { notFound: true };
+                        writeTimedCache(NAH_TX_CACHE, clean, nf);
+                        return nf;
+                    }
+                    return null;
+                }
+                writeTimedCache(NAH_TX_CACHE, clean, data);
+                return data;
+            }
+        } catch (e) {}
+        return null;
     }
 
     async function fetchNahAddressCached(address) {
@@ -323,12 +348,10 @@
             isFirst = false;
         }
         const payload = keys.concatBytes(...chunks);
-        const pushPrefix = payload.length < 76
-            ? new Uint8Array([payload.length])
-            : new Uint8Array([0x4c, payload.length]);
+        const pushPrefix = payload.length < 76 ? new Uint8Array([payload.length]) : new Uint8Array([0x4c, payload.length]);
         const spk = keys.concatBytes(new Uint8Array([0x6a, 0x5d]), pushPrefix, payload);
         if (payload.length > 80 || spk.length > MAX_OP_RETURN_RELAY_BYTES) {
-            throw new Error("Runestone payload exceeds standard Bitcoin OP_RETURN relay limit.");
+            throw new Error("Runestone payload exceeds standard Bitcoin timechain OP_RETURN relay limit.");
         }
         return spk;
     }
@@ -354,8 +377,7 @@
         }
         if (first === 0xfe) {
             if (off + 5 > buf.length) throw new Error("Truncated uint32 varint.");
-            const v = new DataView(buf.buffer, buf.byteOffset + off + 1, 4).getUint32(0, true);
-            return { val: v, next: off + 5 };
+            return { val: new DataView(buf.buffer, buf.byteOffset + off + 1, 4).getUint32(0, true), next: off + 5 };
         }
         throw new Error("Unsupported 64-bit varint in transaction.");
     }
@@ -405,9 +427,8 @@
             const spkLen = readVarInt(buf, off);
             off = spkLen.next;
             if (off + spkLen.val > buf.length) throw new Error("Truncated output scriptPubKey.");
-            const scriptPubKey = buf.slice(off, off + spkLen.val);
+            outputs.push({ value, scriptPubKey: buf.slice(off, off + spkLen.val) });
             off += spkLen.val;
-            outputs.push({ value, scriptPubKey });
         }
         const voutEnd = off;
 
@@ -433,17 +454,15 @@
         off += 4;
         if (off !== buf.length) throw new Error("Unexpected trailing bytes in raw transaction.");
 
-        const verBytes = buf.slice(0, 4);
         const baseTxBytes = isSegwit
-            ? keys.concatBytes(verBytes, buf.subarray(vinStart, voutEnd), locktimeBytes)
+            ? keys.concatBytes(buf.slice(0, 4), buf.subarray(vinStart, voutEnd), locktimeBytes)
             : buf.subarray(0, off);
         return { version, inputs, outputs, witnesses, locktime, baseTxBytes, fullTxBytes: buf };
     }
 
     async function computeRawTxid(rawHex) {
         const keys = K();
-        const parsed = parseRawBitcoinTx(rawHex);
-        const h = await keys.sha256d(parsed.baseTxBytes);
+        const h = await keys.sha256d(parseRawBitcoinTx(rawHex).baseTxBytes);
         return keys.bytesToHex(h.slice().reverse());
     }
 
@@ -527,9 +546,7 @@
             }
             return { status: "NONE", alloc, openVouts };
         }
-        if (payload === "CENOTAPH") {
-            return { status: "CENOTAPH", alloc: new Map(), openVouts: new Set() };
-        }
+        if (payload === "CENOTAPH") return { status: "CENOTAPH", alloc: new Map(), openVouts: new Set() };
 
         const ints = decodeLeb128Stream(payload);
         if (!ints) return { status: "CENOTAPH", alloc: new Map(), openVouts: new Set() };
@@ -550,9 +567,7 @@
             i += 2;
         }
         const edictsFlat = bodyStart >= 0 ? ints.slice(bodyStart) : [];
-        if ((edictsFlat.length % 4) !== 0) {
-            return { status: "CENOTAPH", alloc: new Map(), openVouts: new Set() };
-        }
+        if ((edictsFlat.length % 4) !== 0) return { status: "CENOTAPH", alloc: new Map(), openVouts: new Set() };
 
         const takeTag = (tagNum, count, validator = null) => {
             const arr = fields.get(tagNum);
@@ -584,9 +599,7 @@
             const premine = pmVals ? pmVals[0] : 0n;
             const cap = (terms && capVals) ? capVals[0] : 0n;
             const amt = (terms && amtVals) ? amtVals[0] : 0n;
-            if (premine + (cap * amt) > MAX_U128) {
-                return { status: "CENOTAPH", alloc: new Map(), openVouts: new Set() };
-            }
+            if (premine + (cap * amt) > MAX_U128) return { status: "CENOTAPH", alloc: new Map(), openVouts: new Set() };
         }
         for (const k of fields.keys()) {
             if ((k & 1n) === 0n) return { status: "CENOTAPH", alloc: new Map(), openVouts: new Set() };
@@ -597,9 +610,7 @@
         let remOpen = true;
         let curBlock = 0n;
         let curTx = 0n;
-        const addAlloc = (vo, val) => {
-            alloc.set(vo, (alloc.get(vo) || 0n) + val);
-        };
+        const addAlloc = (vo, val) => alloc.set(vo, (alloc.get(vo) || 0n) + val);
 
         for (let j = 0; j < edictsFlat.length; j += 4) {
             const bDelta = edictsFlat[j];
@@ -618,8 +629,7 @@
                 curTx = txDelta;
             }
             if (curBlock === 0n && curTx > 0n) return { status: "CENOTAPH", alloc: new Map(), openVouts: new Set() };
-            if (!(curBlock === keys.NAH_RUNE_BLOCK && curTx === keys.NAH_RUNE_TX)) continue;
-            if (!known && !remOpen) continue;
+            if (!(curBlock === keys.NAH_RUNE_BLOCK && curTx === keys.NAH_RUNE_TX) || (!known && !remOpen)) continue;
 
             if (outVo === BigInt(outs.length)) {
                 if (!nonOpret.length) continue;
@@ -677,14 +687,12 @@
     function allocateCappedRunestoneOutputs(outputs, knownInputNahBig, exactInputNah = true) {
         const capN = knownInputNahBig > 0n ? knownInputNahBig : 0n;
         const rsKnown = allocateRunestoneNahOutputs(outputs, capN);
-        if (exactInputNah) {
-            return { status: rsKnown.status, alloc: rsKnown.alloc, possibleVouts: new Set() };
-        }
+        if (exactInputNah) return { status: rsKnown.status, alloc: rsKnown.alloc, possibleVouts: new Set() };
+
         const rsOpen = allocateRunestoneNahOutputs(outputs, null);
         const possibleVouts = new Set(rsOpen.openVouts);
-        for (const [vo, amt] of rsOpen.alloc.entries()) {
-            if (amt > 0n) possibleVouts.add(vo);
-        }
+        for (const [vo, amt] of rsOpen.alloc.entries()) if (amt > 0n) possibleVouts.add(vo);
+
         const multiOpen = rsOpen.openVouts.size > 1;
         const alloc = new Map();
         if (capN > 0n && rsKnown.status !== "CENOTAPH") {
@@ -721,21 +729,11 @@
             arr[256] = await keys.taggedHash(keys.POR_LEAF_HASH_TAG, keys.utf8Bytes("EMPTY"));
             const z8 = keys.uint64BigEndianBytes(0n);
             for (let d = 255; d >= 0; d--) {
-                arr[d] = await keys.taggedHash(
-                    keys.POR_NODE_HASH_TAG,
-                    new Uint8Array([d]),
-                    arr[d + 1], z8,
-                    arr[d + 1], z8
-                );
+                arr[d] = await keys.taggedHash(keys.POR_NODE_HASH_TAG, new Uint8Array([d]), arr[d + 1], z8, arr[d + 1], z8);
             }
             return Object.freeze(arr);
         })();
-        try {
-            return await emptyPorSubtreePromise;
-        } catch (err) {
-            emptyPorSubtreePromise = null;
-            throw err;
-        }
+        try { return await emptyPorSubtreePromise; } catch (err) { emptyPorSubtreePromise = null; throw err; }
     }
 
     async function verifyPaymentReceipt(receipt, stationPubkeyHex) {
@@ -804,34 +802,21 @@
                 detail: `Split-view equivocation at proof #${seq}: Station presented two different signed reserve roots.`
             };
         }
-        if (POR_SEQ_TRACKER.has(key)) POR_SEQ_TRACKER.delete(key);
+        writeTimedCache(POR_SEQ_TRACKER, key, sig, POR_SEQ_MAX_TRACKED);
         POR_SEQ_TRACKER.set(key, sig);
-        while (POR_SEQ_TRACKER.size > POR_SEQ_MAX_TRACKED) {
-            POR_SEQ_TRACKER.delete(POR_SEQ_TRACKER.keys().next().value);
-        }
         return { equivocated: false, detail: "" };
     }
 
     async function verifyPorRootEnvelope(porMeta, stationPubkeyHex, vaultAddress, opts = {}) {
         const keys = K();
-        if (!porMeta || typeof porMeta !== "object") {
-            throw new Error("Station reserve proof is missing.");
-        }
-        if (!keys.isHexStr(stationPubkeyHex, 64)) {
-            throw new Error("Invalid Station signing public key.");
-        }
+        if (!porMeta || typeof porMeta !== "object") throw new Error("Station reserve proof is missing.");
+        if (!keys.isHexStr(stationPubkeyHex, 64)) throw new Error("Invalid Station signing public key.");
         const stPk32 = keys.hexToBytes(stationPubkeyHex);
-        if (!keys.liftX(stPk32)) {
-            throw new Error("Invalid Station signing public key point.");
-        }
+        if (!keys.liftX(stPk32)) throw new Error("Invalid Station signing public key point.");
 
         const cleanV = String(vaultAddress || porMeta.vault_address || "").trim().toLowerCase();
-        if (!keys.isValidP2trAddress(cleanV)) {
-            throw new Error("Invalid Bitcoin timechain Vault address.");
-        }
-        if (!keys.isHexStr(porMeta.por_root_hex, 64)) {
-            throw new Error("Invalid reserve proof root hash.");
-        }
+        if (!keys.isValidP2trAddress(cleanV)) throw new Error("Invalid Bitcoin timechain Vault address.");
+        if (!keys.isHexStr(porMeta.por_root_hex, 64)) throw new Error("Invalid reserve proof root hash.");
         const rHex = String(porMeta.por_root_hex).trim().toLowerCase();
         const totLiabBig = keys.parseNonNegBigInt(porMeta.por_total_liabilities_nah, keys.MAX_NAH_SUPPLY);
         const leafCnt = Number(porMeta.por_leaf_count);
@@ -839,33 +824,25 @@
         if (totLiabBig === null || !Number.isInteger(leafCnt) || leafCnt < 0 || leafCnt > 50000000) {
             throw new Error("Reserve proof totals are out of bounds.");
         }
-        if (!Number.isSafeInteger(rTs) || rTs <= 0) {
-            throw new Error("Reserve proof timestamp is missing.");
-        }
+        if (!Number.isSafeInteger(rTs) || rTs <= 0) throw new Error("Reserve proof timestamp is missing.");
 
-        const offsetSec = Number(opts.serverTimeOffsetSec || 0);
-        const nowSec = Math.floor(Date.now() / 1000) + Math.round(offsetSec);
+        const nowSec = Math.floor(Date.now() / 1000) + Math.round(Number(opts.serverTimeOffsetSec || 0));
         const maxAge = Number(opts.maxAgeSec || POR_PROOF_MAX_AGE_SEC);
         if (rTs < (nowSec - maxAge) || rTs > (nowSec + 60)) {
             throw new Error("Station reserve proof is stale — refresh your Pocket.");
         }
 
         if (leafCnt === 0) {
-            const expectedEmpty = await computePorEmptyRootHash(cleanV, rTs);
-            if (totLiabBig !== 0n || rHex !== expectedEmpty) {
+            if (totLiabBig !== 0n || rHex !== (await computePorEmptyRootHash(cleanV, rTs))) {
                 throw new Error("Empty reserve proof root failed verification.");
             }
         } else if (totLiabBig < BigInt(leafCnt)) {
             throw new Error("Reserve proof liabilities are below active Pocket count.");
         }
 
-        if (!keys.isHexStr(porMeta.por_sig_hex, 128)) {
-            throw new Error("Reserve proof signature is missing.");
-        }
+        if (!keys.isHexStr(porMeta.por_sig_hex, 128)) throw new Error("Reserve proof signature is missing.");
         const rootDigest = await keys.taggedProtocolDigest(
-            keys.POR_ROOT_DOMAIN_TAG,
-            "por_root",
-            cleanV, rHex, totLiabBig.toString(), String(leafCnt), String(rTs)
+            keys.POR_ROOT_DOMAIN_TAG, "por_root", cleanV, rHex, totLiabBig.toString(), String(leafCnt), String(rTs)
         );
         if (!(await keys.schnorrVerify(rootDigest, stPk32, keys.hexToBytes(porMeta.por_sig_hex)))) {
             throw new Error("Station reserve proof signature is invalid.");
@@ -879,9 +856,7 @@
             const normPub = opts.publicUrl ? keys.normalizeOptionalStationUrl(opts.publicUrl, true) : "";
             const vaultPk32 = keys.decodeP2trAddress(cleanV);
             const bindDigest = await keys.taggedProtocolDigest(
-                keys.VAULT_BIND_DOMAIN_TAG,
-                "vault_bind",
-                normPub, keys.bytesToHex(stPk32), cleanV, rHex, String(rTs)
+                keys.VAULT_BIND_DOMAIN_TAG, "vault_bind", normPub, keys.bytesToHex(stPk32), cleanV, rHex, String(rTs)
             );
             if (!(await keys.schnorrVerify(bindDigest, vaultPk32, keys.hexToBytes(bindSigHex)))) {
                 throw new Error("Station could not prove cryptographic ownership of its Bitcoin timechain Vault address.");
@@ -910,17 +885,15 @@
 
             const liabBig = keys.parseNonNegBigInt(proof.liability_nah, keys.MAX_NAH_SUPPLY);
             if (liabBig === null) return false;
-            if (opts.expectedLiabilityBig !== undefined && opts.expectedLiabilityBig !== null) {
-                if (liabBig !== BigInt(opts.expectedLiabilityBig)) return false;
+            if (opts.expectedLiabilityBig !== undefined && opts.expectedLiabilityBig !== null && liabBig !== BigInt(opts.expectedLiabilityBig)) {
+                return false;
             }
 
             const steps = Array.isArray(proof.steps) ? proof.steps : [];
             if (steps.length > 256) return false;
 
             const key32 = await keys.taggedHash(keys.POR_LEAF_HASH_TAG, keys.utf8Bytes("KEY|"), keys.utf8Bytes(cleanA));
-            if (proof.leaf_key_hex && String(proof.leaf_key_hex).trim().toLowerCase() !== keys.bytesToHex(key32)) {
-                return false;
-            }
+            if (proof.leaf_key_hex && String(proof.leaf_key_hex).trim().toLowerCase() !== keys.bytesToHex(key32)) return false;
             const keyInt = keys.bytesToBigInt(key32);
             const emptyTree = await getEmptyPorSubtreeHashes();
             const z8 = keys.uint64BigEndianBytes(0n);
@@ -938,13 +911,12 @@
                 return curH;
             };
 
-            if (env.leafCount === 0) {
-                return liabBig === 0n && steps.length === 0 && !proof.leaf_blind_hex;
-            }
+            if (env.leafCount === 0) return liabBig === 0n && steps.length === 0 && !proof.leaf_blind_hex;
             if (liabBig > env.totalLiabilitiesBig) return false;
             if (env.leafCount === 1) {
-                if (liabBig > 0n && (steps.length !== 0 || liabBig !== env.totalLiabilitiesBig)) return false;
-                if (liabBig === 0n && steps.length !== 1) return false;
+                if ((liabBig > 0n && (steps.length !== 0 || liabBig !== env.totalLiabilitiesBig)) || (liabBig === 0n && steps.length !== 1)) {
+                    return false;
+                }
             } else if (liabBig > 0n && steps.length === 0) {
                 return false;
             }
@@ -954,11 +926,7 @@
             if (liabBig > 0n) {
                 if (!keys.isHexStr(proof.leaf_blind_hex, 64)) return false;
                 curH = await keys.taggedHash(
-                    keys.POR_LEAF_HASH_TAG,
-                    keys.utf8Bytes("LEAF|"),
-                    key32,
-                    keys.uint64BigEndianBytes(liabBig),
-                    keys.hexToBytes(proof.leaf_blind_hex)
+                    keys.POR_LEAF_HASH_TAG, keys.utf8Bytes("LEAF|"), key32, keys.uint64BigEndianBytes(liabBig), keys.hexToBytes(proof.leaf_blind_hex)
                 );
             } else {
                 if (proof.leaf_blind_hex) return false;
@@ -986,14 +954,13 @@
             }
 
             if (curS !== env.totalLiabilitiesBig) return false;
-            const finalRoot = await foldEmpty(curH, curS, curDepth, 0);
-            return keys.bytesToHex(finalRoot) === env.rootHex;
+            return keys.bytesToHex(await foldEmpty(curH, curS, curDepth, 0)) === env.rootHex;
         } catch (e) {
             return false;
         }
     }
 
-    // --- 4. PRUNED-AWARE VAULT-ANCESTOR RUNESTONE TRACER & SHARED DUAL-SOURCE SNAPSHOT ---
+    // --- 4. 404-AWARE PRUNED & PLAIN-SATS VOUT 0 TRACER + SHARED 2-SOURCE SNAPSHOT ---
     function parseNahIndexerUtxo(u, fallbackAddress = "") {
         const keys = K();
         if (!u || typeof u !== "object") return null;
@@ -1034,14 +1001,26 @@
                 if (Number(rawIdx) === vo) return o;
             }
         }
-        if (hasExplicitIndex) return null;
-        return vo < outputsList.length ? outputsList[vo] : null;
+        return hasExplicitIndex ? null : (vo < outputsList.length ? outputsList[vo] : null);
+    }
+
+    function hasTxInAddressHistory(nahData, txidLow) {
+        if (!nahData || !Array.isArray(nahData.history) || !txidLow) return false;
+        const prefix = `${txidLow}:`;
+        for (const item of nahData.history) {
+            if (!item || typeof item !== "object") continue;
+            const hTx = String(item.txid ?? item.tx_hash ?? "").trim().toLowerCase();
+            if (hTx === txidLow) return true;
+            const hOp = String(item.outpoint ?? "").trim().toLowerCase();
+            if (hOp.startsWith(prefix)) return true;
+        }
+        return false;
     }
 
     function createTxTracer(effNahTip = 0, vaultAddress = "", preloadedConfirmedVaultOps = null) {
         const keys = K();
         const cleanVault = String(vaultAddress ?? "").trim().toLowerCase();
-        const minConfirmations = keys.MIN_L1_CONFIRMATIONS;
+        const minConfirmations = keys.MIN_TIMECHAIN_CONFIRMATIONS;
         const runeBlockNum = Number(keys.NAH_RUNE_BLOCK);
 
         const txMemo = new Map();
@@ -1049,11 +1028,8 @@
         let fetchBudget = MAX_DEPOSIT_ANCESTOR_FETCHES;
 
         const isHeight3Conf = (bh) => Boolean(
-            Number.isInteger(bh) &&
-            bh >= runeBlockNum &&
-            effNahTip >= runeBlockNum &&
-            bh <= effNahTip &&
-            (effNahTip - bh + 1) >= minConfirmations
+            Number.isInteger(bh) && bh >= runeBlockNum && effNahTip >= runeBlockNum &&
+            bh <= effNahTip && (effNahTip - bh + 1) >= minConfirmations
         );
 
         const getParsedTx = async (txid) => {
@@ -1078,23 +1054,38 @@
             }
         };
 
-        const resolveInputFromIndexedChildTx = async (childTxid, parentTxid, parentVo, childParsed = null) => {
-            const childNahTx = await fetchNahIndexerTx(childTxid);
-            if (!childNahTx || !Array.isArray(childNahTx.inputs)) return null;
-            const parsedChild = childParsed || (await getParsedTx(childTxid));
-            if (!parsedChild || childNahTx.inputs.length !== parsedChild.inputs.length) return null;
-            const inIdx = parsedChild.inputs.findIndex(
-                (inp) => inp.txid.toLowerCase() === parentTxid && inp.vout === parentVo
-            );
-            if (inIdx < 0) return null;
-            const inObj = childNahTx.inputs[inIdx];
-            const inNah = keys.parseNonNegBigInt(
-                inObj && (inObj.nah ?? inObj.nah_amount ?? inObj.amount ?? 0),
-                keys.MAX_NAH_SUPPLY
-            ) ?? 0n;
-            const inAddr = String((inObj && inObj.address) || "").trim().toLowerCase();
-            const isVaultOwned = Boolean(cleanVault && inNah > 0n && inAddr === cleanVault);
-            return { nah: inNah, vaultBackedNah: isVaultOwned ? inNah : 0n };
+        const resolveInputFromIndexedChildTx = async (childTxid, parentTxid, parentVo, childParsed = null, preloadedChildNahTx = undefined) => {
+            const childNahTx = preloadedChildNahTx !== undefined ? preloadedChildNahTx : (await fetchNahIndexerTx(childTxid));
+            if (!childNahTx || childNahTx.notFound || !Array.isArray(childNahTx.inputs)) return null;
+
+            const wantOp = `${parentTxid}:${parentVo}`;
+            let inObj = null;
+            let sawExplicitInputOp = false;
+            for (const cand of childNahTx.inputs) {
+                if (!cand || typeof cand !== "object") continue;
+                const cOp = String(cand.outpoint ?? "").trim().toLowerCase();
+                const cTx = String(cand.txid ?? "").trim().toLowerCase();
+                const cVo = cand.vout ?? cand.output_index ?? cand.n;
+                if (cOp || (cTx && cVo !== undefined && cVo !== null)) {
+                    sawExplicitInputOp = true;
+                    if (cOp === wantOp || (cTx === parentTxid && Number(cVo) === parentVo)) {
+                        inObj = cand;
+                        break;
+                    }
+                }
+            }
+            if (!inObj && !sawExplicitInputOp) {
+                const parsedChild = childParsed || (await getParsedTx(childTxid));
+                if (parsedChild && childNahTx.inputs.length === parsedChild.inputs.length) {
+                    const inIdx = parsedChild.inputs.findIndex((inp) => inp.txid.toLowerCase() === parentTxid && inp.vout === parentVo);
+                    if (inIdx >= 0) inObj = childNahTx.inputs[inIdx];
+                }
+            }
+            if (!inObj) return null;
+
+            const inNah = keys.parseNonNegBigInt(inObj.nah ?? inObj.nah_amount ?? inObj.amount ?? 0, keys.MAX_NAH_SUPPLY) ?? 0n;
+            const inAddr = String(inObj.address ?? "").trim().toLowerCase();
+            return { nah: inNah, vaultBackedNah: (cleanVault && inNah > 0n && inAddr === cleanVault) ? inNah : 0n };
         };
 
         const traceTxOutputs = async (txid, depthLeft) => {
@@ -1111,6 +1102,11 @@
                 return empty;
             }
 
+            // Upfront check: if clean is already mined (1-2+ confs) in nah_core's 144-block undo window, read 3-conf parent inputs directly
+            const cleanSt = await fetchMempoolTxStatus(clean);
+            const cleanBh = (cleanSt && cleanSt.confirmed) ? Math.floor(Number(cleanSt.block_height || 0)) : 0;
+            const cleanNahTx = (cleanBh >= runeBlockNum && cleanBh <= effNahTip) ? (await fetchNahIndexerTx(clean)) : undefined;
+
             let totalInNah = 0n;
             let totalVaultBackedInNah = 0n;
             let exactInputs = true;
@@ -1118,22 +1114,33 @@
             for (const inp of parsed.inputs) {
                 const pTxid = inp.txid.toLowerCase();
                 const pVout = inp.vout;
-                let pRes = await traceOutpointNah(pTxid, pVout, depthLeft - 1);
+                const pOp = `${pTxid}:${pVout}`;
+                let pRes = null;
 
-                // Fallback for 3+-conf pruned parents when child tx is already indexed by nah_core (144-block undo window)
-                if (!pRes.ok) {
+                if (preloadedConfirmedVaultOps && preloadedConfirmedVaultOps.has(pOp)) {
+                    const vNah = preloadedConfirmedVaultOps.get(pOp) ?? 0n;
+                    pRes = { nah: vNah, ok: true, vaultBackedNah: vNah, confirmed3: true, blockHeight: 0 };
+                } else if (cleanNahTx && !cleanNahTx.notFound) {
                     const pSt = await fetchMempoolTxStatus(pTxid);
                     const pBh = (pSt && pSt.confirmed) ? Math.floor(Number(pSt.block_height || 0)) : 0;
                     if (isHeight3Conf(pBh)) {
-                        const viaChild = await resolveInputFromIndexedChildTx(clean, pTxid, pVout, parsed);
+                        const viaChild = await resolveInputFromIndexedChildTx(clean, pTxid, pVout, parsed, cleanNahTx);
                         if (viaChild) {
-                            pRes = {
-                                nah: viaChild.nah,
-                                ok: true,
-                                vaultBackedNah: viaChild.vaultBackedNah,
-                                confirmed3: true,
-                                blockHeight: pBh
-                            };
+                            pRes = { nah: viaChild.nah, ok: true, vaultBackedNah: viaChild.vaultBackedNah, confirmed3: true, blockHeight: pBh };
+                        }
+                    }
+                }
+
+                if (!pRes) {
+                    pRes = await traceOutpointNah(pTxid, pVout, depthLeft - 1);
+                    if (!pRes.ok) {
+                        const pSt = await fetchMempoolTxStatus(pTxid);
+                        const pBh = (pSt && pSt.confirmed) ? Math.floor(Number(pSt.block_height || 0)) : 0;
+                        if (isHeight3Conf(pBh)) {
+                            const viaChild = await resolveInputFromIndexedChildTx(clean, pTxid, pVout, parsed, cleanNahTx);
+                            if (viaChild) {
+                                pRes = { nah: viaChild.nah, ok: true, vaultBackedNah: viaChild.vaultBackedNah, confirmed3: true, blockHeight: pBh };
+                            }
                         }
                     }
                 }
@@ -1167,18 +1174,12 @@
                     }
                 }
 
-                // External / non-Vault payouts consume Vault inputs conservatively;
-                // remaining Vault backing is distributed per-vout so spent siblings never inflate coverage
-                const remAfterNonVault = totalVaultBackedInNah > nonVaultOutNah
-                    ? (totalVaultBackedInNah - nonVaultOutNah)
-                    : 0n;
+                const remAfterNonVault = totalVaultBackedInNah > nonVaultOutNah ? (totalVaultBackedInNah - nonVaultOutNah) : 0n;
                 const vaultCapTotal = sumVaultAddrOuts < remAfterNonVault ? sumVaultAddrOuts : remAfterNonVault;
 
                 if (vaultCapTotal > 0n && sumVaultAddrOuts > 0n) {
                     for (const item of vaultAddrEntries) {
-                        const backedAmt = sumVaultAddrOuts <= vaultCapTotal
-                            ? item.amt
-                            : ((item.amt * vaultCapTotal) / sumVaultAddrOuts);
+                        const backedAmt = sumVaultAddrOuts <= vaultCapTotal ? item.amt : ((item.amt * vaultCapTotal) / sumVaultAddrOuts);
                         if (backedAmt > 0n) vaultBackedByVout.set(item.vo, backedAmt);
                     }
                 }
@@ -1209,30 +1210,20 @@
             }
 
             const nahTx = await fetchNahIndexerTx(clean);
-            const nahHeight = nahTx ? Math.floor(Number(nahTx.height ?? nahTx.block_height ?? 0)) : 0;
+            const nahHeight = (nahTx && !nahTx.notFound) ? Math.floor(Number(nahTx.height ?? nahTx.block_height ?? 0)) : 0;
 
-            // Pre-Runes Bitcoin timechain blocks (1 <= height < 946,855) carry 0 nah
-            if (nahTx && nahHeight > 0 && nahHeight < runeBlockNum) {
+            if (nahTx && !nahTx.notFound && nahHeight > 0 && nahHeight < runeBlockNum) {
                 return { nah: 0n, ok: true, vaultBackedNah: 0n, confirmed3: true, blockHeight: nahHeight };
             }
 
-            // Authoritative 3-conf anchor within the synced nah_core tip window
-            if (nahTx && isHeight3Conf(nahHeight) && Array.isArray(nahTx.outputs)) {
+            if (nahTx && !nahTx.notFound && isHeight3Conf(nahHeight) && Array.isArray(nahTx.outputs)) {
                 const hit = matchNahIndexerTxOutput(nahTx.outputs, vo);
                 if (hit) {
-                    if (hit.is_op_return) {
-                        return { nah: 0n, ok: true, vaultBackedNah: 0n, confirmed3: true, blockHeight: nahHeight };
-                    }
+                    if (hit.is_op_return) return { nah: 0n, ok: true, vaultBackedNah: 0n, confirmed3: true, blockHeight: nahHeight };
                     const nahVal = keys.parseNonNegBigInt(hit.nah ?? hit.nah_amount ?? hit.amount ?? 0, keys.MAX_NAH_SUPPLY) ?? 0n;
                     const outAddr = String(hit.address ?? "").trim().toLowerCase();
                     const isVaultOwned = Boolean(cleanVault && nahVal > 0n && outAddr === cleanVault);
-                    return {
-                        nah: nahVal,
-                        ok: true,
-                        vaultBackedNah: isVaultOwned ? nahVal : 0n,
-                        confirmed3: true,
-                        blockHeight: nahHeight
-                    };
+                    return { nah: nahVal, ok: true, vaultBackedNah: isVaultOwned ? nahVal : 0n, confirmed3: true, blockHeight: nahHeight };
                 }
             }
 
@@ -1242,8 +1233,8 @@
                 return { nah: 0n, ok: true, vaultBackedNah: 0n, confirmed3: true, blockHeight: stBh };
             }
 
-            // Resolve 3+ conf plain-BTC fee coins (including vout 0) & >3-week pruned nah txs via nah_core SQLite state
-            if (isHeight3Conf(stBh) && !nahTx) {
+            // 3+ conf plain-sats fee coins (including vout 0) & >3-week pruned nahs txs: only treat nahTx as absent on explicit 404 (nahTx.notFound)
+            if (isHeight3Conf(stBh) && (!nahTx || nahTx.notFound)) {
                 const parsed3 = await getParsedTx(clean);
                 if (parsed3) {
                     if (vo >= parsed3.outputs.length || parsed3.outputs[vo].scriptPubKey[0] === 0x6a) {
@@ -1255,36 +1246,28 @@
                     }
                 }
 
-                let ownerAddr = (parsed3 && parsed3.outputs[vo])
-                    ? keys.spkToP2trAddress(parsed3.outputs[vo].scriptPubKey)
-                    : "";
-                if (!ownerAddr) {
-                    const mpTx = await fetchMempoolTx(clean);
-                    const voObj = (mpTx && Array.isArray(mpTx.vout)) ? mpTx.vout[vo] : null;
-                    ownerAddr = normalizeExplorerAddress(voObj && voObj.scriptpubkey_address);
-                }
+                if (nahTx && nahTx.notFound) {
+                    let ownerAddr = (parsed3 && parsed3.outputs[vo]) ? keys.spkToP2trAddress(parsed3.outputs[vo].scriptPubKey) : "";
+                    if (!ownerAddr) {
+                        const mpTx = await fetchMempoolTx(clean);
+                        const voObj = (mpTx && Array.isArray(mpTx.vout)) ? mpTx.vout[vo] : null;
+                        ownerAddr = normalizeExplorerAddress(voObj && voObj.scriptpubkey_address);
+                    }
 
-                if (ownerAddr) {
-                    const [ownerNahData, outspend] = await Promise.all([
-                        fetchNahAddressCached(ownerAddr),
-                        fetchMempoolOutspend(clean, vo)
-                    ]);
-                    if (ownerNahData && Array.isArray(ownerNahData.utxos)) {
-                        for (const rawNu of ownerNahData.utxos) {
-                            const p = parseNahIndexerUtxo(rawNu, ownerAddr);
-                            if (p && p.outpoint === op && p.nah > 0n) {
-                                const isVaultOwned = Boolean(cleanVault && ownerAddr.toLowerCase() === cleanVault);
-                                return {
-                                    nah: p.nah,
-                                    ok: true,
-                                    vaultBackedNah: isVaultOwned ? p.nah : 0n,
-                                    confirmed3: true,
-                                    blockHeight: stBh
-                                };
+                    if (ownerAddr) {
+                        const [ownerNahData, outspend] = await Promise.all([
+                            fetchNahAddressCached(ownerAddr),
+                            fetchMempoolOutspend(clean, vo)
+                        ]);
+                        if (ownerNahData && Array.isArray(ownerNahData.utxos) && outspend) {
+                            for (const rawNu of ownerNahData.utxos) {
+                                const p = parseNahIndexerUtxo(rawNu, ownerAddr);
+                                if (p && p.outpoint === op && p.nah > 0n) {
+                                    const isVaultOwned = Boolean(cleanVault && ownerAddr.toLowerCase() === cleanVault);
+                                    return { nah: p.nah, ok: true, vaultBackedNah: isVaultOwned ? p.nah : 0n, confirmed3: true, blockHeight: stBh };
+                                }
                             }
-                        }
 
-                        if (outspend) {
                             const ownerSyncedTip = extractEffectiveNahSyncedTip(ownerNahData, effNahTip) || effNahTip;
                             if (!outspend.spent) {
                                 return { nah: 0n, ok: true, vaultBackedNah: 0n, confirmed3: true, blockHeight: stBh };
@@ -1294,23 +1277,21 @@
                             const spBh = spConf ? Math.floor(Number(outspend.status.block_height || 0)) : 0;
 
                             if (spConf && spBh > ownerSyncedTip) {
-                                // Spent in a newly mined block ahead of nah_core's 10s poll loop -> still unspent in ownerNahData.utxos
                                 return { nah: 0n, ok: true, vaultBackedNah: 0n, confirmed3: true, blockHeight: stBh };
                             }
-                            if (spTxid && (!spConf || (spBh >= runeBlockNum && (ownerSyncedTip - spBh) <= NAH_CORE_UNDO_WINDOW_SAFE_BLOCKS))) {
+                            if (!spConf && !hasTxInAddressHistory(ownerNahData, clean) && (!spTxid || !hasTxInAddressHistory(ownerNahData, spTxid))) {
+                                return { nah: 0n, ok: true, vaultBackedNah: 0n, confirmed3: true, blockHeight: stBh };
+                            }
+                            if (spConf && spTxid && spBh >= runeBlockNum && (ownerSyncedTip - spBh) <= NAH_CORE_UNDO_WINDOW_SAFE_BLOCKS) {
                                 const spNahTx = await fetchNahIndexerTx(spTxid);
-                                if (!spNahTx) {
+                                if (spNahTx && spNahTx.notFound) {
                                     return { nah: 0n, ok: true, vaultBackedNah: 0n, confirmed3: true, blockHeight: stBh };
                                 }
-                                const viaSpender = await resolveInputFromIndexedChildTx(spTxid, clean, vo);
-                                if (viaSpender) {
-                                    return {
-                                        nah: viaSpender.nah,
-                                        ok: true,
-                                        vaultBackedNah: viaSpender.vaultBackedNah,
-                                        confirmed3: true,
-                                        blockHeight: stBh
-                                    };
+                                if (spNahTx && !spNahTx.notFound) {
+                                    const viaSpender = await resolveInputFromIndexedChildTx(spTxid, clean, vo, null, spNahTx);
+                                    if (viaSpender) {
+                                        return { nah: viaSpender.nah, ok: true, vaultBackedNah: viaSpender.vaultBackedNah, confirmed3: true, blockHeight: stBh };
+                                    }
                                 }
                             }
                         }
@@ -1326,15 +1307,7 @@
             const rawAlloc = txTrace.alloc.get(vo) ?? 0n;
             const vBacked = txTrace.vaultBackedByVout.get(vo) ?? 0n;
 
-            if (txTrace.exact) {
-                return {
-                    nah: rawAlloc,
-                    ok: true,
-                    vaultBackedNah: vBacked,
-                    confirmed3: false,
-                    blockHeight: stBh
-                };
-            }
+            if (txTrace.exact) return { nah: rawAlloc, ok: true, vaultBackedNah: vBacked, confirmed3: false, blockHeight: stBh };
             if (!txTrace.isCenotaph && rawAlloc === 0n && !txTrace.possibleVouts.has(vo)) {
                 return { nah: 0n, ok: true, vaultBackedNah: 0n, confirmed3: false, blockHeight: stBh };
             }
@@ -1382,12 +1355,7 @@
             const rawConf = Boolean(mu.status && mu.status.confirmed);
             const bh = Math.floor(Number((mu.status && mu.status.block_height) || 0));
             const valBig = keys.parseNonNegBigInt(mu.value ?? 0, keys.MAX_SATS_SUPPLY) ?? 0n;
-            const conf3 = Boolean(
-                rawConf &&
-                bh >= 1 &&
-                bh <= effNahTip &&
-                (effNahTip - bh + 1) >= keys.MIN_L1_CONFIRMATIONS
-            );
+            const conf3 = Boolean(rawConf && bh >= 1 && bh <= effNahTip && (effNahTip - bh + 1) >= keys.MIN_TIMECHAIN_CONFIRMATIONS);
             mpMap.set(op, { outpoint: op, txid, vout, confirmed: conf3, rawConfirmed: rawConf, blockHeight: bh, sats: valBig });
             if (!conf3 && !isSessionOutpointSpent(op)) {
                 confirmingCoins.push({
@@ -1443,8 +1411,7 @@
         };
     }
 
-    // Fail-closed 2-source Bitcoin timechain coin verifier (matches Cool Wallet Dual-Vault Safety Gate)
-    async function fetchCrossVerifiedL1Coins(address) {
+    async function fetchCrossVerifiedTimechainCoins(address) {
         const keys = K();
         const snap = await fetchDualSourceAddressSnapshot(address);
 
@@ -1471,7 +1438,6 @@
 
         let incomingConfirmingNah = snap.confirmingIndexedNah + unconfirmedHistNah;
 
-        // Trace 0-conf unindexed UTXOs (e.g. fresh Cool Wallet packet splits) when no 3-conf nah coins are ready yet
         if (snap.confirmedNahCoins.length === 0 && unconfirmedHistNah === 0n) {
             const unindexedZeroConf = snap.confirmingCoins.filter((c) => !snap.allIndexedNahOutpoints.has(c.outpoint));
             if (unindexedZeroConf.length > 0) {
@@ -1493,7 +1459,7 @@
         };
     }
 
-    async function verifyIndependentVaultL1Nah(vaultAddress, requiredLiabilitiesBig) {
+    async function verifyIndependentVaultTimechainNah(vaultAddress, requiredLiabilitiesBig) {
         const keys = K();
         const cleanV = String(vaultAddress ?? "").trim().toLowerCase();
         const reqBig = keys.parseNonNegBigInt(requiredLiabilitiesBig ?? 0, keys.MAX_NAH_SUPPLY) ?? 0n;
@@ -1516,8 +1482,6 @@
             };
         }
 
-        // Trace unspent < 3-conf Vault outputs (0, 1, and 2 confirmations) per-vout back to 3-conf Vault ancestors;
-        // external RBF deposits contribute 0n because their 3-conf parents do not belong to cleanV
         let mempoolVaultNah = 0n;
         const pendingVaultEntries = [];
         for (const [op, mpEntry] of snap.mpMap.entries()) {
@@ -1553,7 +1517,7 @@
         };
     }
 
-    function synthesizeReserveHealth(stationInfo, porMeta, l1Check) {
+    function synthesizeReserveHealth(stationInfo, porMeta, tcCheck) {
         const keys = K();
         const stCode = String((stationInfo && stationInfo.status) || "HEALTHY").toUpperCase();
         const stNote = String((stationInfo && stationInfo.status_note) || "");
@@ -1561,14 +1525,11 @@
         const indexerSynced = Boolean(stationInfo && stationInfo.indexer_synced !== false);
         const liabBig = keys.parseNonNegBigInt((porMeta && porMeta.por_total_liabilities_nah) ?? 0, keys.MAX_NAH_SUPPLY) ?? 0n;
 
-        const explorerOfflineOnly = Boolean(l1Check && l1Check.explorerOffline && porSolvent && stCode !== "RESERVE_DEFICIT");
-        const confirmedDeficit = Boolean(l1Check && !l1Check.explorerOffline && !l1Check.coversLiabilities);
+        const explorerOfflineOnly = Boolean(tcCheck && tcCheck.explorerOffline && porSolvent && stCode !== "RESERVE_DEFICIT");
+        const confirmedDeficit = Boolean(tcCheck && !tcCheck.explorerOffline && !tcCheck.coversLiabilities);
         const reserveHealthy = Boolean(
-            porSolvent &&
-            indexerSynced &&
-            stCode !== "RESERVE_DEFICIT" &&
-            !confirmedDeficit &&
-            (!l1Check || l1Check.coversLiabilities || l1Check.explorerOffline)
+            porSolvent && indexerSynced && stCode !== "RESERVE_DEFICIT" && !confirmedDeficit &&
+            (!tcCheck || tcCheck.coversLiabilities || tcCheck.explorerOffline)
         );
 
         let reason = "";
@@ -1578,7 +1539,7 @@
             reason = stNote || "Station reserve proof reports a 1-for-1 deficit.";
         } else if (confirmedDeficit) {
             severeAlert = true;
-            reason = l1Check.reason || `Verified Vault nah is below ${keys.formatNahInt(liabBig)} Pocket liabilities.`;
+            reason = tcCheck.reason || `Verified Vault nahs balance is below ${keys.formatNahInt(liabBig)} Pocket liabilities.`;
         } else if (!indexerSynced) {
             reason = stNote || "Station is syncing with the latest Bitcoin timechain block.";
         } else if (explorerOfflineOnly) {
@@ -1587,16 +1548,17 @@
             reason = stNote;
         }
 
-        return {
-            reserveHealthy,
-            severeAlert,
-            explorerOfflineOnly,
-            confirmedDeficit,
-            reason
-        };
+        return { reserveHealthy, severeAlert, explorerOfflineOnly, confirmedDeficit, reason };
     }
 
     // --- 5. SHARED CLEAN-CHANGE FEE SELECTOR, WITHDRAWAL VERIFIER & DEPOSIT BUILDER ---
+    function isBetterFeePlan(cand, best) {
+        if (!best) return true;
+        if (cand.paidSats !== best.paidSats) return cand.paidSats < best.paidSats;
+        if (cand.tier !== best.tier) return cand.tier < best.tier;
+        return cand.inputCount < best.inputCount;
+    }
+
     function buildFeeCoinCandidates(btcFeeCoins, includeEmpty = false) {
         const keys = K();
         const asc = (btcFeeCoins || [])
@@ -1649,13 +1611,13 @@
         const { asc, desc, candidates } = buildFeeCoinCandidates(btcFeeCoins, false);
         if (!asc.length) {
             if (lockedBtcFeeCoinsCount > 0) {
-                return { ok: false, reason: `Your ${lockedBtcFeeCoinsCount} Bitcoin fee coin(s) (${Number(lockedBtcFeeSats).toLocaleString("en-US")} sats) are temporarily reserved by a Station lock.` };
+                return { ok: false, reason: `Your ${lockedBtcFeeCoinsCount} Bitcoin timechain fee coin(s) (${keys.formatSatsInt(lockedBtcFeeSats)}) are temporarily reserved by a Station lock.` };
             }
             if (confirmingCoins && confirmingCoins.length > 0) {
-                return { ok: false, reason: "Your Bitcoin fee coin is still waiting for 3 confirmations on the Bitcoin timechain." };
+                return { ok: false, reason: "Your plain sats fee coin is still waiting for 3 confirmations on the Bitcoin timechain." };
             }
-            const alt = sponsoredAvailable ? " Or switch to ⚡ PAY FEE IN nah above." : "";
-            return { ok: false, reason: `No confirmed plain Bitcoin fee coin (>= 1,000 sats) found on your bc1p address.${alt}` };
+            const alt = sponsoredAvailable ? " Or switch to ⚡ PAY FEE IN nahs above." : "";
+            return { ok: false, reason: `No confirmed plain sats fee coin (>= 1,000 sats) found on your bc1p address.${alt}` };
         }
 
         let best = null;
@@ -1675,7 +1637,7 @@
             } else if (uRemBig >= keys.MIN_BTC_CHANGE_SATS) {
                 tier = 2;
             } else {
-                // Fold 1..599 sat sub-600 remainder into miner fee (bumping fee_sats by 1..54 sats if 546..599 so no unspendable dust UTXO is created)
+                // Fold 1..599 sat sub-600 remainder into miner fee (bumping fee_sats by 1..54 sats on 546..599 so no unspendable dust UTXO is created)
                 tier = 3;
                 userPaidFeeSats = baseFee + Number(uRemBig);
                 if (uRemBig >= keys.EXTERNAL_CARRIER_SATS) {
@@ -1684,28 +1646,15 @@
             }
             if (feeSats > maxSafeFeeNum || userPaidFeeSats > maxSafeFeeNum) continue;
 
-            if (
-                !best ||
-                userPaidFeeSats < best.userPaidFeeSats ||
-                (userPaidFeeSats === best.userPaidFeeSats && (
-                    tier < best.tier ||
-                    (tier === best.tier && cand.length < best.selected.length)
-                ))
-            ) {
-                best = { selected: cand, feeSats, userPaidFeeSats, tier };
-            }
+            const entry = { selected: cand, feeSats, userPaidFeeSats, paidSats: BigInt(userPaidFeeSats), tier, inputCount: cand.length };
+            if (isBetterFeePlan(entry, best)) best = entry;
         }
 
         if (best) {
-            return {
-                ok: true,
-                selected: best.selected,
-                feeSats: best.feeSats,
-                userPaidFeeSats: best.userPaidFeeSats
-            };
+            return { ok: true, selected: best.selected, feeSats: best.feeSats, userPaidFeeSats: best.userPaidFeeSats };
         }
         const maxSum = desc.slice(0, keys.MAX_USER_SAT_INPUTS_PER_WITHDRAW).reduce((acc, c) => acc + c.sats, 0n);
-        return { ok: false, reason: `Combined Bitcoin fee coins (${maxSum.toLocaleString("en-US")} sats) are below the required withdrawal fee.` };
+        return { ok: false, reason: `Combined Bitcoin timechain fee coins (${keys.formatSatsInt(maxSum)}) are below the required withdrawal fee.` };
     }
 
     async function computeTaprootKeypathSighash(version, locktime, inputs, outputs, inputIndex) {
@@ -1759,9 +1708,7 @@
         expectedStationFeeSats
     }) {
         const keys = K();
-        if (!prepResp || typeof prepResp !== "object") {
-            throw new Error("Invalid prepared withdrawal response.");
-        }
+        if (!prepResp || typeof prepResp !== "object") throw new Error("Invalid prepared withdrawal response.");
         const wid = String(prepResp.withdrawal_id ?? "").trim().toLowerCase();
         const txid = String(prepResp.txid ?? "").trim().toLowerCase();
         const unsignedHex = String(prepResp.unsigned_hex ?? "").trim().toLowerCase();
@@ -1815,80 +1762,49 @@
             const rawIn = parsedRaw.inputs[i];
             const op = `${rawIn.txid.toLowerCase()}:${rawIn.vout}`;
             if (feeMap.has(op)) {
-                if (seenUserOps.has(op)) {
-                    throw new Error(`Prepared withdrawal spends duplicate fee coin ${op}.`);
-                }
+                if (seenUserOps.has(op)) throw new Error(`Prepared withdrawal spends duplicate fee coin ${op}.`);
                 seenUserOps.add(op);
-                const fc = feeMap.get(op);
-                const satsVal = BigInt(fc.sats);
-                parsedInputs.push({
-                    txid: rawIn.txid.toLowerCase(),
-                    vout: rawIn.vout,
-                    value: satsVal,
-                    scriptPubKey: userSpk,
-                    sequence: rawIn.sequence
-                });
+                const satsVal = BigInt(feeMap.get(op).sats);
+                parsedInputs.push({ txid: rawIn.txid.toLowerCase(), vout: rawIn.vout, value: satsVal, scriptPubKey: userSpk, sequence: rawIn.sequence });
                 userIndices.push(i);
                 userInSats += satsVal;
             } else {
-                // Non-user input must belong to the Station's Hot Vault address on the Bitcoin timechain
                 const mpPrev = await fetchMempoolTx(rawIn.txid);
                 const voObj = (mpPrev && Array.isArray(mpPrev.vout)) ? mpPrev.vout[rawIn.vout] : null;
-                if (!voObj) {
-                    throw new Error(`Could not verify Station Vault input ${op} on the Bitcoin timechain.`);
-                }
+                if (!voObj) throw new Error(`Could not verify Station Vault input ${op} on the Bitcoin timechain.`);
                 if (String(voObj.scriptpubkey ?? "").trim().toLowerCase() !== vaultSpkHex) {
                     throw new Error(`Prepared withdrawal spends an unauthorized input coin (${op}).`);
                 }
                 const vSats = keys.parseNonNegBigInt(voObj.value ?? 0, keys.MAX_SATS_SUPPLY) ?? 0n;
-                if (vSats < keys.INTERNAL_CARRIER_SATS) {
-                    throw new Error("Station Vault input coin carries invalid satoshi value.");
-                }
+                if (vSats < keys.INTERNAL_CARRIER_SATS) throw new Error("Station Vault input coin carries invalid sats value.");
                 const tr = await tracer.traceOutpointNah(rawIn.txid, rawIn.vout, MAX_VAULT_MEMPOOL_DEPTH);
-                if (!tr.ok) {
-                    throw new Error(`Could not verify nah backing on Station Vault input ${op} — retry shortly.`);
-                }
+                if (!tr.ok) throw new Error(`Could not verify nahs backing on Station Vault input ${op} — retry shortly.`);
                 totalVaultInNah += tr.nah;
                 vaultInputCount++;
-                parsedInputs.push({
-                    txid: rawIn.txid.toLowerCase(),
-                    vout: rawIn.vout,
-                    value: vSats,
-                    scriptPubKey: vaultSpk,
-                    sequence: rawIn.sequence
-                });
+                parsedInputs.push({ txid: rawIn.txid.toLowerCase(), vout: rawIn.vout, value: vSats, scriptPubKey: vaultSpk, sequence: rawIn.sequence });
             }
         }
 
         if (vaultInputCount === 0 || userIndices.length !== feeMap.size || userIndices.length !== shUserHex.length) {
             throw new Error("Prepared withdrawal wallet coin signature count mismatch.");
         }
-        if (totalVaultInNah < amtBig) {
-            throw new Error("Station Vault inputs do not hold enough nah to cover your withdrawal.");
-        }
+        if (totalVaultInNah < amtBig) throw new Error("Station Vault inputs do not hold enough nahs to cover your withdrawal.");
 
-        // Strict vout 1 Runestone conservation & Dual-Vault plain-BTC change isolation (matches build_vault_withdraw_tx)
+        // Strict vout 1 Runestone conservation & Dual-Vault plain-sats change isolation (matches build_vault_withdraw_tx)
         const parsedOutputs = parsedRaw.outputs;
-        if (parsedOutputs.length < 2) {
-            throw new Error("Prepared withdrawal has invalid output count.");
-        }
+        if (parsedOutputs.length < 2) throw new Error("Prepared withdrawal has invalid output count.");
         const opRetSpk = parsedOutputs[0].scriptPubKey;
         if (parsedOutputs[0].value !== 0n || !opRetSpk || opRetSpk.length < 2 || opRetSpk[0] !== 0x6a || opRetSpk[1] !== 0x5d) {
             throw new Error("Prepared withdrawal is missing its output #0 Runestone.");
         }
-        if (
-            keys.bytesToHex(parsedOutputs[1].scriptPubKey) !== recipSpkHex ||
-            parsedOutputs[1].value !== keys.EXTERNAL_CARRIER_SATS
-        ) {
+        if (keys.bytesToHex(parsedOutputs[1].scriptPubKey) !== recipSpkHex || parsedOutputs[1].value !== keys.EXTERNAL_CARRIER_SATS) {
             throw new Error("Prepared withdrawal output #1 does not match the 546-sat recipient carrier.");
         }
 
         const rs = allocateRunestoneNahOutputs(parsedOutputs, totalVaultInNah);
-        if (rs.status === "CENOTAPH") {
-            throw new Error("Prepared withdrawal contains an invalid Cenotaph Runestone — aborted.");
-        }
+        if (rs.status === "CENOTAPH") throw new Error("Prepared withdrawal contains an invalid Cenotaph Runestone — aborted.");
         if ((rs.alloc.get(1) ?? 0n) !== amtBig) {
-            throw new Error("Prepared withdrawal Runestone does not deliver the exact requested nah amount on output #1.");
+            throw new Error("Prepared withdrawal Runestone does not deliver the exact requested nahs amount on output #1.");
         }
 
         let conservedNah = 0n;
@@ -1903,7 +1819,7 @@
 
             if (vo === 0 || vo === 1) continue;
             if (outNah > 0n && spkHex !== vaultSpkHex) {
-                throw new Error("Prepared withdrawal routes extra nah outside the Station Vault change outputs.");
+                throw new Error("Prepared withdrawal routes extra nahs outside the Station Vault change outputs.");
             }
             if (spkHex === userSpkHex) {
                 userPlainChangeCount++;
@@ -1912,43 +1828,33 @@
                 throw new Error("Prepared withdrawal includes an unexpected external output script.");
             }
         }
-        if (conservedNah !== totalVaultInNah) {
-            throw new Error("Prepared withdrawal Runestone fails nah conservation.");
-        }
+        if (conservedNah !== totalVaultInNah) throw new Error("Prepared withdrawal Runestone fails nahs conservation.");
 
-        // Verify exact satoshi fee & single user plain-BTC change output conservation
         const reqMinerFeeBig = BigInt(Math.max(30, Math.floor(Number(expectedMinerFeeSats || 0))));
         const quotedStFeeBig = BigInt(Math.max(0, Math.floor(Number(expectedStationFeeSats || 0))));
         const respStFeeBig = BigInt(Math.max(0, Math.floor(Number(prepResp.station_fee_sats ?? expectedStationFeeSats ?? 0))));
-        if (respStFeeBig > quotedStFeeBig) {
-            throw new Error("Station service fee exceeded quoted exit fee.");
-        }
+        if (respStFeeBig > quotedStFeeBig) throw new Error("Station service fee exceeded quoted exit fee.");
 
         const totalInSats = parsedInputs.reduce((acc, x) => acc + x.value, 0n);
         const totalOutSats = parsedOutputs.reduce((acc, x) => acc + x.value, 0n);
-        if (totalInSats <= totalOutSats) {
-            throw new Error("Prepared withdrawal outputs exceed total input sats.");
-        }
+        if (totalInSats <= totalOutSats) throw new Error("Prepared withdrawal outputs exceed total input sats.");
         const onChainMinerFee = totalInSats - totalOutSats;
         if (onChainMinerFee < reqMinerFeeBig || onChainMinerFee > keys.MAX_SAFE_MINER_FEE_SATS) {
             throw new Error("Prepared withdrawal network fee is outside safe bounds.");
         }
 
         const uRemSats = userInSats - keys.EXTERNAL_CARRIER_SATS - respStFeeBig - reqMinerFeeBig;
-        if (uRemSats < 0n) {
-            throw new Error("Selected Bitcoin fee coins do not cover withdrawal fees.");
-        }
+        if (uRemSats < 0n) throw new Error("Selected Bitcoin timechain fee coins do not cover withdrawal fees.");
         const expectedUserPlainChange = uRemSats >= keys.EXTERNAL_CARRIER_SATS ? uRemSats : 0n;
         const expectedChangeCount = expectedUserPlainChange > 0n ? 1 : 0;
 
         if (userPlainChangeCount !== expectedChangeCount || actualUserPlainChange !== expectedUserPlainChange) {
-            throw new Error("Prepared withdrawal BTC change output does not match exact fee calculation.");
+            throw new Error("Prepared withdrawal plain sats change output does not match exact fee calculation.");
         }
 
         const digests = [];
         for (let kIdx = 0; kIdx < userIndices.length; kIdx++) {
-            const inIdx = userIndices[kIdx];
-            const sh32 = await computeTaprootKeypathSighash(2, 0, parsedInputs, parsedOutputs, inIdx);
+            const sh32 = await computeTaprootKeypathSighash(2, 0, parsedInputs, parsedOutputs, userIndices[kIdx]);
             if (keys.bytesToHex(sh32) !== String(shUserHex[kIdx]).trim().toLowerCase()) {
                 throw new Error("Prepared withdrawal signature digest mismatch — aborting.");
             }
@@ -1968,7 +1874,7 @@
     function planPocketDepositTx({ userAddress, vaultAddress, amountNah, nahCoins, btcFeeCoins, feerateSatVb }) {
         const keys = K();
         const wantNah = keys.parseStrictNahAmount(amountNah);
-        if (!wantNah) return { ok: false, reason: "Enter a valid whole-number nah amount." };
+        if (!wantNah) return { ok: false, reason: "Enter a valid whole-number nahs amount." };
         if (!keys.isValidP2trAddress(userAddress) || !keys.isValidP2trAddress(vaultAddress)) {
             return { ok: false, reason: "Invalid Taproot wallet or Vault address." };
         }
@@ -1977,9 +1883,7 @@
             .filter((c) => !isSessionOutpointSpent(c.outpoint) && c.nah > 0n)
             .slice()
             .sort((a, b) => keys.cmpBigDesc(a.nah, b.nah));
-        if (!sortedNah.length) {
-            return { ok: false, reason: "No confirmed nah coins available on your bc1p address." };
-        }
+        if (!sortedNah.length) return { ok: false, reason: "No confirmed nahs coins available on your bc1p address." };
 
         const pickedNah = [];
         let sumNah = 0n;
@@ -1989,7 +1893,7 @@
             if (sumNah >= wantNah || pickedNah.length >= keys.MAX_DEPOSIT_PACKETS_PER_TX) break;
         }
         if (sumNah < wantNah) {
-            return { ok: false, reason: `Selected nah coins (${keys.formatNahInt(sumNah)}) are below ${keys.formatNahInt(wantNah)}.` };
+            return { ok: false, reason: `Selected nahs coins (${keys.formatNahInt(sumNah)}) are below ${keys.formatNahInt(wantNah)}.` };
         }
 
         const changeNah = sumNah - wantNah;
@@ -2000,11 +1904,8 @@
         const edicts = [{ amount: wantNah, outputIndex: 1 }];
         if (changeNah > 0n) edicts.push({ amount: changeNah, outputIndex: 2 });
 
-        // Vault vout 1 uses 330 sats; user's own nah change vout 2 uses 546 sats & BTC change >= 600 sats (Cool Wallet parity)
         const baseNahOuts = [{ value: keys.INTERNAL_CARRIER_SATS, scriptPubKey: vaultSpk }];
-        if (changeNah > 0n) {
-            baseNahOuts.push({ value: keys.EXTERNAL_CARRIER_SATS, scriptPubKey: userSpk });
-        }
+        if (changeNah > 0n) baseNahOuts.push({ value: keys.EXTERNAL_CARRIER_SATS, scriptPubKey: userSpk });
         const fixedOutSats = baseNahOuts.reduce((acc, o) => acc + o.value, 0n);
 
         const outsNoBtc = [
@@ -2040,7 +1941,15 @@
                 const outputs = outsWithBtcProbe.map((o, idx) => (
                     idx === outsWithBtcProbe.length - 1 ? { value: remWith, scriptPubKey: userSpk } : o
                 ));
-                res = { pickedFee: feeSelection, outputs, feeSats: feeWith, vsize: vbWith, tier: remWith >= keys.MIN_USER_SAT_UTXO ? 1 : 2 };
+                res = {
+                    pickedFee: feeSelection,
+                    outputs,
+                    feeSats: feeWith,
+                    paidSats: feeWith,
+                    vsize: vbWith,
+                    tier: remWith >= keys.MIN_USER_SAT_UTXO ? 1 : 2,
+                    inputCount: feeSelection.length
+                };
             } else {
                 const vbNo = computeExactTaprootVsize(numIns, outsNoBtc);
                 const feeNo = BigInt(Math.ceil(vbNo * rate));
@@ -2050,21 +1959,19 @@
                         sawFeeCapExceeded = true;
                         continue;
                     }
-                    res = { pickedFee: feeSelection, outputs: outsNoBtc, feeSats: effFee, vsize: vbNo, tier: effFee === feeNo ? 1 : 3 };
+                    res = {
+                        pickedFee: feeSelection,
+                        outputs: outsNoBtc,
+                        feeSats: effFee,
+                        paidSats: effFee,
+                        vsize: vbNo,
+                        tier: effFee === feeNo ? 1 : 3,
+                        inputCount: feeSelection.length
+                    };
                 }
             }
 
-            if (!res) continue;
-            if (
-                !best ||
-                res.feeSats < best.feeSats ||
-                (res.feeSats === best.feeSats && (
-                    res.tier < best.tier ||
-                    (res.tier === best.tier && res.pickedFee.length < best.pickedFee.length)
-                ))
-            ) {
-                best = res;
-            }
+            if (res && isBetterFeePlan(res, best)) best = res;
         }
 
         if (best) {
@@ -2082,7 +1989,7 @@
         if (sawFeeCapExceeded) {
             return { ok: false, reason: "Miner fee exceeds the 50,000-sat safety cap — lower your sats/vB fee rate." };
         }
-        return { ok: false, reason: "Not enough confirmed plain Bitcoin fee sats to cover the top-up network fee." };
+        return { ok: false, reason: "Not enough confirmed plain sats to cover the top-up network fee." };
     }
 
     async function buildSignedPocketDepositTx({ userAddress, vaultAddress, amountNah, nahCoins, btcFeeCoins, feerateSatVb }) {
@@ -2092,37 +1999,20 @@
 
         const userSpk = keys.addressToP2trSpk(userAddress);
         const allIns = [...plan.pickedNah, ...plan.pickedFee];
-        const inputs = allIns.map((c) => ({
-            txid: c.txid,
-            vout: c.vout,
-            value: c.sats,
-            scriptPubKey: userSpk,
-            sequence: 0xfffffffd
-        }));
+        const inputs = allIns.map((c) => ({ txid: c.txid, vout: c.vout, value: c.sats, scriptPubKey: userSpk, sequence: 0xfffffffd }));
         const outputs = plan.outputs;
 
         const digests = [];
-        for (let i = 0; i < inputs.length; i++) {
-            digests.push(await computeTaprootKeypathSighash(2, 0, inputs, outputs, i));
-        }
+        for (let i = 0; i < inputs.length; i++) digests.push(await computeTaprootKeypathSighash(2, 0, inputs, outputs, i));
         const sigs = await keys.signTaprootDigestsWithSession(digests, userAddress);
 
         const inBytes = keys.concatBytes(
             encodeVarInt(inputs.length),
-            ...inputs.map((inp) => keys.concatBytes(
-                keys.hexToBytes(inp.txid).slice().reverse(),
-                u32le(inp.vout),
-                new Uint8Array([0x00]),
-                u32le(inp.sequence)
-            ))
+            ...inputs.map((inp) => keys.concatBytes(keys.hexToBytes(inp.txid).slice().reverse(), u32le(inp.vout), new Uint8Array([0x00]), u32le(inp.sequence)))
         );
         const outBytes = keys.concatBytes(
             encodeVarInt(outputs.length),
-            ...outputs.map((out) => keys.concatBytes(
-                u64le(out.value),
-                encodeVarInt(out.scriptPubKey.length),
-                out.scriptPubKey
-            ))
+            ...outputs.map((out) => keys.concatBytes(u64le(out.value), encodeVarInt(out.scriptPubKey.length), out.scriptPubKey))
         );
         const baseTx = keys.concatBytes(u32le(2), inBytes, outBytes, u32le(0));
         const witBytes = keys.concatBytes(...sigs.map((s) => keys.concatBytes(new Uint8Array([0x01, 0x40]), s)));
@@ -2188,11 +2078,7 @@
         const exitAmtSet = new Set((verifiedVaultExitAmounts || []).map((a) => String(a)));
 
         let txs;
-        try {
-            txs = await fetchMempoolAddressTxs(cleanCold);
-        } catch (e) {
-            return null;
-        }
+        try { txs = await fetchMempoolAddressTxs(cleanCold); } catch (e) { return null; }
 
         const [tipHeight, statusNahTip] = await Promise.all([
             fetchMempoolTipHeight().catch(() => 0),
@@ -2245,23 +2131,17 @@
                 const prevAddr = String((vin && vin.prevout && vin.prevout.scriptpubkey_address) || "").toLowerCase();
                 if (!prevAddr || prevAddr === cleanCold) continue;
                 if (!fallbackCounterparty) fallbackCounterparty = prevAddr;
-                if (cleanVault && prevAddr === cleanVault) {
-                    fromVault = true;
-                } else if (!customerCounterparty) {
-                    customerCounterparty = prevAddr;
-                }
+                if (cleanVault && prevAddr === cleanVault) fromVault = true;
+                else if (!customerCounterparty) customerCounterparty = prevAddr;
             }
 
             const tr = await tracer.traceTxOutputs(txid, MAX_VAULT_MEMPOOL_DEPTH);
             let coldOutNah = 0n;
-            for (const voIdx of coldVoutIndices) {
-                coldOutNah += tr.alloc.get(voIdx) ?? 0n;
-            }
+            for (const voIdx of coldVoutIndices) coldOutNah += tr.alloc.get(voIdx) ?? 0n;
             if (coldOutNah <= 0n) continue;
 
             const matches = exactBig > 0n ? (coldOutNah === exactBig) : (coldOutNah >= minBig);
-            if (!matches) continue;
-            if (fromVault && !exitAmtSet.has(coldOutNah.toString())) continue;
+            if (!matches || (fromVault && !exitAmtSet.has(coldOutNah.toString()))) continue;
 
             return {
                 txid,
@@ -2319,30 +2199,12 @@
         return ecc;
     }
 
-    // Exact ISO/IEC 18004 Table 9 Error Correction Level L specs (Versions 1..20):
-    // [totalDataCodewords, ecCodewordsPerBlock, g1Blocks, g1DataCw, g2Blocks, g2DataCw]
     const QR_LEVEL_L_SPECS = [
         null,
-        [19, 7, 1, 19, 0, 0],
-        [34, 10, 1, 34, 0, 0],
-        [55, 15, 1, 55, 0, 0],
-        [80, 20, 1, 80, 0, 0],
-        [108, 26, 1, 108, 0, 0],
-        [136, 18, 2, 68, 0, 0],
-        [156, 20, 2, 78, 0, 0],
-        [194, 24, 2, 97, 0, 0],
-        [232, 30, 2, 116, 0, 0],
-        [274, 18, 2, 68, 2, 69],
-        [324, 20, 4, 81, 0, 0],
-        [370, 24, 2, 92, 2, 93],
-        [428, 26, 4, 107, 0, 0],
-        [461, 30, 3, 115, 1, 116],
-        [523, 22, 5, 87, 1, 88],
-        [589, 24, 5, 98, 1, 99],
-        [647, 28, 1, 107, 5, 108],
-        [721, 30, 5, 120, 1, 121],
-        [795, 28, 3, 113, 4, 114],
-        [861, 28, 3, 107, 5, 108]
+        [19, 7, 1, 19, 0, 0], [34, 10, 1, 34, 0, 0], [55, 15, 1, 55, 0, 0], [80, 20, 1, 80, 0, 0], [108, 26, 1, 108, 0, 0],
+        [136, 18, 2, 68, 0, 0], [156, 20, 2, 78, 0, 0], [194, 24, 2, 97, 0, 0], [232, 30, 2, 116, 0, 0], [274, 18, 2, 68, 2, 69],
+        [324, 20, 4, 81, 0, 0], [370, 24, 2, 92, 2, 93], [428, 26, 4, 107, 0, 0], [461, 30, 3, 115, 1, 116], [523, 22, 5, 87, 1, 88],
+        [589, 24, 5, 98, 1, 99], [647, 28, 1, 107, 5, 108], [721, 30, 5, 120, 1, 121], [795, 28, 3, 113, 4, 114], [861, 28, 3, 107, 5, 108]
     ];
 
     const QR_ALIGN_CENTERS = [
@@ -2352,9 +2214,7 @@
     ];
 
     function maxByteCapacityForVersion(ver) {
-        const totalDataCw = QR_LEVEL_L_SPECS[ver][0];
-        const headerBits = 4 + (ver <= 9 ? 8 : 16);
-        return Math.floor((totalDataCw * 8 - headerBits) / 8);
+        return Math.floor((QR_LEVEL_L_SPECS[ver][0] * 8 - (4 + (ver <= 9 ? 8 : 16))) / 8);
     }
 
     function buildQrMatrix(text) {
@@ -2384,9 +2244,7 @@
         }
         const padBytes = [0xec, 0x11];
         let pIdx = 0;
-        while (dataCw.length < totalDataCodewords) {
-            dataCw.push(padBytes[pIdx++ & 1]);
-        }
+        while (dataCw.length < totalDataCodewords) dataCw.push(padBytes[pIdx++ & 1]);
 
         const dataBlocks = [];
         const ecBlocks = [];
@@ -2456,7 +2314,6 @@
             }
         }
 
-        // Reserve 15-bit Format Information zones
         for (let i = 0; i < 9; i++) {
             reserved[8][i] = 1;
             reserved[i][8] = 1;
@@ -2466,12 +2323,9 @@
             reserved[size - 1 - i][8] = 1;
         }
 
-        // Reserve & write 18-bit (18, 6) Golay Version Information blocks for Versions 7+
         if (ver >= 7) {
             let vRem = ver << 12;
-            for (let i = 17; i >= 12; i--) {
-                if ((vRem >> i) & 1) vRem ^= 0x1f25 << (i - 12);
-            }
+            for (let i = 17; i >= 12; i--) if ((vRem >> i) & 1) vRem ^= 0x1f25 << (i - 12);
             const verBits = (ver << 12) | vRem;
             for (let i = 0; i < 18; i++) {
                 const b = (verBits >> i) & 1;
@@ -2550,9 +2404,7 @@
 
         const fmtData = (0b01 << 3) | bestMask;
         let rem = fmtData << 10;
-        for (let i = 14; i >= 10; i--) {
-            if ((rem >> i) & 1) rem ^= 0x537 << (i - 10);
-        }
+        for (let i = 14; i >= 10; i--) if ((rem >> i) & 1) rem ^= 0x537 << (i - 10);
         const fmtBits = ((fmtData << 10) | rem) ^ 0x5412;
         const bit = (k) => (fmtBits >> k) & 1;
 
@@ -2570,14 +2422,12 @@
     function buildQrSvgHtml(text) {
         const grid = buildQrMatrix(text);
         const n = grid.length;
-        const quiet = 4; // ISO/IEC 18004 standard 4-module quiet zone
+        const quiet = 4;
         const total = n + quiet * 2;
         const rects = [];
         for (let r = 0; r < n; r++) {
             for (let c = 0; c < n; c++) {
-                if (grid[r][c]) {
-                    rects.push(`<rect x="${c + quiet}" y="${r + quiet}" width="1" height="1"/>`);
-                }
+                if (grid[r][c]) rects.push(`<rect x="${c + quiet}" y="${r + quiet}" width="1" height="1"/>`);
             }
         }
         return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${total} ${total}" shape-rendering="crispEdges" role="img" aria-label="Payment QR code"><rect width="${total}" height="${total}" fill="#ffffff"/><g fill="#050d1e">${rects.join("")}</g></svg>`;
@@ -2621,10 +2471,9 @@
         const v7Uri = keys.encodeNahPaymentUri({
             recipientAddress: sampleAddr,
             stationUrl: "https://station.nahkahmotors.com",
-            memo: "SN (v4.3)"
+            memo: "SN (v4.4)"
         });
-        const qrV7 = buildQrMatrix(`https://pay.nahkahmotors.com/#${v7Uri}`);
-        if (qrV7.length < 45) {
+        if (buildQrMatrix(`https://pay.nahkahmotors.com/#${v7Uri}`).length < 45) {
             throw new Error("QR Version 7+ matrix self-test failed.");
         }
         return true;
@@ -2632,36 +2481,15 @@
 
     const coreApi = {
         ...K(),
-        EXPLORER_API_BASE,
-        MEMPOOL_API_BASE,
-        POR_PROOF_MAX_AGE_SEC,
-        markSessionOutpointsSpent,
-        clearSessionOutpointsSpent,
-        isSessionOutpointSpent,
-        requestRawWithTimeout,
-        fetchJsonWithTimeout,
-        fetchMempoolTipHeight,
-        fetchNahIndexerTipHeight,
-        fetchMempoolTxHex,
-        parseRawBitcoinTx,
-        computeRawTxid,
-        allocateRunestoneNahOutputs,
-        isOpenRunestoneOutpoint,
-        verifyPaymentReceipt,
-        verifyPorRootEnvelope,
-        verifyPorMerkleSumProof,
-        fetchDualSourceAddressSnapshot,
-        fetchCrossVerifiedL1Coins,
-        verifyIndependentVaultL1Nah,
-        synthesizeReserveHealth,
-        selectFeeCoinsForWithdrawal,
-        verifyAndSignPreparedWithdrawal,
-        planPocketDepositTx,
-        buildSignedPocketDepositTx,
-        snapshotColdAddressBaseline,
-        detectColdAddressMempoolNah,
-        buildQrSvgHtml,
-        runCoreSelfTest
+        EXPLORER_API_BASE, MEMPOOL_API_BASE, POR_PROOF_MAX_AGE_SEC,
+        markSessionOutpointsSpent, clearSessionOutpointsSpent, isSessionOutpointSpent,
+        requestRawWithTimeout, fetchJsonWithTimeout, fetchMempoolTipHeight, fetchNahIndexerTipHeight,
+        fetchMempoolTxHex, parseRawBitcoinTx, computeRawTxid, allocateRunestoneNahOutputs,
+        isOpenRunestoneOutpoint, verifyPaymentReceipt, verifyPorRootEnvelope, verifyPorMerkleSumProof,
+        fetchDualSourceAddressSnapshot, fetchCrossVerifiedTimechainCoins, verifyIndependentVaultTimechainNah,
+        synthesizeReserveHealth, selectFeeCoinsForWithdrawal, verifyAndSignPreparedWithdrawal,
+        planPocketDepositTx, buildSignedPocketDepositTx, snapshotColdAddressBaseline,
+        detectColdAddressMempoolNah, buildQrSvgHtml, runCoreSelfTest
     };
 
     Object.freeze(coreApi);
