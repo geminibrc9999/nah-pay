@@ -1,5 +1,5 @@
 // ============================================================================
-// NAH-PAY-APP.JS (v4.0): LAYER 3 — DRAWERS, KEYLESS POS, ROUTER & BOOT
+// NAH-PAY-APP.JS (v4.1): LAYER 3 — DRAWERS, KEYLESS POS, ROUTER & BOOT
 // Design Philosophy: Pure Whole-Number nah • Verify On-Chain • Strict 1-Way DAG
 // Load Order: keys (1A) -> core (1B) -> pocket (2) -> nah-pay-app.js (3)
 // ============================================================================
@@ -36,8 +36,8 @@
         return window.NahPayPocket;
     }
 
-    const byId = (id) => pocket().byId(id);
-    const esc = (v) => pocket().esc(v);
+    const byId = (id) => document.getElementById(id);
+    const esc = (v) => (window.NahPayPocket ? window.NahPayPocket.esc(v) : String(v ?? "").replace(/[&<>"']/g, ""));
 
     // --- DRAWER, SCANNER, COOLDOWN & QUOTE STATE ---
     let activeDrawerMode = "";       // "scan" | "send" | "recv" | "deposit" | "withdraw"
@@ -103,6 +103,7 @@
     }
 
     function maybeBackgroundSyncUnlockedPocket(throttleMs = AUTO_SYNC_THROTTLE_MS) {
+        if (!window.NahPayCore || !window.NahPayPocket) return;
         const C = core();
         const P = pocket();
         if (
@@ -134,7 +135,6 @@
 
     function openPayTab(tabId) {
         if (!TAB_BUTTON_MAP[tabId]) return;
-        const P = pocket();
         for (const [paneId, btnId] of Object.entries(TAB_BUTTON_MAP)) {
             const pane = byId(paneId);
             const btn = byId(btnId);
@@ -142,10 +142,13 @@
             if (pane) pane.classList.toggle("active", isTarget);
             if (btn) btn.classList.toggle("active", isTarget);
         }
+        const P = window.NahPayPocket || null;
         if (tabId !== "tab-pocket") {
             stopCameraStream();
-            P.maskImportChips();
-            P.resetPasswordFields();
+            if (P) {
+                P.maskImportChips();
+                P.resetPasswordFields();
+            }
         } else {
             maybeBackgroundSyncUnlockedPocket(15000);
         }
@@ -1374,6 +1377,11 @@
         const qrSlot = byId("recv-qr-slot");
         const uriBox = byId("recv-uri-box");
 
+        const syncCopyUriBtnLabel = () => {
+            if (!cpBtn || cpBtn.dataset.origLabel) return;
+            cpBtn.textContent = recvQrFormat === "raw" ? "⚡ COPY nah: WALLET URI" : "⚡ COPY MY ZAP LINK";
+        };
+
         const computeRecvBounds = () => {
             const stInfo = P.getPocketStationInfo();
             const isColdReg = P.isColdRegisterUnlocked();
@@ -1388,6 +1396,7 @@
         const render = () => {
             const curAcc = P.getUnlockedAccount();
             if (!curAcc) return;
+            syncCopyUriBtnLabel();
             const rawAmtStr = String((aInp && aInp.value) || "").trim();
             const amtBig = rawAmtStr ? C.parseStrictNahAmount(rawAmtStr) : 0n;
             const { isColdReg, curBal, minAllowedBig, maxPayBig } = computeRecvBounds();
@@ -1506,7 +1515,9 @@
         if (mInp) mInp.oninput = () => { P.touchActivity(); render(); };
         if (cpBtn) {
             cpBtn.onclick = () => {
-                if (curDisplayedUri) P.copyTextWithFeedback(curDisplayedUri, cpBtn, "✓ ZAP LINK COPIED!");
+                if (!curDisplayedUri) return;
+                const flashTxt = recvQrFormat === "raw" ? "✓ nah: URI COPIED!" : "✓ ZAP LINK COPIED!";
+                P.copyTextWithFeedback(curDisplayedUri, cpBtn, flashTxt);
             };
         }
         if (mdBtn) {
@@ -1821,7 +1832,7 @@
                     prevBox.innerHTML = `
                         <div class="quote-row"><span>• Credited to Pocket (after 3 confs):</span><strong style="color:#059669;">${C.formatNahInt(plan.wantNah)}</strong></div>
                         <div class="quote-row"><span>• Timechain nah Change Returned:</span><strong>${C.formatNahInt(plan.changeNah)}</strong></div>
-                        <div class="quote-row quote-row-total"><span>• Bitcoin Network Fee (${plan.vsize} vB):</span><strong>${plan.feeSats.toLocaleString("en-US")} sats</strong></div>
+                        <div class="quote-row quote-row-total"><span>• Exact Bitcoin Network Fee (${plan.vsize} vB):</span><strong>${plan.feeSats.toLocaleString("en-US")} sats</strong></div>
                     `;
                     depBtn.disabled = false;
                 };
@@ -2592,7 +2603,7 @@
                         qBox.innerHTML = `
                             <div class="quote-row"><span>• Timechain Payout to Recipient:</span><strong style="color:#059669;">${C.formatNahInt(amtBig)} (0 nah fee)</strong></div>
                             <div class="quote-row"><span>• Network + Exit Fee (paid in sats):</span><strong>${totSats.toLocaleString("en-US")} sats (1-coin est.)</strong></div>
-                            <div style="font-size:10.5px; color:#64748b; margin-top:4px;">🛡️ Browser checks the Station's Bitcoin Vault coins and verifies exact payout amounts before signing.</div>
+                            <div style="font-size:10.5px; color:#64748b; margin-top:4px;">🛡️ Browser checks the Station's Bitcoin Vault coins and verifies exact Runestone payout amounts before signing.</div>
                             ${highFeeNote}
                             ${warnHtml}
                         `;
@@ -2630,6 +2641,18 @@
         recipInp.oninput = () => { P.touchActivity(); refreshWdQuote(true); };
         bindNahAmountInput(amtInp, () => refreshWdQuote(true));
 
+        const applyStandardMaxFill = (curBal, destRaw, isThirdParty) => {
+            if (isThirdParty) {
+                const okExternalSweep = confirm(
+                    `Send your entire Pocket balance (${C.formatNahInt(curBal)}) to external address ${destRaw.slice(0, 10)}...${destRaw.slice(-6)}?`
+                );
+                if (!okExternalSweep) return false;
+            }
+            amtInp.value = curBal.toLocaleString("en-US");
+            refreshWdQuote(true);
+            return true;
+        };
+
         byId("btn-wd-max").onclick = async () => {
             if (wdState.submitting) return;
             P.touchActivity();
@@ -2649,14 +2672,7 @@
             const isThirdParty = Boolean(destRaw && destRaw !== myAddr);
 
             if (selectedRail === "POCKET_WITHDRAW") {
-                if (isThirdParty) {
-                    const okExternalSweep = confirm(
-                        `Send your entire Pocket balance (${C.formatNahInt(curBal)}) to external address ${destRaw.slice(0, 10)}...${destRaw.slice(-6)}?`
-                    );
-                    if (!okExternalSweep) return;
-                }
-                amtInp.value = curBal.toLocaleString("en-US");
-                refreshWdQuote(true);
+                applyStandardMaxFill(curBal, destRaw, isThirdParty);
             } else {
                 try {
                     const q = await P.postStationJson(P.getActivePocketStationUrl(), "/station/v1/quote", {
@@ -2675,6 +2691,10 @@
                         }
                         amtInp.value = mx.toLocaleString("en-US");
                         refreshWdQuote(true);
+                    } else if (!userManuallyChoseRail && (!isThirdParty || curBal >= liveMinWd)) {
+                        selectedRail = "POCKET_WITHDRAW";
+                        syncRailButtons();
+                        applyStandardMaxFill(curBal, destRaw, isThirdParty);
                     } else if (!sq.available) {
                         execBtn.disabled = true;
                         qBox.innerHTML = `<span style="color:#be123c;">⚠️ nah-paid withdrawals are temporarily paused on this Station — tap <strong>⛓️ PAY FEE IN sats</strong> above to withdraw.</span>`;
@@ -3246,7 +3266,9 @@
             posReserveHealth = health;
             posColdAddress = coldAddr;
             posLoadedOnce = true;
-            if (P.canPersistPosStation()) P.writeStorageStr(P.POS_STATION_KEY, normUrl);
+            if (P.canPersistPosStation() && bundle.urlBind.ok && health.proofsOk && !health.confirmedDeficit) {
+                P.writeStorageStr(P.POS_STATION_KEY, normUrl);
+            }
 
             const minTr = P.getPolicyBound(info, "min_transfer_nah", 1n);
             const feePpm = Number((info.fee_schedule && info.fee_schedule.send_fee_ppm) ?? 1);
@@ -3507,7 +3529,7 @@
                         verifiedVaultExitAmounts: activeVerifiedExitAmts
                     });
                     if (hit && posActiveSale && posActiveSale.saleSeq === saleSeqAtStart && pollUrl === activePosStationUrl && (posActiveSale.isStatic || !posActiveSale.paid)) {
-                        const isFromThisVault = Boolean(cleanVault && String(hit.counterparty || "").trim().toLowerCase() === cleanVault);
+                        const isFromThisVault = Boolean(hit.fromVault);
                         const hitAmtKey = hit.amountNahBig.toString();
 
                         if (hit.confirmed) {
@@ -3537,7 +3559,10 @@
                                 }
                             }
 
-                            const payerTxt = hit.counterparty ? ` • Payer: ${P.shortAddress(hit.counterparty)}` : "";
+                            const cpLow = String(hit.counterparty || "").trim().toLowerCase();
+                            const payerTxt = cpLow
+                                ? (cpLow === cleanVault ? " • Via Station Vault Payout" : ` • Payer: ${P.shortAddress(cpLow)}`)
+                                : "";
                             const blkTxt = Number(hit.blockHeight || 0) > 0 ? `Block #${Number(hit.blockHeight).toLocaleString("en-US")}` : "Confirmed";
                             const clearStaticMempool = Boolean(
                                 posActiveSale.verifiedExitCounts.size === 0 &&
@@ -3546,7 +3571,6 @@
 
                             recordPosSalePayment({
                                 sale: posActiveSale,
-                                amountNahBig: hit.amountNahBig,
                                 amountBig: hit.amountNahBig,
                                 verb: "CONFIRMED",
                                 headlineSuffix: " ON BITCOIN",
@@ -3828,6 +3852,7 @@
     }
 
     function onMerchantTabActivated() {
+        if (!window.NahPayCore || !window.NahPayPocket) return;
         if (!posLoadedOnce && navigator.onLine) {
             loadMerchantPosStation(activePosStationUrl);
         } else if (posActiveSale && !posPollTimer) {
@@ -3835,7 +3860,27 @@
         }
     }
 
-    // --- 8. DEEP-LINK INSPECTOR, DECLARATIVE STRICT-CSP ROUTER & BOOT ---
+    // --- 8. DEEP-LINK INSPECTOR, SYNCHRONOUS TAB ROUTER & BOOT ---
+    function bindTabNavigationSync() {
+        for (const [paneId, btnId] of Object.entries(TAB_BUTTON_MAP)) {
+            const btn = byId(btnId);
+            if (btn) {
+                btn.onclick = (ev) => {
+                    ev.preventDefault();
+                    openPayTab(paneId);
+                };
+            }
+        }
+        document.querySelectorAll("[data-open-tab]").forEach((el) => {
+            if (el.classList.contains("tab-btn")) return;
+            el.onclick = (ev) => {
+                ev.preventDefault();
+                const target = el.getAttribute("data-open-tab");
+                if (target) setTimeout(() => openPayTab(target), 65);
+            };
+        });
+    }
+
     function inspectIncomingDeepLink() {
         const C = core();
         const P = pocket();
@@ -3938,7 +3983,7 @@
                 const target = el.getAttribute("data-open-tab");
                 if (!target) return;
                 if (el.classList.contains("tab-btn")) openPayTab(target);
-                else setTimeout(() => openPayTab(target), 75);
+                else setTimeout(() => openPayTab(target), 65);
             }],
             ["[data-copy-text]", (el) => P.copyTextWithFeedback(el.getAttribute("data-copy-text") || "", el, "✓ COPIED!")],
             ["[data-retry-deeplink]", () => {
@@ -3985,9 +4030,10 @@
         ];
 
         document.addEventListener("click", (e) => {
-            if (!e.target || typeof e.target.closest !== "function") return;
+            const targetEl = (e.target && e.target.nodeType === 1) ? e.target : (e.target && e.target.parentElement);
+            if (!targetEl || typeof targetEl.closest !== "function") return;
             for (const [selector, handler] of DATA_ACTION_HANDLERS) {
-                const hit = e.target.closest(selector);
+                const hit = targetEl.closest(selector);
                 if (hit) {
                     if (hit.tagName !== "A") e.preventDefault();
                     handler(hit);
@@ -4170,19 +4216,15 @@
     }
 
     async function bootNahPayApp() {
+        // 1. Bind all 4 tab switches synchronously first so navigation works immediately
+        bindTabNavigationSync();
+
         const C = core();
         const P = pocket();
 
         P.initTactilePressEngine();
-        try {
-            await C.runCoreSelfTest();
-        } catch (selfTestErr) {
-            openPayTab("tab-pocket");
-            P.showPocketNotice(`🚨 <strong>Cryptographic Self-Test Halted:</strong> ${esc((selfTestErr && selfTestErr.message) || "Open nah pay over HTTPS.")}`, true);
-            return;
-        }
-
         activePosStationUrl = P.DEFAULT_STATION_URL;
+
         const savedPocketSt = P.readStorageStr(P.POCKET_STATION_KEY);
         if (savedPocketSt) {
             try { P.setActivePocketStationUrl(C.coerceStationInputUrl(savedPocketSt, true)); } catch (e) {}
@@ -4200,21 +4242,33 @@
         const mStInp = byId("pos-station-input");
         if (mStInp) mStInp.value = activePosStationUrl;
 
-        const dl = inspectIncomingDeepLink();
-        if (dl.uri) P.setPendingDeepLinkUri(dl.uri);
-
+        // 2. Attach all UI listeners before awaiting WebCrypto self-tests
         bindEvents();
         P.renderSavedShopsBar();
         P.updateAirgapBar();
-        C.ensureWordlistReady().then(P.updateAirgapBar).catch(() => {});
-
         P.showPocketEntryOrUnlockScreen();
+
+        try {
+            await C.runCoreSelfTest();
+        } catch (selfTestErr) {
+            openPayTab("tab-pocket");
+            P.showPocketNotice(`🚨 <strong>Cryptographic Self-Test Halted:</strong> ${esc((selfTestErr && selfTestErr.message) || "Open nah pay over HTTPS.")}`, true);
+            return;
+        }
+
+        const dl = inspectIncomingDeepLink();
+        if (dl.uri) P.setPendingDeepLinkUri(dl.uri);
+
+        C.ensureWordlistReady().then(P.updateAirgapBar).catch(() => {});
 
         if (dl.error) {
             P.clearAddressBarDeepLink();
             openPayTab("tab-pocket");
             P.showPocketNotice(`⚠️ <strong>Invalid Zap / Payment Link:</strong> ${esc(dl.error)}`, true);
-        } else if (P.getPendingDeepLinkUri() || C.hasStoredVault()) {
+        } else if (dl.uri) {
+            openPayTab("tab-pocket");
+            P.renderPendingDeepLinkNotice(false);
+        } else if (C.hasStoredVault()) {
             openPayTab("tab-pocket");
         }
 
