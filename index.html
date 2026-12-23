@@ -13,7 +13,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600;700&family=IBM+Plex+Sans:wght@500;600;700&family=Orbitron:wght@800;900&display=swap">
-    <link rel="stylesheet" href="nah-pay.css?v=41">
+    <link rel="stylesheet" href="nah-pay.css?v=42">
 </head>
 <body>
     <div class="mainframe">
@@ -27,7 +27,7 @@
             </p>
         </div>
 
-        <!-- 4-TAB NAVIGATION (BLUE INFO TABS + ORANGE ACTION TABS — BOUND IN NAH-PAY-APP.JS) -->
+        <!-- 4-TAB NAVIGATION (BLUE 3D INFO TABS + ORANGE 3D ACTION TABS — BOUND IN NAH-PAY-APP.JS) -->
         <div class="tab-menu" role="tablist">
             <button type="button" id="tab-btn-intro" data-open-tab="tab-intro" class="tab-btn tab-btn-info active">
                 💎 WHY NAH PAY
@@ -118,16 +118,16 @@
                     <p class="og-showcase-sub">Simple cash registers backed 1-for-1 on the Bitcoin timechain</p>
                 </div>
 
-                <!-- 1: SIMPLE EVERYDAY UNIT MATH (sat & nah) -->
+                <!-- 1: SIMPLE EVERYDAY UNIT MATH (sat & nah) + WHY NOT STRICTLY SATS -->
                 <div class="card-cream">
                     <h2 class="section-heading">1. Two Units Working Together: <span class="nowrap">sat &amp; nah</span></h2>
                     <p class="prose">
                         • <strong>sat (Digital Gold for Savings &amp; Bitcoin Miners):</strong> Each bitcoin divides into <span class="inline-code">100,000,000 sats</span>. Across all <span class="inline-code">21,000,000</span> bitcoins that can ever exist, that cap is <span class="inline-code">2.1 quadrillion sats</span>—and because roughly a million early coins are widely estimated lost, about <strong>2 quadrillion reachable sats</strong> remain. Moving funds onto or off a Station pays Bitcoin miners in <span class="inline-code">sats</span> to keep the network secure.
                     </p>
                     <p class="prose">
-                        • <strong>nah (Whole-Number Daily Cash):</strong> Fixed circulating supply of <strong>85.3 trillion whole-number nahs</strong> (<span class="inline-code">0</span> decimals and <span class="inline-code">0%</span> inflation—no new coins can ever be created). Coffee, groceries, and small tips price in clean whole numbers like <span class="inline-code">250,000 nahs</span> instead of tiny decimals like <span class="inline-code">0.00003150 BTC</span>, letting you keep scarce <span class="inline-code">sats</span> safely in cold savings.
+                        • <strong>nah (Whole-Number Daily Cash):</strong> Fixed circulating supply of <strong>85.3 trillion whole-number nahs</strong> (<span class="inline-code">0</span> decimals and <span class="inline-code">0%</span> inflation—etched permanently on Bitcoin Block <span class="inline-code">946,855:118</span>). Coffee, groceries, and micro-tips price in clean whole numbers like <span class="inline-code">250,000 nahs</span> or <span class="inline-code">100 nahs</span> while scarce <span class="inline-code">sats</span> stay offline in cold savings.
                     </p>
-                    <div class="card-dark" style="margin: 9px 0 0 0; padding: 12px 13px; border-color: #f4a261;">
+                    <div class="card-dark" style="margin: 9px 0 12px 0; padding: 12px 13px; border-color: #f4a261;">
                         <div style="font-family:var(--font-mono); font-size: 10.5px; font-weight: 700; color: #fada5e; margin-bottom: 5px;">
                             🧮 FITTING CLEANLY INSIDE BITCOIN'S 2.1 QUADRILLION UNIT CAP
                         </div>
@@ -135,6 +135,50 @@
                             ~2 quadrillion <span style="color:#ff9900;">sats</span> + 85.3 trillion <span style="color:#00f0ff;">nahs</span> = <span style="color:#34d399;">~2.0853 quadrillion</span> (under 2.1 quadrillion)
                         </div>
                     </div>
+
+                    <div class="sub-heading" style="margin-bottom: 6px;">💡 WHY NOT RUN THIS STRICTLY ON sats AND SKIP nah?</div>
+                    <div class="env-spec-stack" style="margin-top: 0; margin-bottom: 10px;">
+                        <div class="env-spec-item">
+                            <div class="env-spec-top">
+                                <strong style="font-size: 12.5px; color: #05224d;">1. Keep Scarce sats Offline, Not in Shop Hot Wallets</strong>
+                                <span class="env-val-hub">COLD sat ISOLATION</span>
+                            </div>
+                            <p class="env-spec-desc">
+                                Sub-second counter registers require an online server key (<span class="inline-code">nah_station.key</span>). Denominating daily Pocket cash in <span class="inline-code">nah</span> avoids pooling large <span class="inline-code">sat</span> balances inside internet-connected cafe or forum servers—each Station only keeps a small <span class="inline-code">~50,000–100,000 sat</span> fee reserve online to pay Bitcoin miners while your <span class="inline-code">sats</span> stay offline on paper.
+                            </p>
+                        </div>
+
+                        <div class="env-spec-item">
+                            <div class="env-spec-top">
+                                <strong style="font-size: 12.5px; color: #05224d;">2. Sub-sat Micro-Zaps That Settle on Bitcoin L1</strong>
+                                <span class="env-val-hub">NO OFF-CHAIN MILLISATS</span>
+                            </div>
+                            <p class="env-spec-desc">
+                                On the Bitcoin timechain, <span class="inline-code">1 sat</span> cannot be divided, and off-chain Lightning <span class="inline-code">millisats</span> cannot settle on L1 (rounding away when channels close). With <span class="inline-code">85.3 trillion</span> whole-number <span class="inline-code">nahs</span> (roughly <span class="inline-code">1,000–1,000,000 nahs</span> per <span class="inline-code">sat</span> at early market rates), single-upvote zaps, per-request AI/API metering, and multi-way creator splits settle in exact integers and withdraw 1-for-1 onto Bitcoin.
+                            </p>
+                        </div>
+
+                        <div class="env-spec-item">
+                            <div class="env-spec-top">
+                                <strong style="font-size: 12.5px; color: #05224d;">3. Customer Reserves Stay Insulated From L1 Fee Spikes</strong>
+                                <span class="env-val-hub">ASSET vs. GAS SPLIT</span>
+                            </div>
+                            <p class="env-spec-desc">
+                                In a <span class="inline-code">sat</span>-only pooled vault, customer balances and Bitcoin miner fees draw from the same <span class="inline-code">sat</span> pool during <span class="inline-code">100+ sat/vB</span> fee surges. Separating <span class="inline-code">nah</span> (1-for-1 customer reserves) from <span class="inline-code">sats</span> (Bitcoin miner gas) keeps 1-for-1 reserve proofs exact regardless of mempool fee swings.
+                            </p>
+                        </div>
+
+                        <div class="env-spec-item">
+                            <div class="env-spec-top">
+                                <strong style="font-size: 12.5px; color: #05224d;">4. Spending Velocity That Pays Bitcoin Miners</strong>
+                                <span class="env-val-hub">MINER FEE ALIGNMENT</span>
+                            </div>
+                            <p class="env-spec-desc">
+                                Holders naturally hoard scarce <span class="inline-code">sats</span> and hesitate to spend them on coffee or comment tips. Pairing cold <span class="inline-code">sats</span> with dedicated spending cash keeps everyday velocity on Bitcoin—paying miners in <span class="inline-code">sats</span> on top-ups, Vault splits, cross-shop payouts, and Cold sweeps instead of pushing retail traffic to altcoins or fiat stablecoins.
+                            </p>
+                        </div>
+                    </div>
+
                     <div class="acquire-strip">
                         <span>💎 Where to get <strong>nah</strong> on Bitcoin:</span>
                         <span class="acquire-links">
@@ -392,6 +436,10 @@
                         <div class="spec-row">
                             <span class="spec-row-key">First Zap to Open a <span class="nowrap">0-Balance</span> Pocket</span>
                             <span class="spec-row-val">100,000 nahs min</span>
+                        </div>
+                        <div class="spec-row">
+                            <span class="spec-row-key">Min Balance to Zap &amp; Keep Pocket Open</span>
+                            <span class="spec-row-val">100,101 nahs (100k + 100 + 1 fee)</span>
                         </div>
                         <div class="spec-row">
                             <span class="spec-row-key">Zaps Between Already-Open Pockets</span>
@@ -959,9 +1007,9 @@ COLD_SWEEP_MAX_FEERATE=5.0</div>
 
     </div>
 
-    <script data-cfasync="false" src="nah-pay-keys.js?v=41" defer></script>
-    <script data-cfasync="false" src="nah-pay-core.js?v=41" defer></script>
-    <script data-cfasync="false" src="nah-pay-pocket.js?v=41" defer></script>
-    <script data-cfasync="false" src="nah-pay-app.js?v=41" defer></script>
+    <script data-cfasync="false" src="nah-pay-keys.js?v=42" defer></script>
+    <script data-cfasync="false" src="nah-pay-core.js?v=42" defer></script>
+    <script data-cfasync="false" src="nah-pay-pocket.js?v=42" defer></script>
+    <script data-cfasync="false" src="nah-pay-app.js?v=42" defer></script>
 </body>
 </html>
