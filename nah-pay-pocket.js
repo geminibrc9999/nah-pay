@@ -1,9 +1,9 @@
 // ============================================================================
-// NAH-PAY-POCKET.JS (v4.2): LAYER 2 — STATION POR GATE, IMPORT PAD & POCKET UI
+// NAH-PAY-POCKET.JS (v4.3): LAYER 2 — STATION POR GATE, IMPORT PAD & POCKET UI
 // Design Philosophy: Pure Whole-Number nah • Verify On-Chain • Strict 1-Way DAG
 // Includes: Dual /info + /state Sparse Merkle-Sum PoR Gate, Non-Destructive
 //           Station Switcher, Zero-Keyboard Import Pad (15m/3m RAM Guard) & Hub
-// Load Order: keys (1A) -> core (1B) -> nah-pay-pocket.js (2) -> app (3)
+// Load Order: keys (1A) -> core (1B) -> pocket (2) -> drawers (3A) -> app (3B)
 // ============================================================================
 
 (function () {
@@ -64,6 +64,7 @@
     let currentTouchPrefix = "";
     let importCheckSeq = 0;
     let importChipsMasked = false;
+    let importDictLoadError = "";
     let importIdleTimer = null;
     let importHiddenAtMs = 0;
 
@@ -297,6 +298,14 @@
         setNoticeBox("pocket-status-msg", "");
     }
 
+    function clearTransientPocketNotice() {
+        if (pendingDeepLinkUri) {
+            renderPendingDeepLinkNotice(false);
+        } else {
+            hidePocketNotice();
+        }
+    }
+
     async function withButtonBusy(btnOrId, busyText, asyncFn, restoreText = "") {
         const btn = typeof btnOrId === "string" ? byId(btnOrId) : btnOrId;
         if (btn && btn.disabled) return;
@@ -315,35 +324,7 @@
         }
     }
 
-    // --- 3. DEEP-LINK QUEUE, AIRGAP BAR & SAVED STATIONS ---
-    function updateAirgapBar() {
-        const C = core();
-        const netEl = byId("pocket-net-indicator");
-        const dictEl = byId("pocket-dict-badge");
-        if (netEl) {
-            if (navigator.onLine) {
-                netEl.textContent = "📡 NETWORK: CONNECTED";
-                netEl.style.color = "#00f0ff";
-            } else {
-                netEl.textContent = "✈️ AIRPLANE MODE: OFFLINE";
-                netEl.style.color = "#fada5e";
-            }
-        }
-        if (dictEl) {
-            if (C.isOfflineReady()) {
-                dictEl.textContent = "✓ DICTIONARY READY";
-                dictEl.style.color = "#34d399";
-            } else {
-                dictEl.textContent = "⏳ DICTIONARY: LOADING...";
-                dictEl.style.color = "#f4a261";
-            }
-        }
-        const impScreen = byId("pocket-import-screen");
-        if (impScreen && impScreen.style.display === "block") {
-            renderImportSuggestions();
-        }
-    }
-
+    // --- 3. DEEP-LINK QUEUE & SAVED STATIONS ---
     function getPendingDeepLinkUri() {
         return pendingDeepLinkUri;
     }
@@ -558,13 +539,15 @@
         const maxPayBig = getPolicyBound(infoObj, "max_payment_nahs", C.MAX_NAH_SUPPLY);
         const sendFeePpm = Number((infoObj && infoObj.fee_schedule && infoObj.fee_schedule.send_fee_ppm) ?? 1);
         const minTapFeeBig = C.computeOperatorFeeNah(minTapBig, sendFeePpm);
-        const minKeepOpenZapBig = baseFloorBig + minTapBig + minTapFeeBig;
+        const minTapTotalDebitBig = minTapBig + minTapFeeBig;
+        const minKeepOpenZapBig = baseFloorBig + minTapTotalDebitBig;
         const minFirstZapReadyBig = openFloorBig > minKeepOpenZapBig ? openFloorBig : minKeepOpenZapBig;
         return {
             baseFloorBig,
             openFloorBig,
             minTapBig,
             minTapFeeBig,
+            minTapTotalDebitBig,
             maxPayBig,
             sendFeePpm,
             minKeepOpenZapBig,
@@ -572,20 +555,24 @@
         };
     }
 
-    // Pre-checks /station/v1/info feerate & 50,000-sat Vault floor so Withdraw defaults cleanly to sats when 0-sat exits are paused
+    // Pre-checks /station/v1/info feerate & Vault reserve status so Withdraw defaults to sats whenever 0-sat exits are off or paused
     function isSponsoredWithdrawReadyOnStation(infoObj = pocketStationInfo) {
         const C = core();
         if (!infoObj || typeof infoObj !== "object") return false;
+        if (infoObj.sponsored_withdraw_available === false) return false;
         const fs = infoObj.fee_schedule || {};
         const perKsat = C.parseNonNegBigInt(fs.sponsored_nah_per_ksat, C.MAX_NAH_SUPPLY) ?? 0n;
         if (perKsat <= 0n) return false;
+        if (String(infoObj.status || "").toUpperCase() === "LOW_FEE_SATS") return false;
         const maxRate = Number(fs.sponsored_max_feerate || 0);
         const curHalfHour = Number((infoObj.feerates_sat_vb && infoObj.feerates_sat_vb.half_hour_sat_vb) || 0);
         if (maxRate > 0 && curHalfHour > maxRate) return false;
-        const usableSats = C.parseNonNegBigInt(infoObj.usable_sats, C.MAX_SATS_SUPPLY) ?? 0n;
-        const trustedMemSats = C.parseNonNegBigInt(infoObj.trusted_mempool_sats, C.MAX_SATS_SUPPLY) ?? 0n;
-        if (usableSats < C.INTERNAL_CARRIER_SATS || (usableSats + trustedMemSats) < SPONSORED_VAULT_FLOOR_SATS) {
-            return false;
+        if (infoObj.usable_sats !== undefined && infoObj.usable_sats !== null) {
+            const usableSats = C.parseNonNegBigInt(infoObj.usable_sats, C.MAX_SATS_SUPPLY) ?? 0n;
+            const trustedMemSats = C.parseNonNegBigInt(infoObj.trusted_mempool_sats ?? 0, C.MAX_SATS_SUPPLY) ?? 0n;
+            if (usableSats < C.INTERNAL_CARRIER_SATS || (usableSats + trustedMemSats) < SPONSORED_VAULT_FLOOR_SATS) {
+                return false;
+            }
         }
         return true;
     }
@@ -613,44 +600,41 @@
     }
 
     async function requestStationJson(url, options = {}, timeoutMs = 10000) {
-        const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), Math.max(1500, Number(timeoutMs) || 10000));
+        const C = core();
+        let res;
         try {
-            const res = await fetch(url, { cache: "no-store", ...options, signal: ctrl.signal });
-            const rawTxt = await res.text();
-            const trimmed = rawTxt.trim();
-            const ct = String(res.headers.get("content-type") || "").toLowerCase();
-            const looksJson = ct.includes("application/json") || trimmed.startsWith("{") || trimmed.startsWith("[");
-
-            let parsed = trimmed;
-            if (looksJson && trimmed) {
-                try {
-                    parsed = JSON.parse(trimmed);
-                } catch (parseErr) {
-                    if (res.ok) throw new Error("Received malformed JSON from Station.");
-                }
-            }
-            if (!res.ok) {
-                const errMsg = (parsed && typeof parsed === "object" && parsed.error)
-                    ? String(parsed.error)
-                    : (trimmed ? trimmed.slice(0, 140) : `HTTP ${res.status}`);
-                const httpErr = new Error(errMsg);
-                httpErr.status = res.status;
-                httpErr.isClientReject = res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429;
-                throw httpErr;
-            }
-            if (parsed && typeof parsed === "object" && parsed.server_unix_time) {
-                updateServerClockOffset(parsed.server_unix_time);
-            }
-            return parsed;
+            res = await C.requestRawWithTimeout(url, { cache: "no-store", ...options }, timeoutMs);
         } catch (err) {
-            if (err && err.name === "AbortError") {
+            if (err && err.isTimeout) {
                 throw new Error("Station request timed out — check your connection and retry.");
             }
             throw err;
-        } finally {
-            clearTimeout(timer);
         }
+        const trimmed = (await res.text()).trim();
+        const ct = String(res.headers.get("content-type") || "").toLowerCase();
+        const looksJson = ct.includes("application/json") || trimmed.startsWith("{") || trimmed.startsWith("[");
+
+        let parsed = trimmed;
+        if (looksJson && trimmed) {
+            try {
+                parsed = JSON.parse(trimmed);
+            } catch (parseErr) {
+                if (res.ok) throw new Error("Received malformed JSON from Station.");
+            }
+        }
+        if (!res.ok) {
+            const errMsg = (parsed && typeof parsed === "object" && parsed.error)
+                ? String(parsed.error)
+                : (trimmed ? trimmed.slice(0, 140) : `HTTP ${res.status}`);
+            const httpErr = new Error(errMsg);
+            httpErr.status = res.status;
+            httpErr.isClientReject = res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429;
+            throw httpErr;
+        }
+        if (parsed && typeof parsed === "object" && parsed.server_unix_time) {
+            updateServerClockOffset(parsed.server_unix_time);
+        }
+        return parsed;
     }
 
     async function fetchStationJson(stationUrl, path, timeoutMs = 10000) {
@@ -956,9 +940,9 @@
                 allowSend: false,
                 allowDeposit: false,
                 allowWithdraw: false,
-                reason: navigator.onLine
-                    ? "Station is not connected yet — verify the HTTPS URL above and tap SWITCH STATION."
-                    : "Device is offline — reconnect Wi-Fi/5G to reach your Station.",
+                reason: navigator.onLine === false
+                    ? "No internet connection — reconnect to reach your Station."
+                    : "Station is not connected yet — verify the HTTPS URL above and tap SWITCH STATION.",
                 switchBtnHtml: ""
             };
         }
@@ -1185,7 +1169,7 @@
     }
 
     async function ensurePocketStationReady(actionMode = "send") {
-        if (!pocketStationInfo && navigator.onLine) {
+        if (!pocketStationInfo && navigator.onLine !== false) {
             await connectPocketStation(activePocketStationUrl, true, false);
         }
         const gate = getPocketStationGate();
@@ -1196,7 +1180,7 @@
             showPocketNotice(`🛡️ <strong>Action Paused:</strong> ${esc(gate.reason)}${gate.switchBtnHtml}`, true, true);
             return false;
         }
-        if (!pendingDeepLinkUri) hidePocketNotice();
+        clearTransientPocketNotice();
         return true;
     }
 
@@ -1286,6 +1270,7 @@
         stopImportIdleTimer();
         importCheckSeq++;
         importChipsMasked = false;
+        importDictLoadError = "";
         currentTouchPrefix = "";
         if (Array.isArray(importWords)) importWords.fill("");
         importWords = [];
@@ -1382,24 +1367,30 @@
         if (pendingDeepLinkUri) renderPendingDeepLinkNotice(false);
     }
 
-    function openImportScreen() {
+    function ensureImportWordlistLoaded() {
         const C = core();
+        importDictLoadError = "";
+        renderImportSuggestions();
+        if (C.isWordlistReady()) return;
+        C.ensureWordlistReady().then(() => {
+            importDictLoadError = "";
+            renderImportSuggestions();
+        }).catch((err) => {
+            importDictLoadError = (err && err.message) || "Could not load BIP-39 dictionary.";
+            renderImportSuggestions();
+            showPocketNotice("⚠️ " + esc(importDictLoadError), true);
+        });
+    }
+
+    function openImportScreen() {
         clearImportPadState();
-        if (!pendingDeepLinkUri) hidePocketNotice();
+        clearTransientPocketNotice();
         const saveRad = byId("pay-mode-save");
         if (saveRad) saveRad.checked = true;
         setActivePocketScreen("pocket-import-screen");
         renderAzTouchPad();
         renderImportChips();
-        renderImportSuggestions();
-        if (!C.isOfflineReady()) {
-            C.ensureWordlistReady().then(() => {
-                updateAirgapBar();
-                renderImportSuggestions();
-            }).catch((err) => {
-                showPocketNotice("⚠️ " + esc(err.message || "Could not load BIP-39 dictionary."), true);
-            });
-        }
+        ensureImportWordlistLoaded();
     }
 
     function renderAzTouchPad() {
@@ -1413,8 +1404,8 @@
             btn.dataset.letter = ch;
             btn.textContent = ch.toUpperCase();
             btn.onclick = () => {
-                if (!pendingDeepLinkUri) hidePocketNotice();
-                if (!core().isOfflineReady() || importWords.length >= 24) return;
+                clearTransientPocketNotice();
+                if (!core().isWordlistReady() || importWords.length >= 24) return;
                 if (currentTouchPrefix.length < 8) {
                     currentTouchPrefix += ch;
                     touchImportPadActivity();
@@ -1432,7 +1423,7 @@
         delBtn.style.color = "#be123c";
         delBtn.textContent = "⌫ DEL";
         delBtn.onclick = () => {
-            if (!pendingDeepLinkUri) hidePocketNotice();
+            clearTransientPocketNotice();
             if (currentTouchPrefix.length > 0) {
                 currentTouchPrefix = currentTouchPrefix.slice(0, -1);
                 touchImportPadActivity();
@@ -1447,7 +1438,7 @@
         const C = core();
         const pad = byId("pay-import-az-pad");
         if (!pad) return;
-        const dictReady = C.isOfflineReady();
+        const dictReady = C.isWordlistReady();
         const isFull = importWords.length >= 24;
         const allowed = new Set((!dictReady || isFull) ? [] : C.getValidNextBip39Letters(currentTouchPrefix));
         pad.querySelectorAll("button[data-letter]").forEach((btn) => {
@@ -1508,7 +1499,7 @@
 
         if (!box) return;
         if (len === 0) {
-            box.innerHTML = `<span style="color:#94a3b8; font-size:11px; text-align:center; width:100%;">Tap letters below (e.g. A &rarr; B) then tap the matching word chip — your OS keyboard never opens...</span>`;
+            box.innerHTML = `<span style="color:#94a3b8; font-size:11px; text-align:center; width:100%;">Tap letters below (e.g. A &rarr; B) then tap the matching word chip — your OS keyboard stays closed...</span>`;
             return;
         }
         if (importChipsMasked) {
@@ -1525,8 +1516,14 @@
         const strip = byId("pay-import-suggestions");
         syncAzPadDeadKeys();
         if (!strip) return;
-        if (!C.isOfflineReady()) {
-            strip.innerHTML = `<span style="color:#b45309; font-size:11px; font-weight:700;">⏳ Loading SHA-256 verified BIP-39 dictionary...</span>`;
+        if (!C.isWordlistReady()) {
+            if (importDictLoadError) {
+                strip.innerHTML = `<span style="color:#be123c; font-size:11px; font-weight:700;">⚠️ Dictionary load failed</span> <button type="button" id="btn-retry-import-dict" class="zap-mini-btn">↻ RETRY</button>`;
+                const retryBtn = byId("btn-retry-import-dict");
+                if (retryBtn) retryBtn.onclick = () => ensureImportWordlistLoaded();
+            } else {
+                strip.innerHTML = `<span style="color:#b45309; font-size:11px; font-weight:700;">⏳ Loading SHA-256 verified BIP-39 dictionary...</span>`;
+            }
             return;
         }
         if (importWords.length >= 24) {
@@ -1556,7 +1553,7 @@
             btn.className = "bip39-suggest-btn" + extra;
             btn.textContent = `+ ${w}`;
             btn.onclick = () => {
-                if (!pendingDeepLinkUri) hidePocketNotice();
+                clearTransientPocketNotice();
                 if (importWords.length >= 24) return;
                 importChipsMasked = false;
                 importWords.push(w);
@@ -1570,7 +1567,7 @@
     }
 
     function undoImportWord() {
-        if (!pendingDeepLinkUri) hidePocketNotice();
+        clearTransientPocketNotice();
         importChipsMasked = false;
         currentTouchPrefix = "";
         if (importWords.length > 0) importWords.pop();
@@ -1580,7 +1577,7 @@
     }
 
     function clearAllImportWords() {
-        if (!pendingDeepLinkUri) hidePocketNotice();
+        clearTransientPocketNotice();
         importCheckSeq++;
         importChipsMasked = false;
         currentTouchPrefix = "";
@@ -1660,18 +1657,11 @@
             hidePocketNotice();
         }
 
-        if (navigator.onLine) {
-            if (!pocketStationInfo) {
-                await connectPocketStation(activePocketStationUrl, true, false);
-            } else {
-                await refreshPocketState(false);
-                refreshZapBoard(false).catch(() => {});
-            }
+        if (!pocketStationInfo) {
+            await connectPocketStation(activePocketStationUrl, true, false);
         } else {
-            renderPocketDashboardUi();
-            if (!pendingDeepLinkUri) {
-                showPocketNotice("✈️ Pocket unlocked offline — turn OFF Airplane Mode when ready to sync with your Station.", false);
-            }
+            await refreshPocketState(false);
+            refreshZapBoard(false).catch(() => {});
         }
     }
 
@@ -1757,8 +1747,8 @@
         showPocketEntryOrUnlockScreen();
         if (isAutoTimeout) {
             showPocketNotice("🔒 Pocket automatically locked for your safety due to inactivity or screen lock.", false);
-        } else if (!pendingDeepLinkUri) {
-            hidePocketNotice();
+        } else {
+            clearTransientPocketNotice();
         }
     }
 
@@ -1770,7 +1760,7 @@
         wipeAllPocketLocalData();
         renderStationTelemetryUi();
         showPocketEntryOrUnlockScreen();
-        if (!pendingDeepLinkUri) hidePocketNotice();
+        clearTransientPocketNotice();
     }
 
     // --- 6. POCKET STATE SYNC, DUAL POR LEAF/ROOT CHECK, COOLDOWNS & RECEIPTS ---
@@ -1893,7 +1883,7 @@
             cd.prepExpiredNeedsSync &&
             cd.expiredPrepWid &&
             expiredPrepSyncTriggeredForWid !== cd.expiredPrepWid &&
-            navigator.onLine &&
+            navigator.onLine !== false &&
             !isPocketActionBusy()
         ) {
             expiredPrepSyncTriggeredForWid = cd.expiredPrepWid;
@@ -1976,7 +1966,7 @@
         let cloudUnverifiedCnt = 0;
         let cloudUnverifiedSats = 0n;
 
-        // Step 2: Pass non-empty ?sat_hints= (smallest-first + top-4-largest fee coins first so both 1-coin and 4-coin picks fit in 32 hints)
+        // Step 2: Pass non-empty ?sat_hints= (smallest ascending + top-4 largest so both 1-coin clean-change and 4-coin fallback fit in 32 hints)
         if (activePocketStationUrl) {
             const orderedHints = [];
             const seenHints = new Set();
@@ -2031,7 +2021,6 @@
                     if (stFeeSet.has(fc.outpoint)) {
                         availWithdrawFee.push(fc);
                     } else if (!seenHints.has(fc.outpoint)) {
-                        // Overflow beyond 32 hints: omitted from withdraw pool (32 verified hints already cover smallest + top 4)
                         continue;
                     } else if (isCloudLike && (await C.isOpenRunestoneOutpoint(fc.txid, fc.vout, fc.blockHeight))) {
                         cloudUnverifiedCnt++;
@@ -2065,9 +2054,9 @@
     async function refreshPocketState(isManual = false) {
         const C = core();
         if (!unlockedAccount || !C.isSessionUnlocked()) return false;
-        if (!navigator.onLine) {
-            if (isManual) showPocketNotice("✈️ Device is offline — reconnect Wi-Fi/5G to sync your Pocket.", true);
-            renderPocketDashboardUi();
+        if (navigator.onLine === false) {
+            if (isManual) showPocketNotice("⚠️ No internet connection — reconnect to sync your Pocket.", true);
+            await renderPocketDashboardUi();
             return false;
         }
         if (!pocketStationInfo) {
@@ -2221,7 +2210,7 @@
         if (badgeEl) {
             if (!walletStateSnap) {
                 badgeEl.className = "pill-badge pill-amber";
-                badgeEl.textContent = navigator.onLine ? "🛡️ 1-FOR-1 PROOF: SYNCING..." : "✈️ OFFLINE";
+                badgeEl.textContent = navigator.onLine === false ? "⚠️ CONNECTION LOST" : "🛡️ 1-FOR-1 PROOF: SYNCING...";
             } else if (gate.severeAlert || !gate.urlOk) {
                 badgeEl.className = "pill-badge pill-orange";
                 badgeEl.textContent = "🚨 RESERVE PROOF ALERT";
@@ -2273,9 +2262,11 @@
             if (isColdRegisterUnlocked()) {
                 subEl.innerHTML = `<span style="color:#fada5e;">❄️ Station Cold Register Address — open 🏪 MERCHANT for live counter POS.</span>`;
             } else if (!walletStateSnap) {
-                subEl.textContent = navigator.onLine ? "Syncing Pocket state with Station..." : "Turn OFF Airplane Mode to sync Pocket balance.";
+                subEl.textContent = navigator.onLine === false
+                    ? "Reconnect to sync Pocket balance with your Station."
+                    : "Syncing Pocket state with Station...";
             } else {
-                const { baseFloorBig, openFloorBig, minKeepOpenZapBig, minFirstZapReadyBig } = getPocketZapFloorBounds(pocketStationInfo);
+                const { baseFloorBig, openFloorBig, minTapBig, minKeepOpenZapBig, minFirstZapReadyBig } = getPocketZapFloorBounds(pocketStationInfo);
                 const maxPartial = C.parseNonNegBigInt(
                     walletStateSnap.pocket_bounds && walletStateSnap.pocket_bounds.max_partial_send_nah,
                     C.MAX_NAH_SUPPLY
@@ -2287,14 +2278,15 @@
 
                 if (balBig === 0n) {
                     subEl.textContent = minFirstZapReadyBig > openFloorBig
-                        ? `0-Balance Pocket • Min ${C.formatNahInt(openFloorBig)} to open (${minFirstZapReadyBig.toLocaleString("en-US")}+ nahs to start zapping)`
+                        ? `0-Balance Pocket • Min ${C.formatNahInt(openFloorBig)} to open (${minFirstZapReadyBig.toLocaleString("en-US")}+ nahs to zap & stay open)`
                         : `0-Balance Pocket • Min ${C.formatNahInt(openFloorBig)} first zap or top-up to open`;
                 } else if (balBig < minKeepOpenZapBig || maxPartial === 0n) {
                     const shortfall = minKeepOpenZapBig > balBig ? (minKeepOpenZapBig - balBig) : 1n;
-                    const leadTxt = balBig === baseFloorBig
-                        ? `At ${baseFloorBig.toLocaleString("en-US")}-nah open minimum`
-                        : `Below ${minKeepOpenZapBig.toLocaleString("en-US")}-nah zap floor`;
-                    subEl.textContent = `${leadTxt} • Need ${minKeepOpenZapBig.toLocaleString("en-US")}+ nahs (+${C.formatNahInt(shortfall)} more) to zap without closing Pocket`;
+                    if (maxSpend >= minTapBig) {
+                        subEl.textContent = `Keep-Open Zap Floor: ${C.formatNahInt(minKeepOpenZapBig)} (+${C.formatNahInt(shortfall)} more) • Full Sweep: ${C.formatNahInt(maxSpend)}`;
+                    } else {
+                        subEl.textContent = `Below ${C.formatNahInt(minKeepOpenZapBig)} zap floor • Top up +${C.formatNahInt(shortfall)} more to zap`;
+                    }
                 } else if (maxSpend > maxPartial) {
                     subEl.textContent = `Zap Budget (Keep Open): ${C.formatNahInt(maxPartial)} • Full Sweep: ${C.formatNahInt(maxSpend)}`;
                 } else {
@@ -2530,7 +2522,7 @@
         addrInp.dataset.stationUrl = "";
         addrInp.dataset.stationBoundAddr = "";
         if (nameInp) nameInp.value = "";
-        if (!pendingDeepLinkUri) hidePocketNotice();
+        clearTransientPocketNotice();
         renderZapCircleList();
     }
 
@@ -2583,8 +2575,8 @@
         const C = core();
         const el = byId("pocket-zap-board-list");
         if (!el) return;
-        if (!navigator.onLine) {
-            el.textContent = "Reconnect Wi-Fi/5G to view verified Station check-ins.";
+        if (navigator.onLine === false) {
+            el.textContent = "Reconnect to view verified Station check-ins.";
             return;
         }
         if (!pocketStationInfo) {
@@ -2676,7 +2668,7 @@
             return "";
         }
 
-        if (!walletStateSnap && navigator.onLine) {
+        if (!walletStateSnap && navigator.onLine !== false) {
             await refreshPocketState(false);
         }
 
@@ -2685,23 +2677,26 @@
             openFloorBig,
             minTapBig,
             minTapFeeBig,
+            minTapTotalDebitBig,
             minKeepOpenZapBig,
             minFirstZapReadyBig
         } = getPocketZapFloorBounds(pocketStationInfo);
         const curBal = getPocketBalanceBig();
 
-        if (walletStateSnap && curBal < minKeepOpenZapBig) {
+        // Check-in zap is feasible if remaining balance is >= baseFloorBig (or exactly 0n on a 1-nah Zap Hub)
+        const canCheckIn = curBal === minTapTotalDebitBig || curBal >= minKeepOpenZapBig;
+        if (walletStateSnap && !canCheckIn) {
             const feeBreakdown = minTapFeeBig > 0n ? ` + ${C.formatNahInt(minTapFeeBig)} fee` : "";
             if (curBal === 0n) {
                 showPocketNotice(
-                    `⚠️ <strong>Need ${C.formatNahInt(minFirstZapReadyBig)} to Check In:</strong> Your Pocket balance is <strong>0 nahs</strong>. Top up or receive at least <strong>${C.formatNahInt(minFirstZapReadyBig)}</strong> (${C.formatNahInt(openFloorBig)} open minimum + ${C.formatNahInt(minTapBig)} check-in zap${feeBreakdown}) to check in without closing your Pocket.`,
+                    `⚠️ <strong>Need ${C.formatNahInt(minFirstZapReadyBig)} to Check In:</strong> Your Pocket balance is <strong>0 nahs</strong>. Top up or receive at least <strong>${C.formatNahInt(minFirstZapReadyBig)}</strong> (${C.formatNahInt(openFloorBig)} open minimum + ${C.formatNahInt(minTapBig)} check-in zap${feeBreakdown}) to check in while keeping your Pocket open.`,
                     true,
                     true
                 );
             } else {
-                const needMore = minKeepOpenZapBig - curBal;
+                const needMore = minKeepOpenZapBig > curBal ? (minKeepOpenZapBig - curBal) : 1n;
                 showPocketNotice(
-                    `⚠️ <strong>Need ${C.formatNahInt(minKeepOpenZapBig)} to Check In:</strong> Your Pocket holds <strong>${C.formatNahInt(curBal)}</strong>, so a ${C.formatNahInt(minTapBig)} check-in zap would drop your balance below the <strong>${C.formatNahInt(baseFloorBig)}</strong> open minimum. Receive or top up at least <strong>+${C.formatNahInt(needMore)}</strong> more (to reach <strong>${C.formatNahInt(minKeepOpenZapBig)}</strong>: ${C.formatNahInt(baseFloorBig)} open minimum + ${C.formatNahInt(minTapBig)} check-in zap${feeBreakdown}) first.`,
+                    `⚠️ <strong>Need ${C.formatNahInt(minKeepOpenZapBig)} to Check In:</strong> Your Pocket holds <strong>${C.formatNahInt(curBal)}</strong>, so a ${C.formatNahInt(minTapBig)} check-in zap${feeBreakdown} would drop your balance below the <strong>${C.formatNahInt(baseFloorBig)}</strong> open minimum. Receive or top up at least <strong>+${C.formatNahInt(needMore)}</strong> more first.`,
                     true,
                     true
                 );
@@ -2749,12 +2744,12 @@
         showPocketNotice,
         hidePocketNotice,
         withButtonBusy,
-        updateAirgapBar,
         getPendingDeepLinkUri,
         setPendingDeepLinkUri,
         clearAddressBarDeepLink,
         renderPendingDeepLinkNotice,
         retryPendingDeepLinkNow,
+        maybeConsumePendingDeepLink,
         loadSavedShopsFromStorage,
         renderSavedShopsBar,
         removeSavedShop,
