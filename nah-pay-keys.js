@@ -1,6 +1,6 @@
 // ============================================================================
-// NAH-PAY-KEYS.JS (v4.3): LAYER 1A — SECP256K1, SCHNORR, BIP-86 VAULT & URIS
-// Design Philosophy: Pure Whole-Number nah • Zero-String RAM • Strict 1-Way DAG
+// NAH-PAY-KEYS.JS (v4.4): LAYER 1A — SECP256K1, SCHNORR, BIP-86 VAULT & URIS
+// Design Philosophy: Pure Whole-Number nahs • Zero-String RAM • Strict 1-Way DAG
 // Load Order: keys (1A) -> core (1B) -> pocket (2) -> drawers (3A) -> app (3B)
 // ============================================================================
 
@@ -32,7 +32,7 @@
 
     const MIN_RELAY_FEERATE_SAT_VB = 0.1;
     const MAX_FEERATE_SAT_VB = 500;
-    const MIN_L1_CONFIRMATIONS = 3;
+    const MIN_TIMECHAIN_CONFIRMATIONS = 3;
     const MAX_DEPOSIT_PACKETS_PER_TX = 12;
     const MAX_USER_SAT_INPUTS_PER_WITHDRAW = 4;
     const HTTP_CEREMONY_TIMEOUT_MS = 25000;
@@ -69,7 +69,7 @@
     const TAG_PREFIX_CACHE = new Map();
     const TEXT_ENC = new TextEncoder();
 
-    // --- 2. BYTE, STRING, BIGINT & FORMATTING PRIMITIVES ---
+    // --- 2. BYTE, STRING, BIGINT & PAIRED UNIT FORMATTING PRIMITIVES ---
     function escapeHtml(str) {
         return String(str ?? "")
             .replace(/&/g, "&amp;")
@@ -84,8 +84,7 @@
     }
 
     function truncateUtf8Str(val, maxChars = 60) {
-        const raw = String(val ?? "");
-        const cleaned = Array.from(raw)
+        const cleaned = Array.from(String(val ?? ""))
             .map((ch) => {
                 const cp = ch.codePointAt(0) || 0;
                 return (cp >= 32 && cp !== 127) ? ch : " ";
@@ -100,8 +99,7 @@
     function isHexStr(val, expectedLen = null) {
         if (typeof val !== "string") return false;
         const s = val.trim();
-        if (!s) return false;
-        if (expectedLen !== null && s.length !== Number(expectedLen)) return false;
+        if (!s || (expectedLen !== null && s.length !== Number(expectedLen))) return false;
         return /^[0-9a-f]+$/i.test(s);
     }
 
@@ -111,9 +109,7 @@
 
     function bytesToHex(bytes) {
         let out = "";
-        for (let i = 0; i < bytes.length; i++) {
-            out += bytes[i].toString(16).padStart(2, "0");
-        }
+        for (let i = 0; i < bytes.length; i++) out += bytes[i].toString(16).padStart(2, "0");
         return out;
     }
 
@@ -123,9 +119,7 @@
             throw new Error("Invalid hexadecimal string.");
         }
         const out = new Uint8Array(clean.length / 2);
-        for (let i = 0; i < out.length; i++) {
-            out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
-        }
+        for (let i = 0; i < out.length; i++) out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
         return out;
     }
 
@@ -148,20 +142,16 @@
     }
 
     function bytesToBigInt(bytes) {
-        if (!bytes || bytes.length === 0) return 0n;
-        return BigInt("0x" + bytesToHex(bytes));
+        return (!bytes || bytes.length === 0) ? 0n : BigInt("0x" + bytesToHex(bytes));
     }
 
     function bigIntTo32Bytes(num) {
-        const hex = mod(BigInt(num), 1n << 256n).toString(16).padStart(64, "0");
-        return hexToBytes(hex);
+        return hexToBytes(mod(BigInt(num), 1n << 256n).toString(16).padStart(64, "0"));
     }
 
     function uint64BigEndianBytes(valBig) {
         const v = BigInt(valBig);
-        if (v < 0n || v > 0xFFFFFFFFFFFFFFFFn) {
-            throw new Error("uint64 value out of range.");
-        }
+        if (v < 0n || v > 0xFFFFFFFFFFFFFFFFn) throw new Error("uint64 value out of range.");
         const out = new Uint8Array(8);
         const dv = new DataView(out.buffer);
         dv.setUint32(0, Number((v >> 32n) & 0xFFFFFFFFn) >>> 0, false);
@@ -176,9 +166,7 @@
     }
 
     function cmpBigDesc(a, b) {
-        const ba = BigInt(a);
-        const bb = BigInt(b);
-        return ba > bb ? -1 : (ba < bb ? 1 : 0);
+        return cmpBigAsc(b, a);
     }
 
     function parseNonNegBigInt(val, maxBig = null) {
@@ -196,8 +184,7 @@
         } else {
             return null;
         }
-        if (out < 0n) return null;
-        if (maxBig !== null && maxBig !== undefined && out > BigInt(maxBig)) return null;
+        if (out < 0n || (maxBig !== null && maxBig !== undefined && out > BigInt(maxBig))) return null;
         return out;
     }
 
@@ -231,10 +218,14 @@
         return `${big.toLocaleString("en-US")} ${big === 1n ? "nah" : "nahs"}`;
     }
 
+    function formatSatsInt(val) {
+        const big = parseNonNegBigInt(val) ?? 0n;
+        return `${big.toLocaleString("en-US")} ${big === 1n ? "sat" : "sats"}`;
+    }
+
     function formatReceiptMatchCode(transferId) {
         const clean = String(transferId ?? "").trim().toUpperCase();
-        if (!/^[0-9A-F]{12,64}$/.test(clean)) return "#------";
-        return `#${clean.slice(0, 3)}-${clean.slice(3, 6)}`;
+        return /^[0-9A-F]{12,64}$/.test(clean) ? `#${clean.slice(0, 3)}-${clean.slice(3, 6)}` : "#------";
     }
 
     // --- 3. HASHING, TAGGED TRANSCRIPTS & SECP256K1 / BIP-340 SCHNORR ---
@@ -275,8 +266,7 @@
         const m = mod(3n * x1 * x1);
         const x3 = mod(m * m - 2n * s);
         const y3 = mod(m * (s - x3) - 8n * ysq * ysq);
-        const z3 = mod(2n * y1 * z1);
-        return [x3, y3, z3];
+        return [x3, y3, mod(2n * y1 * z1)];
     }
 
     function jacAdd(p1, p2) {
@@ -290,9 +280,7 @@
         const u2 = mod(x2 * z1z1);
         const s1 = mod(y1 * z2 * z2z2);
         const s2 = mod(y2 * z1 * z1z1);
-        if (u1 === u2) {
-            return s1 === s2 ? jacDouble(p1) : null;
-        }
+        if (u1 === u2) return s1 === s2 ? jacDouble(p1) : null;
         const h = mod(u2 - u1);
         const i = mod(4n * h * h);
         const j = mod(h * i);
@@ -325,8 +313,7 @@
     }
 
     function pointMul(scalar, affinePt = [GX, GY]) {
-        if (!affinePt) return null;
-        return toAffine(jacMul(scalar, affinePt[0], affinePt[1]));
+        return affinePt ? toAffine(jacMul(scalar, affinePt[0], affinePt[1])) : null;
     }
 
     function pointAdd(a1, a2) {
@@ -372,9 +359,7 @@
     }
 
     function formatProtocolTranscript(action, ...parts) {
-        const body = parts
-            .map((val) => (val instanceof Uint8Array ? bytesToHex(val) : String(val)))
-            .join("|");
+        const body = parts.map((v) => (v instanceof Uint8Array ? bytesToHex(v) : String(v))).join("|");
         return `nah_${action}_${PROTOCOL_TAG_V}|${body}`;
     }
 
@@ -442,9 +427,7 @@
         for (let p = 0; p < values.length; p++) {
             const top = chk >> 25;
             chk = ((chk & 0x1ffffff) << 5) ^ values[p];
-            for (let i = 0; i < 5; i++) {
-                if ((top >> i) & 1) chk ^= GEN[i];
-            }
+            for (let i = 0; i < 5; i++) if ((top >> i) & 1) chk ^= GEN[i];
         }
         return chk;
     }
@@ -494,8 +477,7 @@
     function decodeP2trAddress(addr, expectedHrp = "bc") {
         if (typeof addr !== "string") return null;
         const s = addr.trim();
-        if (s.length < 14 || s.length > 90) return null;
-        if (s !== s.toLowerCase() && s !== s.toUpperCase()) return null;
+        if (s.length < 14 || s.length > 90 || (s !== s.toLowerCase() && s !== s.toUpperCase())) return null;
         const low = s.toLowerCase();
         const cacheKey = `${expectedHrp}|${low}`;
         if (P2TR_DECODE_CACHE.has(cacheKey)) {
@@ -535,11 +517,7 @@
 
     function spkToP2trAddress(spkBytes) {
         if (!spkBytes || spkBytes.length !== 34 || spkBytes[0] !== 0x51 || spkBytes[1] !== 0x20) return "";
-        try {
-            return encodeBech32mP2tr(spkBytes.subarray(2, 34));
-        } catch (e) {
-            return "";
-        }
+        try { return encodeBech32mP2tr(spkBytes.subarray(2, 34)); } catch (e) { return ""; }
     }
 
     let cachedNumsColdAddress = "";
@@ -590,7 +568,7 @@
             return "Legacy (1... / 3...) addresses are not supported — enter a Taproot (bc1p...) address.";
         }
         if (low.startsWith("tb1") || low.startsWith("bcrt1")) {
-            return "Testnet addresses are not supported on Bitcoin mainnet — enter a bc1p... address.";
+            return "Testnet addresses are not supported on the Bitcoin timechain — enter a bc1p... address.";
         }
         if (!isValidP2trAddress(raw)) {
             return "Invalid Taproot (bc1p...) address or Bech32m checksum mismatch — check every character.";
@@ -619,8 +597,9 @@
             h = `${h.slice(0, lastColon)}:${w6}:${w7}`;
         }
 
-        if (h.includes(":::")) return null;
-        if ((h.startsWith(":") && !h.startsWith("::")) || (h.endsWith(":") && !h.endsWith("::"))) return null;
+        if (h.includes(":::") || (h.startsWith(":") && !h.startsWith("::")) || (h.endsWith(":") && !h.endsWith("::"))) {
+            return null;
+        }
 
         const parseGroupList = (part) => {
             if (part === "") return [];
@@ -642,8 +621,7 @@
         const right = parseGroupList(halves[1]);
         if (!left || !right) return null;
         const missing = 8 - (left.length + right.length);
-        if (missing < 1) return null;
-        return [...left, ...new Array(missing).fill(0), ...right];
+        return missing >= 1 ? [...left, ...new Array(missing).fill(0), ...right] : null;
     }
 
     function extractIpv4FromMappedIpv6(words) {
@@ -652,12 +630,7 @@
             words[0] === 0 && words[1] === 0 && words[2] === 0 &&
             words[3] === 0 && words[4] === 0 && words[5] === 0xffff
         ) {
-            return [
-                (words[6] >> 8) & 0xff,
-                words[6] & 0xff,
-                (words[7] >> 8) & 0xff,
-                words[7] & 0xff
-            ];
+            return [(words[6] >> 8) & 0xff, words[6] & 0xff, (words[7] >> 8) & 0xff, words[7] & 0xff];
         }
         return null;
     }
@@ -680,13 +653,9 @@
 
     function isRestrictedIpv6Words(v6, allowLoopback = false) {
         const isZeroPrefix6 = v6[0] === 0 && v6[1] === 0 && v6[2] === 0 && v6[3] === 0 && v6[4] === 0;
-        if (isZeroPrefix6 && v6[5] === 0 && v6[6] === 0 && v6[7] === 1) {
-            return !allowLoopback;
-        }
+        if (isZeroPrefix6 && v6[5] === 0 && v6[6] === 0 && v6[7] === 1) return !allowLoopback;
         const mapped4 = extractIpv4FromMappedIpv6(v6);
-        if (mapped4) {
-            return isRestrictedIpv4Octets(mapped4, allowLoopback);
-        }
+        if (mapped4) return isRestrictedIpv4Octets(mapped4, allowLoopback);
         // Require Global Unicast 2000::/3 (blocks ::, ULA fc00::/7, link-local fe80::/10, multicast ff00::/8, NAT64 64:ff9b::)
         if ((v6[0] & 0xe000) !== 0x2000) return true;
         // Block Teredo (2001:0000::/32), Benchmarking (2001:2::/48), Documentation (2001:db8::/32 & 3fff::/20), ORCHID, and 6to4 (2002::/16)
@@ -721,10 +690,8 @@
         const h = String(rawHost ?? "").trim().replace(/^\[|\]$/g, "").toLowerCase();
         if (!h) return true;
         if (isLoopbackHost(h)) return !allowLoopback;
-
         const v4 = parseIpv4Octets(h);
         if (v4) return isRestrictedIpv4Octets(v4, allowLoopback);
-
         if (h.includes(":")) {
             const v6 = parseIpv6Words(h);
             return v6 ? isRestrictedIpv6Words(v6, allowLoopback) : true;
@@ -734,41 +701,28 @@
 
     function normalizeStationUrl(rawUrl, allowLoopbackHttp = false) {
         const clean = String(rawUrl ?? "").trim().replace(/\/+$/, "");
-        if (!clean || clean.length > 160) {
-            throw new Error("Enter a valid Station HTTPS URL.");
-        }
+        if (!clean || clean.length > 160) throw new Error("Enter a valid Station HTTPS URL.");
         for (let i = 0; i < clean.length; i++) {
             const code = clean.charCodeAt(i);
             if (code <= 32 || code >= 127) throw new Error("Station URL contains invalid characters.");
         }
         let u;
-        try {
-            u = new URL(clean);
-        } catch (e) {
+        try { u = new URL(clean); } catch (e) {
             throw new Error("Invalid Station URL format (e.g. https://station.nahkahmotors.com).");
         }
         const scheme = u.protocol.toLowerCase();
-        if (scheme !== "https:" && scheme !== "http:") {
-            throw new Error("Station URL must start with https://.");
-        }
+        if (scheme !== "https:" && scheme !== "http:") throw new Error("Station URL must start with https://.");
         if (u.username || u.password || u.search || u.hash) {
             throw new Error("Station URL cannot include login credentials, ?query, or #fragment.");
         }
-        const rawHost = u.hostname.toLowerCase();
-        const bareHost = rawHost.replace(/^\[|\]$/g, "");
+        const bareHost = u.hostname.toLowerCase().replace(/^\[|\]$/g, "");
         if (!bareHost || bareHost.startsWith(".") || bareHost.endsWith(".") || bareHost.includes("..") || bareHost.includes("%")) {
             throw new Error("Invalid Station hostname.");
         }
-        if (bareHost.includes(":") && !parseIpv6Words(bareHost)) {
-            throw new Error("Invalid Station IPv6 hostname.");
-        }
+        if (bareHost.includes(":") && !parseIpv6Words(bareHost)) throw new Error("Invalid Station IPv6 hostname.");
         const isLoop = isLoopbackHost(bareHost);
-        if (isLoop && !allowLoopbackHttp) {
-            throw new Error("Localhost Station URLs are disabled.");
-        }
-        if (scheme === "http:" && !(isLoop && allowLoopbackHttp)) {
-            throw new Error("Public Station URLs must use https://.");
-        }
+        if (isLoop && !allowLoopbackHttp) throw new Error("Localhost Station URLs are disabled.");
+        if (scheme === "http:" && !(isLoop && allowLoopbackHttp)) throw new Error("Public Station URLs must use https://.");
         if (isRestrictedNonPublicHost(bareHost, allowLoopbackHttp)) {
             throw new Error("Station URL cannot target a private or restricted IP address.");
         }
@@ -776,12 +730,8 @@
             throw new Error("Public Station URL must use a valid domain name.");
         }
         let basePath = (u.pathname || "").replace(/\/+$/, "");
-        if (basePath.split("/").includes("..")) {
-            throw new Error("Station URL path cannot contain '..'.");
-        }
-        if (basePath.endsWith("/station/v1")) {
-            basePath = basePath.slice(0, -11);
-        }
+        if (basePath.split("/").includes("..")) throw new Error("Station URL path cannot contain '..'.");
+        if (basePath.endsWith("/station/v1")) basePath = basePath.slice(0, -11);
         const defPort = scheme === "https:" ? "443" : "80";
         const portPart = (u.port && u.port !== defPort) ? `:${u.port}` : "";
         const fmtHost = bareHost.includes(":") ? `[${bareHost}]` : bareHost;
@@ -801,41 +751,26 @@
             const hostCand = (hostPart.startsWith("[") && hostPart.includes("]"))
                 ? hostPart.slice(0, hostPart.indexOf("]") + 1)
                 : hostPart.split(":")[0];
-            const prefix = (allowLoopbackHttp && isLoopbackHost(hostCand)) ? "http://" : "https://";
-            s = prefix + s;
+            s = ((allowLoopbackHttp && isLoopbackHost(hostCand)) ? "http://" : "https://") + s;
         }
         return normalizeStationUrl(s, allowLoopbackHttp);
     }
 
     function isLoopbackStationUrl(rawUrl) {
-        try {
-            const u = new URL(String(rawUrl ?? "").trim());
-            return isLoopbackHost(u.hostname);
-        } catch (e) {
-            return false;
-        }
+        try { return isLoopbackHost(new URL(String(rawUrl ?? "").trim()).hostname); } catch (e) { return false; }
     }
 
     function inspectStationUrlBinding(connectedUrl, reportedPublicUrl) {
         const normConn = normalizeStationUrl(connectedUrl, true);
         const rawPub = String(reportedPublicUrl ?? "").trim();
-        if (!rawPub) {
-            return { ok: true, bindUrl: "", privateUnbound: true, reason: "" };
-        }
+        if (!rawPub) return { ok: true, bindUrl: "", privateUnbound: true, reason: "" };
         let bindUrl = "";
         try {
             bindUrl = normalizeStationUrl(rawPub, true);
         } catch (err) {
-            return {
-                ok: false,
-                bindUrl: "",
-                privateUnbound: false,
-                reason: "Station reported an invalid public_url in /station/v1/info."
-            };
+            return { ok: false, bindUrl: "", privateUnbound: false, reason: "Station reported an invalid public_url in /station/v1/info." };
         }
-        if (normConn === bindUrl) {
-            return { ok: true, bindUrl, privateUnbound: false, reason: "" };
-        }
+        if (normConn === bindUrl) return { ok: true, bindUrl, privateUnbound: false, reason: "" };
         return {
             ok: false,
             bindUrl,
@@ -869,41 +804,30 @@
         let base = "https://pay.nahkahmotors.com/";
         try {
             if (window.location && (window.location.protocol === "https:" || window.location.protocol === "http:")) {
-                const path = window.location.pathname || "/";
-                base = `${window.location.origin}${path}`;
+                base = `${window.location.origin}${window.location.pathname || "/"}`;
             }
         } catch (e) {}
         return `${base}#${cleanUri}`;
     }
 
     function tryDecodePercentOnce(s) {
-        try {
-            return decodeURIComponent(s);
-        } catch (e) {
-            return s;
-        }
+        try { return decodeURIComponent(s); } catch (e) { return s; }
     }
 
     function unwrapNahPaymentInput(rawInput) {
         let s = String(rawInput ?? "").trim();
         if (!s) return "";
 
-        // Unwrap Markdown zap button [⚡ Zap me nah](https://...#nah:...) (supports nested brackets in label)
         const mdMatch = MARKDOWN_ZAP_LINK_RE.exec(s);
-        if (mdMatch && mdMatch[1]) {
-            s = mdMatch[1].trim();
-        }
+        if (mdMatch && mdMatch[1]) s = mdMatch[1].trim();
 
-        // Unwrap full http(s) web URLs carrying #nah:... or ?uri= / ?qr= / ?nah=
         if (/^https?:\/\//i.test(s)) {
             try {
                 const u = new URL(s);
                 if (u.hash && u.hash.length > 1) {
                     const h = u.hash.slice(1).trim();
                     const decH = /^nah%3a/i.test(h) ? tryDecodePercentOnce(h) : h;
-                    if (/^(?:nah:|bitcoin:|bc1|tb1|bcrt1|[13])/i.test(decH)) {
-                        s = decH;
-                    }
+                    if (/^(?:nah:|bitcoin:|bc1|tb1|bcrt1|[13])/i.test(decH)) s = decH;
                 } else {
                     for (const k of ["uri", "qr", "nah"]) {
                         if (u.searchParams.has(k)) {
@@ -915,12 +839,8 @@
             } catch (e) {}
         }
 
-        if (s.startsWith("#")) {
-            s = s.slice(1).trim();
-        }
-        if (/^(?:nah|bitcoin)%3a/i.test(s)) {
-            s = tryDecodePercentOnce(s);
-        }
+        if (s.startsWith("#")) s = s.slice(1).trim();
+        if (/^(?:nah|bitcoin)%3a/i.test(s)) s = tryDecodePercentOnce(s);
         return s.trim();
     }
 
@@ -943,19 +863,17 @@
             throw new Error("Enter a valid #nah: link, nah: URI, or bc1p... Bitcoin address.");
         }
 
-        // Support plain BIP-21 bitcoin:bc1p... address QRs (rejecting BTC decimal ?amount= so units never collide)
         if (/^bitcoin:/i.test(unwrapped)) {
             const body = unwrapped.slice(8).replace(/^\/+/, "");
             const [bAddr, bQs = ""] = body.split("?");
             if (bQs && /(?:^|&)amount=/i.test(bQs)) {
-                throw new Error("That is a BTC-denominated bitcoin: QR — scan a nah: QR or paste the bc1p address and enter whole-number nah.");
+                throw new Error("That is a BTC-denominated bitcoin: QR — scan a nah: QR or paste the bc1p address and enter whole-number nahs.");
             }
             const addrErr = explainInvalidRecipientAddress(bAddr);
             if (addrErr) throw new Error(addrErr);
             return makeBareAddressDecodedUri(bAddr.trim().toLowerCase());
         }
 
-        // Support plain bc1p... address directly in Scanner / Deep-Links
         if (!/^nah:/i.test(unwrapped)) {
             if (/^[a-z][a-z0-9+.-]*:/i.test(unwrapped)) {
                 throw new Error("Payment link must use nah: (or a #nah: web link) followed by a bc1p... address.");
@@ -963,9 +881,7 @@
             const addrPartOnly = unwrapped.split("?")[0].trim();
             const addrErr = explainInvalidRecipientAddress(addrPartOnly);
             if (addrErr) throw new Error(addrErr);
-            if (!unwrapped.includes("?")) {
-                return makeBareAddressDecodedUri(addrPartOnly.toLowerCase());
-            }
+            if (!unwrapped.includes("?")) return makeBareAddressDecodedUri(addrPartOnly.toLowerCase());
         }
 
         const withoutScheme = /^nah:/i.test(unwrapped) ? unwrapped.slice(4).replace(/^\/+/, "") : unwrapped;
@@ -993,15 +909,9 @@
                 } catch (e) {
                     throw new Error("Payment QR link has malformed percent-encoding.");
                 }
-                if (!k || (!v && k !== "memo")) {
-                    throw new Error("Payment QR link contains an empty parameter.");
-                }
-                if (!ALLOWED_URI_KEYS.has(k)) {
-                    throw new Error(`Unsupported payment QR option '${truncateUtf8Str(k, 16)}'.`);
-                }
-                if (qMap.has(k)) {
-                    throw new Error(`Duplicate payment QR option '${truncateUtf8Str(k, 16)}'.`);
-                }
+                if (!k || (!v && k !== "memo")) throw new Error("Payment QR link contains an empty parameter.");
+                if (!ALLOWED_URI_KEYS.has(k)) throw new Error(`Unsupported payment QR option '${truncateUtf8Str(k, 16)}'.`);
+                if (qMap.has(k)) throw new Error(`Duplicate payment QR option '${truncateUtf8Str(k, 16)}'.`);
                 qMap.set(k, v);
             }
         }
@@ -1014,12 +924,8 @@
             }
             amtBig = parsedAmt;
         }
-        const stUrl = qMap.has("station")
-            ? normalizeOptionalStationUrl(qMap.get("station"), allowLoopbackHttp)
-            : "";
-        const locUrl = localStationUrl
-            ? normalizeOptionalStationUrl(localStationUrl, allowLoopbackHttp)
-            : "";
+        const stUrl = qMap.has("station") ? normalizeOptionalStationUrl(qMap.get("station"), allowLoopbackHttp) : "";
+        const locUrl = localStationUrl ? normalizeOptionalStationUrl(localStationUrl, allowLoopbackHttp) : "";
         const prefRail = qMap.has("rail") ? truncateUtf8Str(qMap.get("rail"), 32).toUpperCase() : "";
         const memo = qMap.has("memo") ? truncateUtf8Str(qMap.get("memo"), 80) : "";
 
@@ -1043,9 +949,7 @@
 
     function tryParseNahInput(rawInput, localStationUrl = "", strictUri = false) {
         const trimmed = String(rawInput ?? "").trim();
-        if (!trimmed) {
-            return { isUri: false, decoded: null, address: "", rawAddress: "" };
-        }
+        if (!trimmed) return { isUri: false, decoded: null, address: "", rawAddress: "" };
         const unwrapped = unwrapNahPaymentInput(trimmed);
         const looksLikeUri = Boolean(
             trimmed.startsWith("#") ||
@@ -1058,25 +962,14 @@
         if (looksLikeUri) {
             try {
                 const dec = decodeNahPaymentUri(trimmed, localStationUrl, true);
-                return {
-                    isUri: true,
-                    decoded: dec,
-                    address: dec.recipient_address,
-                    rawAddress: dec.recipient_address
-                };
+                return { isUri: true, decoded: dec, address: dec.recipient_address, rawAddress: dec.recipient_address };
             } catch (err) {
                 if (strictUri) throw err;
                 return { isUri: false, decoded: null, address: "", rawAddress: unwrapped.toLowerCase() };
             }
         }
-
         const candLow = unwrapped.toLowerCase();
-        return {
-            isUri: false,
-            decoded: null,
-            address: candLow,
-            rawAddress: candLow
-        };
+        return { isUri: false, decoded: null, address: candLow, rawAddress: candLow };
     }
 
     // --- 7. LAZY RAM-ONLY SHA-256 BIP-39 DICTIONARY & ZERO-STRING TAPROOT VAULT ---
@@ -1115,11 +1008,7 @@
             throw new Error("Could not load official BIP-39 dictionary — check your internet connection and retry.");
         })();
 
-        try {
-            return await wordlistPromise;
-        } finally {
-            wordlistPromise = null;
-        }
+        try { return await wordlistPromise; } finally { wordlistPromise = null; }
     }
 
     function matchBip39WordsByPrefix(rawPrefix, maxResults = 10) {
@@ -1151,13 +1040,7 @@
 
     function sanitizeSeedWords(wordsOrPhrase) {
         const raw = Array.isArray(wordsOrPhrase) ? wordsOrPhrase.join(" ") : String(wordsOrPhrase ?? "");
-        return raw
-            .normalize("NFKD")
-            .toLowerCase()
-            .replace(/[^a-z\s]/g, " ")
-            .trim()
-            .split(/\s+/)
-            .filter(Boolean);
+        return raw.normalize("NFKD").toLowerCase().replace(/[^a-z\s]/g, " ").trim().split(/\s+/).filter(Boolean);
     }
 
     async function validateMnemonic(wordsOrPhrase) {
@@ -1173,9 +1056,7 @@
         const entBits = (list.length * 11 * 32) / 33;
         const csBits = list.length * 11 - entBits;
         const entBytes = new Uint8Array(entBits / 8);
-        for (let i = 0; i < entBytes.length; i++) {
-            entBytes[i] = parseInt(bits.slice(i * 8, (i + 1) * 8), 2);
-        }
+        for (let i = 0; i < entBytes.length; i++) entBytes[i] = parseInt(bits.slice(i * 8, (i + 1) * 8), 2);
         const hash = await sha256(entBytes);
         const hashBits = hash[0].toString(2).padStart(8, "0").slice(0, csBits);
         zeroize(entBytes, hash);
@@ -1247,17 +1128,13 @@
             if (!tweakedPt) throw new Error("Invalid TapTweak point at infinity.");
             const [qx, qy] = tweakedPt;
             const outputXOnly = bigIntTo32Bytes(qx);
-            const address = encodeBech32mP2tr(outputXOnly);
-
             const account = {
                 type: "TAPROOT (BIP-86)",
-                address,
+                address: encodeBech32mP2tr(outputXOnly),
                 internalPubkeyHex: bytesToHex(internalXOnly),
                 outputPubkeyHex: bytesToHex(outputXOnly)
             };
-            if (!includePrivateScalar) {
-                return { account, tweakedPriv32: null };
-            }
+            if (!includePrivateScalar) return { account, tweakedPriv32: null };
             let tweakedScalar = mod(dEven + t, N);
             if ((qy & 1n) !== 0n) tweakedScalar = N - tweakedScalar;
             return { account, tweakedPriv32: bigIntTo32Bytes(tweakedScalar) };
@@ -1361,10 +1238,7 @@
             if (ramFailures === 0 && ramLockoutUntil === 0) {
                 localStorage.removeItem(POCKET_GUARD_STORAGE_KEY);
             } else {
-                localStorage.setItem(POCKET_GUARD_STORAGE_KEY, JSON.stringify({
-                    failures: ramFailures,
-                    lockoutUntil: ramLockoutUntil
-                }));
+                localStorage.setItem(POCKET_GUARD_STORAGE_KEY, JSON.stringify({ failures: ramFailures, lockoutUntil: ramLockoutUntil }));
             }
         } catch (e) {}
     }
@@ -1385,9 +1259,7 @@
     function triggerSessionAutoLock() {
         const hadSession = Boolean(sessionAesKey);
         lockSessionRamKey();
-        if (hadSession && typeof autoLockCallback === "function") {
-            autoLockCallback();
-        }
+        if (hadSession && typeof autoLockCallback === "function") autoLockCallback();
     }
 
     function isSessionUnlocked() {
@@ -1412,12 +1284,9 @@
             tabHiddenAt = Date.now();
         } else {
             const now = Date.now();
-            const idleExpired = sessionExpiresAt > 0 && now > sessionExpiresAt;
-            const bgExpired = tabHiddenAt > 0 && (now - tabHiddenAt) > BACKGROUND_LOCK_MS;
+            const expired = (sessionExpiresAt > 0 && now > sessionExpiresAt) || (tabHiddenAt > 0 && (now - tabHiddenAt) > BACKGROUND_LOCK_MS);
             tabHiddenAt = 0;
-            if (idleExpired || bgExpired) {
-                triggerSessionAutoLock();
-            }
+            if (expired) triggerSessionAutoLock();
         }
     });
 
@@ -1527,8 +1396,7 @@
         const guard = getGuardState();
         const now = Date.now();
         if (now < guard.lockoutUntil) {
-            const waitSec = Math.ceil((guard.lockoutUntil - now) / 1000);
-            throw new Error(`Security cooldown active — wait ${waitSec}s before trying again.`);
+            throw new Error(`Security cooldown active — wait ${Math.ceil((guard.lockoutUntil - now) / 1000)}s before trying again.`);
         }
 
         isVaultBusy = true;
@@ -1580,12 +1448,8 @@
     async function signTaprootDigestsWithSession(digestsArray, expectedAddress = "") {
         assertWebCryptoReady();
         if (isVaultBusy) throw new Error("Signing is already in progress — please wait.");
-        if (!isSessionUnlocked()) {
-            throw new Error("Pocket session expired or locked — unlock with your password.");
-        }
-        if (!Array.isArray(digestsArray) || digestsArray.length === 0) {
-            throw new Error("No signature digests provided.");
-        }
+        if (!isSessionUnlocked()) throw new Error("Pocket session expired or locked — unlock with your password.");
+        if (!Array.isArray(digestsArray) || digestsArray.length === 0) throw new Error("No signature digests provided.");
 
         isVaultBusy = true;
         let plainBytes = null;
@@ -1608,9 +1472,7 @@
             }
 
             const sigs = [];
-            for (const d32 of digestsArray) {
-                sigs.push(await signSchnorrBip340(d32, tweakedPriv32));
-            }
+            for (const d32 of digestsArray) sigs.push(await signSchnorrBip340(d32, tweakedPriv32));
             return sigs;
         } finally {
             isVaultBusy = false;
@@ -1618,31 +1480,18 @@
         }
     }
 
-    async function buildSignedStationAuth({
-        stationPubkeyHex,
-        action,
-        parts,
-        serverTimeOffsetSec = 0,
-        expectedAddress = ""
-    }) {
-        if (!isHexStr(stationPubkeyHex, 64)) {
-            throw new Error("Invalid Station signing public key.");
-        }
+    async function buildSignedStationAuth({ stationPubkeyHex, action, parts, serverTimeOffsetSec = 0, expectedAddress = "" }) {
+        if (!isHexStr(stationPubkeyHex, 64)) throw new Error("Invalid Station signing public key.");
         const stPk32 = hexToBytes(stationPubkeyHex);
-        if (!liftX(stPk32)) {
-            throw new Error("Invalid Station signing public key point.");
-        }
+        if (!liftX(stPk32)) throw new Error("Invalid Station signing public key point.");
         const ts = Math.floor(Date.now() / 1000) + Math.round(Number(serverTimeOffsetSec || 0));
         const transcript = formatProtocolTranscript(action, ...(parts || []), String(ts));
         const digest32 = await taggedHash(STATION_AUTH_DOMAIN_TAG, stPk32, utf8Bytes("|"), utf8Bytes(transcript));
         const [sig64] = await signTaprootDigestsWithSession([digest32], expectedAddress);
-        return {
-            timestamp: ts,
-            auth_sig_hex: bytesToHex(sig64)
-        };
+        return { timestamp: ts, auth_sig_hex: bytesToHex(sig64) };
     }
 
-    // --- 8. STARTUP CRYPTOGRAPHIC, URI & SSRF SELF-TEST ---
+    // --- 8. STARTUP CRYPTOGRAPHIC, UNIT-PAIRING, URI & SSRF SELF-TEST ---
     let selfTestDonePromise = null;
 
     async function runKeysSelfTest() {
@@ -1651,9 +1500,13 @@
             assertWebCryptoReady();
             await ensureNumsColdAddress();
 
+            if (formatNahInt(1n) !== "1 nah" || formatNahInt(2n) !== "2 nahs" || formatSatsInt(1n) !== "1 sat" || formatSatsInt(2n) !== "2 sats") {
+                throw new Error("Unit formatter self-test failed.");
+            }
             if (
                 !isRestrictedNonPublicHost("::ffff:7f00:1", false) ||
                 !isRestrictedNonPublicHost("64:ff9b::a9fe:a9fe", false) ||
+                !isRestrictedNonPublicHost("2002:0a00:0001::1", false) ||
                 !isLoopbackHost("shop.localhost") ||
                 isRestrictedNonPublicHost("2606:4700:4700::1111", false) ||
                 coerceStationInputUrl("[::1]:8090", true) !== "http://[::1]:8090"
@@ -1672,13 +1525,13 @@
                 const safeUri = encodeNahPaymentUri({
                     recipientAddress: account.address,
                     stationUrl: "https://station.nahkahmotors.com",
-                    memo: "SN (v4.3)"
+                    memo: "SN (v4.4)"
                 });
-                const decMd = decodeNahPaymentUri(`[⚡ Zap [100k] nah](https://pay.nahkahmotors.com/#${safeUri})`, "https://station.nahkahmotors.com", true);
-                if (safeUri.includes("(") || safeUri.includes(")") || decMd.memo !== "SN (v4.3)") {
+                const decMd = decodeNahPaymentUri(`[⚡ Zap [100k] nahs](https://pay.nahkahmotors.com/#${safeUri})`, "https://station.nahkahmotors.com", true);
+                if (safeUri.includes("(") || safeUri.includes(")") || decMd.memo !== "SN (v4.4)") {
                     throw new Error("Markdown-safe URI codec self-test failed.");
                 }
-                const testDigest = await sha256(utf8Bytes("nah_pay_v43_selftest"));
+                const testDigest = await sha256(utf8Bytes("nah_pay_v44_selftest"));
                 const sig64 = await signSchnorrBip340(testDigest, tweakedPriv32);
                 const pk32 = decodeP2trAddress(account.address);
                 if (!pk32 || !(await schnorrVerify(testDigest, pk32, sig64))) {
@@ -1690,102 +1543,29 @@
             return true;
         })();
 
-        try {
-            return await selfTestDonePromise;
-        } catch (err) {
-            selfTestDonePromise = null;
-            throw err;
-        }
+        try { return await selfTestDonePromise; } catch (err) { selfTestDonePromise = null; throw err; }
     }
 
     const keysApi = {
-        PROTOCOL_TAG_V,
-        NAH_RUNE_BLOCK,
-        NAH_RUNE_TX,
-        MAX_NAH_SUPPLY,
-        MAX_SATS_SUPPLY,
-        MAX_SEND_FEE_PPM,
-        INTERNAL_CARRIER_SATS,
-        EXTERNAL_CARRIER_SATS,
-        MIN_BTC_CHANGE_SATS,
-        MIN_USER_SAT_UTXO,
-        MAX_SAFE_MINER_FEE_SATS,
-        MAX_DEPOSIT_MINER_FEE_SATS,
-        MIN_RELAY_FEERATE_SAT_VB,
-        MAX_FEERATE_SAT_VB,
-        MIN_L1_CONFIRMATIONS,
-        MAX_DEPOSIT_PACKETS_PER_TX,
-        MAX_USER_SAT_INPUTS_PER_WITHDRAW,
-        HTTP_CEREMONY_TIMEOUT_MS,
-        POR_LEAF_HASH_TAG,
-        POR_NODE_HASH_TAG,
-        POR_ROOT_DOMAIN_TAG,
-        VAULT_BIND_DOMAIN_TAG,
-        STATION_AUTH_DOMAIN_TAG,
-        PAYMENT_RECEIPT_DOMAIN_TAG,
-        NUMS_DOMAIN_TAG,
-        escapeHtml,
-        utf8Bytes,
-        truncateUtf8Str,
-        isHexStr,
-        isEvenHexStr,
-        bytesToHex,
-        hexToBytes,
-        concatBytes,
-        zeroize,
-        bytesToBigInt,
-        bigIntTo32Bytes,
-        uint64BigEndianBytes,
-        cmpBigAsc,
-        cmpBigDesc,
-        parseNonNegBigInt,
-        parseStrictNahAmount,
-        computeOperatorFeeNah,
-        toJsonSafeInt,
-        formatNahInt,
-        formatReceiptMatchCode,
-        sha256,
-        sha256d,
-        taggedHash,
-        formatProtocolTranscript,
-        taggedProtocolDigest,
-        liftX,
-        schnorrVerify,
-        decodeP2trAddress,
-        encodeBech32mP2tr,
-        isValidP2trAddress,
-        addressToP2trSpk,
-        spkToP2trAddress,
-        ensureNumsColdAddress,
-        getNumsColdAddress,
-        getForbiddenRecipientReason,
-        explainInvalidRecipientAddress,
-        normalizeStationUrl,
-        normalizeOptionalStationUrl,
-        coerceStationInputUrl,
-        isLoopbackStationUrl,
-        inspectStationUrlBinding,
-        encodeNahPaymentUri,
-        encodeNahWebQrUrl,
-        unwrapNahPaymentInput,
-        decodeNahPaymentUri,
-        tryParseNahInput,
-        ensureWordlistReady,
-        isWordlistReady,
-        matchBip39WordsByPrefix,
-        getValidNextBip39Letters,
-        validateMnemonic,
-        evaluatePasswordStrength,
-        hasStoredVault,
-        isSessionUnlocked,
-        refreshSessionTimeout,
-        lockSessionRamKey,
-        wipeStoredVaultAndSession,
-        importAndEncryptTaprootWallet,
-        unlockStoredTaprootWallet,
-        signTaprootDigestsWithSession,
-        buildSignedStationAuth,
-        runKeysSelfTest
+        PROTOCOL_TAG_V, NAH_RUNE_BLOCK, NAH_RUNE_TX, MAX_NAH_SUPPLY, MAX_SATS_SUPPLY, MAX_SEND_FEE_PPM,
+        INTERNAL_CARRIER_SATS, EXTERNAL_CARRIER_SATS, MIN_BTC_CHANGE_SATS, MIN_USER_SAT_UTXO,
+        MAX_SAFE_MINER_FEE_SATS, MAX_DEPOSIT_MINER_FEE_SATS, MIN_RELAY_FEERATE_SAT_VB, MAX_FEERATE_SAT_VB,
+        MIN_TIMECHAIN_CONFIRMATIONS, MAX_DEPOSIT_PACKETS_PER_TX, MAX_USER_SAT_INPUTS_PER_WITHDRAW, HTTP_CEREMONY_TIMEOUT_MS,
+        POR_LEAF_HASH_TAG, POR_NODE_HASH_TAG, POR_ROOT_DOMAIN_TAG, VAULT_BIND_DOMAIN_TAG,
+        STATION_AUTH_DOMAIN_TAG, PAYMENT_RECEIPT_DOMAIN_TAG, NUMS_DOMAIN_TAG,
+        escapeHtml, utf8Bytes, truncateUtf8Str, isHexStr, isEvenHexStr, bytesToHex, hexToBytes,
+        concatBytes, zeroize, bytesToBigInt, bigIntTo32Bytes, uint64BigEndianBytes,
+        cmpBigAsc, cmpBigDesc, parseNonNegBigInt, parseStrictNahAmount, computeOperatorFeeNah,
+        toJsonSafeInt, formatNahInt, formatSatsInt, formatReceiptMatchCode,
+        sha256, sha256d, taggedHash, formatProtocolTranscript, taggedProtocolDigest, liftX, schnorrVerify,
+        decodeP2trAddress, encodeBech32mP2tr, isValidP2trAddress, addressToP2trSpk, spkToP2trAddress,
+        ensureNumsColdAddress, getNumsColdAddress, getForbiddenRecipientReason, explainInvalidRecipientAddress,
+        normalizeStationUrl, normalizeOptionalStationUrl, coerceStationInputUrl, isLoopbackStationUrl, inspectStationUrlBinding,
+        encodeNahPaymentUri, encodeNahWebQrUrl, unwrapNahPaymentInput, decodeNahPaymentUri, tryParseNahInput,
+        ensureWordlistReady, isWordlistReady, matchBip39WordsByPrefix, getValidNextBip39Letters,
+        validateMnemonic, evaluatePasswordStrength, hasStoredVault, isSessionUnlocked, refreshSessionTimeout,
+        lockSessionRamKey, wipeStoredVaultAndSession, importAndEncryptTaprootWallet, unlockStoredTaprootWallet,
+        signTaprootDigestsWithSession, buildSignedStationAuth, runKeysSelfTest
     };
 
     Object.freeze(keysApi);
