@@ -1,11 +1,11 @@
 // ============================================================================
-// NAH-PAY-DRAWERS.JS (v4.4): LAYER 3A — POCKET DRAWERS A–E & SUBMISSION ENGINE
+// NAH-PAY-DRAWERS.JS (v4.5): LAYER 3A — POCKET DRAWERS A–E & SUBMISSION ENGINE
 // Design Philosophy: Pure Whole-Number nahs • Verify On-Chain • Strict 1-Way DAG
 // Sections:
-//   1. Shared Drawer Shell, Set-Amount Chips, Lock Ticker & Submission Engine
+//   1. Shared Drawer Shell, Set-Amount Chips, Retry Binder & Submission Engine
 //   2. Drawer A: Camera QR Scanner + Clipboard Paste
 //   3. Drawer B: Zap / Pay Pure nahs (Keep-Open MAX, 100,101 Chips & Lock Guard)
-//   4. Drawer C: My Forum Zap Link, Markdown Button, Print & Receive QR
+//   4. Drawer C: My Forum Zap Link, Handle Markdown Button, Print & Receive QR
 //   5. Drawer D: Top Up Pocket From Bitcoin Timechain (2-Source Gate + Retry)
 //   6. Drawer E: Withdraw To Bitcoin Timechain (sats / nahs + Unified Confirm)
 // Load Order: keys (1A) -> core (1B) -> pocket (2) -> drawers (3A) -> app (3B)
@@ -34,7 +34,7 @@
     const byId = (id) => document.getElementById(id);
     const esc = (v) => (window.NahPayPocket ? window.NahPayPocket.esc(v) : String(v ?? "").replace(/[&<>"']/g, ""));
 
-    // --- 1. SHARED DRAWER SHELL, SET-AMOUNT CHIPS, LOCK TICKER & SUBMISSION ENGINE ---
+    // --- 1. SHARED DRAWER SHELL, SET-AMOUNT CHIPS, RETRY BINDER & SUBMISSION ENGINE ---
     let activeDrawerMode = "";       // "scan" | "send" | "recv" | "deposit" | "withdraw"
     let activeDrawerSyncFn = null;
     let recvQrFormat = "web";        // "web" | "raw"
@@ -266,6 +266,40 @@
                 </div>
             </div>
         `;
+    }
+
+    function bindSignedActionRetryCard({
+        state,
+        getRetryPayload,
+        primaryBtnId,
+        primaryBusyLabel,
+        onRetry,
+        secondaryBtnId = "",
+        getCopyText = null,
+        copiedLabel = "✓ COPIED!"
+    }) {
+        const P = pocket();
+        const retryBtn = byId(primaryBtnId);
+        if (retryBtn && getRetryPayload()) {
+            retryBtn.onclick = () => {
+                const payload = getRetryPayload();
+                if ((state && state.submitting) || !payload) return;
+                retryBtn.disabled = true;
+                if (primaryBusyLabel) retryBtn.textContent = primaryBusyLabel;
+                onRetry(payload);
+            };
+        }
+        if (secondaryBtnId && typeof getCopyText === "function") {
+            const secBtn = byId(secondaryBtnId);
+            if (secBtn && getRetryPayload()) {
+                secBtn.onclick = () => {
+                    const txt = getCopyText(getRetryPayload());
+                    if (!txt) return;
+                    P.touchActivity();
+                    P.copyTextWithFeedback(txt, secBtn, copiedLabel);
+                };
+            }
+        }
     }
 
     function renderTimechainBroadcastCard({ headline, detailHtml, txid }) {
@@ -1109,7 +1143,6 @@
 
                 if (maxSpendable > 0n) {
                     const curTypedBig = C.parseStrictNahAmount(amtInp.value);
-                    // Prefer Keep-Open MAX first; tapping MAX again when already at Keep-Open MAX toggles to Full Sweep
                     const targetMax = (maxPartial >= liveMinTap && curTypedBig !== maxPartial) ? maxPartial : maxSpendable;
                     if (uriPrefilledAmt && curTypedBig && curTypedBig !== targetMax) {
                         const targetDesc = targetMax === maxPartial ? "your maximum keep-open zap budget" : "your full Pocket balance";
@@ -1229,7 +1262,7 @@
         }
     }
 
-    // --- 4. DRAWER C: MY FORUM ZAP LINK, MARKDOWN BUTTON, PRINT & RECEIVE QR ---
+    // --- 4. DRAWER C: MY FORUM ZAP LINK, HANDLE MARKDOWN BUTTON, PRINT & RECEIVE QR ---
     function openReceiveQrDrawer() {
         const C = core();
         const P = pocket();
@@ -1354,7 +1387,11 @@
                 memo: cleanMemo
             });
             const webUri = C.encodeNahWebQrUrl(rawNahUri);
-            const mdLabel = amtBig && amtBig > 0n ? `⚡ Zap ${C.formatNahInt(amtBig)}` : "⚡ Zap me nahs";
+
+            const mdSafeMemo = cleanMemo.replace(/[\[\]]/g, "").trim();
+            const mdLabel = (amtBig && amtBig > 0n)
+                ? (mdSafeMemo ? `⚡ Zap ${mdSafeMemo} ${C.formatNahInt(amtBig)}` : `⚡ Zap ${C.formatNahInt(amtBig)}`)
+                : (mdSafeMemo ? `⚡ Zap ${mdSafeMemo} nahs` : "⚡ Zap me nahs");
             curMarkdownSnippet = `[${mdLabel}](${webUri})`;
 
             curDisplayedUri = P.renderQrModeStage({
@@ -1401,12 +1438,12 @@
 
                 const chips = [];
                 if (zapRoomBig > minFirstZapReadyBig) {
-                    chips.push({ amtBig: zapRoomBig, customLabel: `⚡ ${zapRoomBig.toLocaleString("en-US")} (OPEN + ZAP ROOM)` });
+                    chips.push({ amtBig: zapRoomBig, customLabel: `⚡ ${C.formatNahInt(zapRoomBig)} (OPEN + ZAP ROOM)` });
                 }
                 if (minFirstZapReadyBig > floorBig) {
-                    chips.push({ amtBig: minFirstZapReadyBig, customLabel: `⚡ ${minFirstZapReadyBig.toLocaleString("en-US")} (ZAP-READY MIN)` });
+                    chips.push({ amtBig: minFirstZapReadyBig, customLabel: `⚡ ${C.formatNahInt(minFirstZapReadyBig)} (ZAP-READY MIN)` });
                 }
-                chips.push({ amtBig: floorBig, customLabel: `⚡ ${floorBig.toLocaleString("en-US")} (MIN TO OPEN)` });
+                chips.push({ amtBig: floorBig, customLabel: `⚡ ${C.formatNahInt(floorBig)} (MIN TO OPEN)` });
 
                 P.setNoticeBox(
                     hintEl,
@@ -1692,7 +1729,7 @@
                     const maxPocketBig = getMaxPocketCap();
                     const availCapNow = calcAvailCap();
                     if (availCapNow === 0n) {
-                        prevBox.innerHTML = `<span style="color:#be123c;">⚠️ Your Pocket balance plus pending top-ups has reached this Station's Pocket limit (<strong>${C.formatNahInt(maxPocketBig)}</strong>) — keep larger savings offline at nahkahmotors.com.</span>`;
+                        prevBox.innerHTML = `<span style="color:#be123c;">⚠️ Your Pocket balance plus pending top-ups has reached this Station's Pocket limit (<strong>${C.formatNahInt(maxPocketBig)}</strong>) — keep long-term wealth offline at nahkahmotors.com.</span>`;
                         depBtn.disabled = true;
                         return;
                     }
@@ -1729,7 +1766,7 @@
                         }
                     }
                     if ((curBal + pendingDepSum + amtBig) > maxPocketBig) {
-                        prevBox.innerHTML = `<span style="color:#be123c;">⚠️ Top-up would exceed this Station's Pocket limit (<strong>${C.formatNahInt(maxPocketBig)}</strong>; remaining room: <strong>${C.formatNahInt(availCapNow)}</strong>) — keep larger savings offline at nahkahmotors.com.</span>`;
+                        prevBox.innerHTML = `<span style="color:#be123c;">⚠️ Top-up would exceed this Station's Pocket limit (<strong>${C.formatNahInt(maxPocketBig)}</strong>; remaining room: <strong>${C.formatNahInt(availCapNow)}</strong>) — keep long-term wealth offline at nahkahmotors.com.</span>`;
                         depBtn.disabled = true;
                         return;
                     }
@@ -1918,24 +1955,16 @@
                                 secondaryBtnLabel: "📋 COPY SIGNED HEX"
                             });
                         },
-                        onAfterErrorRender: () => {
-                            const retrySubBtn = byId("btn-retry-submit-dep");
-                            if (retrySubBtn && retryableSignedDep) {
-                                retrySubBtn.onclick = () => {
-                                    if (depState.submitting || !retryableSignedDep) return;
-                                    retrySubBtn.disabled = true;
-                                    retrySubBtn.textContent = "📡 SUBMITTING...";
-                                    submitDepositFlow(retryableSignedDep);
-                                };
-                            }
-                            const copyHexBtn = byId("btn-copy-dep-hex");
-                            if (copyHexBtn && retryableSignedDep) {
-                                copyHexBtn.onclick = () => {
-                                    P.touchActivity();
-                                    P.copyTextWithFeedback(retryableSignedDep.rawHex, copyHexBtn, "✓ HEX COPIED!");
-                                };
-                            }
-                        },
+                        onAfterErrorRender: () => bindSignedActionRetryCard({
+                            state: depState,
+                            getRetryPayload: () => retryableSignedDep,
+                            primaryBtnId: "btn-retry-submit-dep",
+                            primaryBusyLabel: "📡 SUBMITTING...",
+                            onRetry: (savedDep) => submitDepositFlow(savedDep),
+                            secondaryBtnId: "btn-copy-dep-hex",
+                            getCopyText: (savedDep) => savedDep && savedDep.rawHex,
+                            copiedLabel: "✓ HEX COPIED!"
+                        }),
                         onAfterErrorSync: async () => {
                             syncLocalSnapBalances();
                             lastCoinsFetchAt = 0;
@@ -2565,7 +2594,6 @@
             }
         };
 
-        // Shared /station/v1/pocket/withdraw/confirm POST + post-error recovery helpers
         const renderWdBroadcastSuccessHtml = (amtBig, cleanR, txid) => renderTimechainBroadcastCard({
             headline: "✅ BITCOIN TIMECHAIN PAYOUT BROADCASTED!",
             detailHtml: `Sent <strong>${C.formatNahInt(amtBig)}</strong> to ${esc(cleanR)}`,
@@ -2637,16 +2665,13 @@
             });
         };
 
-        const bindRetryConfirmWdButton = () => {
-            const retryBtn = byId("btn-retry-confirm-wd");
-            if (!retryBtn || !retryableSignedWd) return;
-            retryBtn.onclick = () => {
-                if (wdState.submitting || !retryableSignedWd) return;
-                retryBtn.disabled = true;
-                retryBtn.textContent = "📡 CONFIRMING...";
-                submitWithdrawConfirmRetry(retryableSignedWd);
-            };
-        };
+        const bindRetryConfirmWdButton = () => bindSignedActionRetryCard({
+            state: wdState,
+            getRetryPayload: () => retryableSignedWd,
+            primaryBtnId: "btn-retry-confirm-wd",
+            primaryBusyLabel: "📡 CONFIRMING...",
+            onRetry: (savedWd) => submitWithdrawConfirmRetry(savedWd)
+        });
 
         const submitWithdrawConfirmRetry = async (savedRetry) => {
             const liveInfo = P.getPocketStationInfo();
@@ -2844,9 +2869,9 @@
                         throw verifyErr;
                     }
 
-                    const prepLockSecs = Math.max(30, Math.floor(Number((liveInfo.treasury_policy && liveInfo.treasury_policy.prep_lock_seconds) || 120)));
                     const nowMs = Date.now();
-                    retryableSignedWd = { signedConf, amtBig, cleanR, createdAtMs: nowMs, expiresAtMs: nowMs + prepLockSecs * 1000 };
+                    const expiresAtMs = P.serverTsToLocalMs(prepResp.expires_at, 120);
+                    retryableSignedWd = { signedConf, amtBig, cleanR, createdAtMs: nowMs, expiresAtMs };
 
                     const outTxid = await executeWithdrawConfirmPost(signedConf, liveStation, liveInfo);
                     return renderWdBroadcastSuccessHtml(amtBig, cleanR, outTxid);
