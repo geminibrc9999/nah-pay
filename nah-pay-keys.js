@@ -1,7 +1,7 @@
 // ============================================================================
-// NAH-PAY-KEYS.JS (v4.2): LAYER 1A — SECP256K1, SCHNORR, BIP-86 VAULT & URIS
+// NAH-PAY-KEYS.JS (v4.3): LAYER 1A — SECP256K1, SCHNORR, BIP-86 VAULT & URIS
 // Design Philosophy: Pure Whole-Number nah • Zero-String RAM • Strict 1-Way DAG
-// Load Order: nah-pay-keys.js (1A) -> core (1B) -> pocket (2) -> app (3)
+// Load Order: keys (1A) -> core (1B) -> pocket (2) -> drawers (3A) -> app (3B)
 // ============================================================================
 
 (function () {
@@ -52,7 +52,6 @@
     const SQRT_EXP = (P + 1n) >> 2n;
 
     const OFFICIAL_BIP39_SHA256 = "2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda";
-    const WORDLIST_CACHE_KEY = "nah_bip39_verified_wordlist_v1";
     const POCKET_VAULT_STORAGE_KEY = "nah_pay_aes_vault_v1";
     const POCKET_GUARD_STORAGE_KEY = "nah_pay_guard_v1";
     const POCKET_VAULT_AAD = "NAH-PAY-POCKET-VAULT-V1-PBKDF2-600000-TAPROOT";
@@ -65,6 +64,7 @@
     const BECH32_CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
     const BECH32M_CONST = 0x2bc830a3;
     const ALLOWED_URI_KEYS = new Set(["amount", "station", "rail", "memo"]);
+    const MARKDOWN_ZAP_LINK_RE = /^\[[\s\S]+\]\(([^()\s]+)\)$/;
 
     const TAG_PREFIX_CACHE = new Map();
     const TEXT_ENC = new TextEncoder();
@@ -228,8 +228,7 @@
 
     function formatNahInt(val) {
         const big = parseNonNegBigInt(val) ?? 0n;
-        const unit = big === 1n ? "nah" : "nahs";
-        return `${big.toLocaleString("en-US")} ${unit}`;
+        return `${big.toLocaleString("en-US")} ${big === 1n ? "nah" : "nahs"}`;
     }
 
     function formatReceiptMatchCode(transferId) {
@@ -348,18 +347,11 @@
 
     async function sha256(bytes) {
         assertWebCryptoReady();
-        const buf = await webCrypto.subtle.digest("SHA-256", bytes);
-        return new Uint8Array(buf);
+        return new Uint8Array(await webCrypto.subtle.digest("SHA-256", bytes));
     }
 
     async function sha256d(bytes) {
         return await sha256(await sha256(bytes));
-    }
-
-    async function hmacSha256(keyBytes, dataBytes) {
-        assertWebCryptoReady();
-        const k = await webCrypto.subtle.importKey("raw", keyBytes, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-        return new Uint8Array(await webCrypto.subtle.sign("HMAC", k, dataBytes));
     }
 
     async function hmacSha512(keyBytes, dataBytes) {
@@ -632,9 +624,8 @@
 
         const parseGroupList = (part) => {
             if (part === "") return [];
-            const groups = part.split(":");
             const nums = [];
-            for (const g of groups) {
+            for (const g of part.split(":")) {
                 if (!/^[0-9a-f]{1,4}$/.test(g)) return null;
                 nums.push(parseInt(g, 16));
             }
@@ -853,7 +844,7 @@
         };
     }
 
-    // --- 6. NAH: PAYMENT URI & #NAH: WEB QR CODEC ---
+    // --- 6. NAH: PAYMENT URI & #NAH: WEB QR CODEC (MARKDOWN PARENTHESIS SAFE) ---
     function encodeNahPaymentUri({ recipientAddress, amountNah = 0n, stationUrl = "", preferredRail = "", memo = "" }) {
         const cleanR = String(recipientAddress ?? "").trim().toLowerCase();
         if (!isValidP2trAddress(cleanR)) {
@@ -869,7 +860,8 @@
         if (normSt) qParts.push(`station=${encodeURIComponent(normSt)}`);
         if (rail) qParts.push(`rail=${encodeURIComponent(rail)}`);
         if (cleanMemo) qParts.push(`memo=${encodeURIComponent(cleanMemo)}`);
-        return `nah:${cleanR}` + (qParts.length ? `?${qParts.join("&")}` : "");
+        const rawUri = `nah:${cleanR}` + (qParts.length ? `?${qParts.join("&")}` : "");
+        return rawUri.replace(/\(/g, "%28").replace(/\)/g, "%29");
     }
 
     function encodeNahWebQrUrl(rawNahUri) {
@@ -891,8 +883,6 @@
             return s;
         }
     }
-
-    const MARKDOWN_ZAP_LINK_RE = /^\[[\s\S]+\]\(([^()\s]+)\)$/;
 
     function unwrapNahPaymentInput(rawInput) {
         let s = String(rawInput ?? "").trim();
@@ -934,6 +924,19 @@
         return s.trim();
     }
 
+    function makeBareAddressDecodedUri(cleanAddr) {
+        return {
+            recipient_address: cleanAddr,
+            amount_nah: 0,
+            amount_nah_big: 0n,
+            station_url: "",
+            preferred_rail: "",
+            memo: "",
+            is_local_station: true,
+            nah_uri: `nah:${cleanAddr}`
+        };
+    }
+
     function decodeNahPaymentUri(rawInput, localStationUrl = "", allowLoopbackHttp = true) {
         const unwrapped = unwrapNahPaymentInput(rawInput);
         if (!unwrapped || unwrapped.length > 1024) {
@@ -949,17 +952,7 @@
             }
             const addrErr = explainInvalidRecipientAddress(bAddr);
             if (addrErr) throw new Error(addrErr);
-            const cleanB = bAddr.trim().toLowerCase();
-            return {
-                recipient_address: cleanB,
-                amount_nah: 0,
-                amount_nah_big: 0n,
-                station_url: "",
-                preferred_rail: "",
-                memo: "",
-                is_local_station: true,
-                nah_uri: `nah:${cleanB}`
-            };
+            return makeBareAddressDecodedUri(bAddr.trim().toLowerCase());
         }
 
         // Support plain bc1p... address directly in Scanner / Deep-Links
@@ -971,17 +964,7 @@
             const addrErr = explainInvalidRecipientAddress(addrPartOnly);
             if (addrErr) throw new Error(addrErr);
             if (!unwrapped.includes("?")) {
-                const cleanPlain = addrPartOnly.toLowerCase();
-                return {
-                    recipient_address: cleanPlain,
-                    amount_nah: 0,
-                    amount_nah_big: 0n,
-                    station_url: "",
-                    preferred_rail: "",
-                    memo: "",
-                    is_local_station: true,
-                    nah_uri: `nah:${cleanPlain}`
-                };
+                return makeBareAddressDecodedUri(addrPartOnly.toLowerCase());
             }
         }
 
@@ -1096,7 +1079,7 @@
         };
     }
 
-    // --- 7. SHA-256 PINNED BIP-39 DICTIONARY & ZERO-STRING RAM TAPROOT VAULT ---
+    // --- 7. LAZY RAM-ONLY SHA-256 BIP-39 DICTIONARY & ZERO-STRING TAPROOT VAULT ---
     let WORDLIST = null;
     let wordlistPromise = null;
     const WORDLIST_MIRRORS = [
@@ -1104,33 +1087,32 @@
         "https://cdn.jsdelivr.net/gh/bitcoin/bips@master/bip-0039/english.txt"
     ];
 
+    function isWordlistReady() {
+        return Array.isArray(WORDLIST) && WORDLIST.length === 2048;
+    }
+
     async function ensureWordlistReady() {
-        if (Array.isArray(WORDLIST) && WORDLIST.length === 2048) return WORDLIST;
+        if (isWordlistReady()) return WORDLIST;
         if (wordlistPromise) return await wordlistPromise;
 
         wordlistPromise = (async () => {
-            let cachedTxt = "";
-            try { cachedTxt = localStorage.getItem(WORDLIST_CACHE_KEY) || ""; } catch (e) {}
-            if (cachedTxt) {
-                const normCached = cachedTxt.replace(/\r\n/g, "\n").trim() + "\n";
-                if (bytesToHex(await sha256(utf8Bytes(normCached))) === OFFICIAL_BIP39_SHA256) {
-                    WORDLIST = Object.freeze(normCached.trim().split("\n"));
-                    return WORDLIST;
-                }
-            }
             for (const url of WORDLIST_MIRRORS) {
+                const ctrl = new AbortController();
+                const timer = setTimeout(() => ctrl.abort(), 8000);
                 try {
-                    const res = await fetch(url);
+                    const res = await fetch(url, { signal: ctrl.signal });
                     if (!res.ok) continue;
                     const norm = (await res.text()).replace(/\r\n/g, "\n").trim() + "\n";
                     if (bytesToHex(await sha256(utf8Bytes(norm))) === OFFICIAL_BIP39_SHA256) {
-                        try { localStorage.setItem(WORDLIST_CACHE_KEY, norm); } catch (e) {}
                         WORDLIST = Object.freeze(norm.trim().split("\n"));
                         return WORDLIST;
                     }
-                } catch (e) {}
+                } catch (e) {
+                } finally {
+                    clearTimeout(timer);
+                }
             }
-            throw new Error("Could not load official BIP-39 dictionary — connect to Wi-Fi/5G once before going offline.");
+            throw new Error("Could not load official BIP-39 dictionary — check your internet connection and retry.");
         })();
 
         try {
@@ -1140,12 +1122,8 @@
         }
     }
 
-    function isOfflineReady() {
-        return Array.isArray(WORDLIST) && WORDLIST.length === 2048;
-    }
-
     function matchBip39WordsByPrefix(rawPrefix, maxResults = 10) {
-        if (!isOfflineReady()) return [];
+        if (!isWordlistReady()) return [];
         const clean = String(rawPrefix ?? "").toLowerCase().replace(/[^a-z]/g, "");
         if (!clean) return [];
         const out = [];
@@ -1159,7 +1137,7 @@
     }
 
     function getValidNextBip39Letters(rawPrefix) {
-        if (!isOfflineReady()) return "abcdefghijklmnopqrstuvwxyz".split("");
+        if (!isWordlistReady()) return "abcdefghijklmnopqrstuvwxyz".split("");
         const clean = String(rawPrefix ?? "").toLowerCase().replace(/[^a-z]/g, "");
         if (!clean) return "abcdefghijklmnopqrstuvwxyz".split("");
         const nextSet = new Set();
@@ -1271,28 +1249,18 @@
             const outputXOnly = bigIntTo32Bytes(qx);
             const address = encodeBech32mP2tr(outputXOnly);
 
+            const account = {
+                type: "TAPROOT (BIP-86)",
+                address,
+                internalPubkeyHex: bytesToHex(internalXOnly),
+                outputPubkeyHex: bytesToHex(outputXOnly)
+            };
             if (!includePrivateScalar) {
-                return {
-                    account: {
-                        type: "TAPROOT (BIP-86)",
-                        address,
-                        internalPubkeyHex: bytesToHex(internalXOnly),
-                        outputPubkeyHex: bytesToHex(outputXOnly)
-                    },
-                    tweakedPriv32: null
-                };
+                return { account, tweakedPriv32: null };
             }
             let tweakedScalar = mod(dEven + t, N);
             if ((qy & 1n) !== 0n) tweakedScalar = N - tweakedScalar;
-            return {
-                account: {
-                    type: "TAPROOT (BIP-86)",
-                    address,
-                    internalPubkeyHex: bytesToHex(internalXOnly),
-                    outputPubkeyHex: bytesToHex(outputXOnly)
-                },
-                tweakedPriv32: bigIntTo32Bytes(tweakedScalar)
-            };
+            return { account, tweakedPriv32: bigIntTo32Bytes(tweakedScalar) };
         } finally {
             zeroize(seed, leafPriv);
         }
@@ -1319,6 +1287,17 @@
             return { valid: true, score: 3, label: "🛡️ Strong Pocket Password", color: "#059669", hint: "600,000-round PBKDF2-SHA256 + AES-256-GCM." + spaceWarn };
         }
         return { valid: true, score: 2, label: "✓ Good Password", color: "#b45309", hint: "Valid password (12+ chars with numbers/symbols is even stronger)." + spaceWarn };
+    }
+
+    async function deriveVaultAesKey(pwdBytes, salt, iterations, usages) {
+        const baseKey = await webCrypto.subtle.importKey("raw", pwdBytes, "PBKDF2", false, ["deriveKey"]);
+        return await webCrypto.subtle.deriveKey(
+            { name: "PBKDF2", salt, iterations, hash: "SHA-256" },
+            baseKey,
+            { name: "AES-GCM", length: 256 },
+            false,
+            usages
+        );
     }
 
     let sessionAesKey = null;
@@ -1348,8 +1327,7 @@
         try {
             const raw = localStorage.getItem(POCKET_VAULT_STORAGE_KEY);
             if (!raw) return false;
-            const parsed = JSON.parse(raw);
-            if (!isValidVaultEnvelope(parsed)) {
+            if (!isValidVaultEnvelope(JSON.parse(raw))) {
                 localStorage.removeItem(POCKET_VAULT_STORAGE_KEY);
                 return false;
             }
@@ -1408,8 +1386,7 @@
         const hadSession = Boolean(sessionAesKey);
         lockSessionRamKey();
         if (hadSession && typeof autoLockCallback === "function") {
-            const cb = autoLockCallback;
-            cb();
+            autoLockCallback();
         }
     }
 
@@ -1480,18 +1457,13 @@
             const salt = webCrypto.getRandomValues(new Uint8Array(32));
             const iv = webCrypto.getRandomValues(new Uint8Array(12));
             pwdBytes = utf8Bytes(normPwd);
-            const aadBytes = utf8Bytes(POCKET_VAULT_AAD);
-
-            const baseKey = await webCrypto.subtle.importKey("raw", pwdBytes, "PBKDF2", false, ["deriveKey"]);
-            const aesKey = await webCrypto.subtle.deriveKey(
-                { name: "PBKDF2", salt, iterations: PBKDF2_ROUNDS, hash: "SHA-256" },
-                baseKey,
-                { name: "AES-GCM", length: 256 },
-                false,
-                ["encrypt", "decrypt"]
-            );
+            const aesKey = await deriveVaultAesKey(pwdBytes, salt, PBKDF2_ROUNDS, ["encrypt", "decrypt"]);
             const ctBytes = new Uint8Array(
-                await webCrypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: aadBytes }, aesKey, plainBytes)
+                await webCrypto.subtle.encrypt(
+                    { name: "AES-GCM", iv, additionalData: utf8Bytes(POCKET_VAULT_AAD) },
+                    aesKey,
+                    plainBytes
+                )
             );
 
             sessionAesKey = aesKey;
@@ -1570,18 +1542,14 @@
             iv = hexToBytes(vaultObj.iv);
             ct = hexToBytes(vaultObj.ct);
             pwdBytes = utf8Bytes(normPwd);
-            const aadBytes = utf8Bytes(POCKET_VAULT_AAD);
 
-            const baseKey = await webCrypto.subtle.importKey("raw", pwdBytes, "PBKDF2", false, ["deriveKey"]);
-            const aesKey = await webCrypto.subtle.deriveKey(
-                { name: "PBKDF2", salt, iterations: Number(vaultObj.iterations), hash: "SHA-256" },
-                baseKey,
-                { name: "AES-GCM", length: 256 },
-                false,
-                ["decrypt"]
-            );
+            const aesKey = await deriveVaultAesKey(pwdBytes, salt, Number(vaultObj.iterations), ["decrypt"]);
             plainBytes = new Uint8Array(
-                await webCrypto.subtle.decrypt({ name: "AES-GCM", iv, additionalData: aadBytes }, aesKey, ct)
+                await webCrypto.subtle.decrypt(
+                    { name: "AES-GCM", iv, additionalData: utf8Bytes(POCKET_VAULT_AAD) },
+                    aesKey,
+                    ct
+                )
             );
             const { account } = await deriveTweakedTaprootKeyMaterial(plainBytes, false);
 
@@ -1623,10 +1591,9 @@
         let plainBytes = null;
         let tweakedPriv32 = null;
         try {
-            const aadBytes = utf8Bytes(POCKET_VAULT_AAD);
             plainBytes = new Uint8Array(
                 await webCrypto.subtle.decrypt(
-                    { name: "AES-GCM", iv: sessionVaultIv, additionalData: aadBytes },
+                    { name: "AES-GCM", iv: sessionVaultIv, additionalData: utf8Bytes(POCKET_VAULT_AAD) },
                     sessionAesKey,
                     sessionVaultCt
                 )
@@ -1675,7 +1642,7 @@
         };
     }
 
-    // --- 8. FAST OFFLINE STARTUP CRYPTOGRAPHIC & SSRF SELF-TEST ---
+    // --- 8. STARTUP CRYPTOGRAPHIC, URI & SSRF SELF-TEST ---
     let selfTestDonePromise = null;
 
     async function runKeysSelfTest() {
@@ -1688,7 +1655,8 @@
                 !isRestrictedNonPublicHost("::ffff:7f00:1", false) ||
                 !isRestrictedNonPublicHost("64:ff9b::a9fe:a9fe", false) ||
                 !isLoopbackHost("shop.localhost") ||
-                isRestrictedNonPublicHost("2606:4700:4700::1111", false)
+                isRestrictedNonPublicHost("2606:4700:4700::1111", false) ||
+                coerceStationInputUrl("[::1]:8090", true) !== "http://[::1]:8090"
             ) {
                 throw new Error("IPv6/SSRF host filter self-test failed.");
             }
@@ -1701,7 +1669,16 @@
                 if (account.address !== "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr") {
                     throw new Error("BIP-86 Taproot derivation vector self-test failed.");
                 }
-                const testDigest = await sha256(utf8Bytes("nah_pay_v42_selftest"));
+                const safeUri = encodeNahPaymentUri({
+                    recipientAddress: account.address,
+                    stationUrl: "https://station.nahkahmotors.com",
+                    memo: "SN (v4.3)"
+                });
+                const decMd = decodeNahPaymentUri(`[⚡ Zap [100k] nah](https://pay.nahkahmotors.com/#${safeUri})`, "https://station.nahkahmotors.com", true);
+                if (safeUri.includes("(") || safeUri.includes(")") || decMd.memo !== "SN (v4.3)") {
+                    throw new Error("Markdown-safe URI codec self-test failed.");
+                }
+                const testDigest = await sha256(utf8Bytes("nah_pay_v43_selftest"));
                 const sig64 = await signSchnorrBip340(testDigest, tweakedPriv32);
                 const pk32 = decodeP2trAddress(account.address);
                 if (!pk32 || !(await schnorrVerify(testDigest, pk32, sig64))) {
@@ -1769,14 +1746,11 @@
         formatReceiptMatchCode,
         sha256,
         sha256d,
-        hmacSha256,
-        hmacSha512,
         taggedHash,
         formatProtocolTranscript,
         taggedProtocolDigest,
         liftX,
         schnorrVerify,
-        signSchnorrBip340,
         decodeP2trAddress,
         encodeBech32mP2tr,
         isValidP2trAddress,
@@ -1797,7 +1771,7 @@
         decodeNahPaymentUri,
         tryParseNahInput,
         ensureWordlistReady,
-        isOfflineReady,
+        isWordlistReady,
         matchBip39WordsByPrefix,
         getValidNextBip39Letters,
         validateMnemonic,
