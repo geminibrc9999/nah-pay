@@ -1,5 +1,5 @@
 /* ============================================================================
-   NAH-PAY.CSS (v4.1): 3D NEON SAPPHIRE, SIGNATURE ORANGE & ZAP-GOLD THEME
+   NAH-PAY.CSS (v4.2): 3D NEON SAPPHIRE, SIGNATURE ORANGE & ZAP-GOLD THEME
    Typography: IBM Plex Sans (UI) • IBM Plex Mono (Data) • Orbitron (Nameplate)
    Fonts loaded via <link> in index.html (zero render-blocking CSS @import)
    ============================================================================ */
@@ -14,6 +14,7 @@
 
     --cobalt: #0b4594;
     --cobalt-bright: #145ec2;
+    --cobalt-plinth: #0e4491;
     --cobalt-deep: #05224d;
 
     --neon-cyan: #00f0ff;
@@ -215,7 +216,7 @@ body {
     font-weight: 700;
 }
 
-/* --- 4-TAB ANALOG MECHANICAL SWITCH BANK (BLUE INFO TABS + ORANGE ACTION TABS) --- */
+/* --- 4-TAB ANALOG MECHANICAL SWITCH BANK (3D SAPPHIRE INFO + 3D ORANGE ACTION) --- */
 .tab-menu {
     position: relative;
     z-index: 5;
@@ -245,19 +246,21 @@ body {
     box-shadow:
         inset 0 1.5px 0 rgba(255, 255, 255, 0.42),
         0 5px 0 var(--nah-orange-plinth),
-        0 8px 16px rgba(0, 0, 0, 0.42);
+        0 6px 0 rgba(253, 230, 138, 0.26),
+        0 8px 16px rgba(0, 0, 0, 0.44);
     transition: transform 0.14s cubic-bezier(0.22, 1.25, 0.36, 1), box-shadow 0.14s ease, filter 0.12s ease;
 }
 
 .tab-btn.tab-btn-info {
-    background: linear-gradient(180deg, #2575e8 0%, #0b4594 100%);
+    background: linear-gradient(180deg, #2e88ff 0%, #0f56bd 100%);
     color: #ffffff;
-    border-color: #93c5fd;
-    text-shadow: 0 1px 1px rgba(5, 34, 77, 0.55);
+    border-color: #bae6fd;
+    text-shadow: 0 1px 1px rgba(5, 34, 77, 0.58);
     box-shadow:
-        inset 0 1.5px 0 rgba(255, 255, 255, 0.38),
-        0 5px 0 var(--cobalt-deep),
-        0 8px 16px rgba(0, 0, 0, 0.42);
+        inset 0 1.5px 0 rgba(255, 255, 255, 0.44),
+        0 5px 0 var(--cobalt-plinth),
+        0 6px 0 rgba(0, 240, 255, 0.38),
+        0 8px 16px rgba(0, 0, 0, 0.44);
 }
 
 .tab-btn:hover:not(.active) {
@@ -276,20 +279,21 @@ body {
 .tab-btn.tab-btn-info:is(:active, .is-pressed) {
     box-shadow:
         inset 0 2px 5px rgba(0, 0, 0, 0.35),
-        0 1px 0 var(--cobalt-deep);
+        0 1px 0 var(--cobalt-plinth);
 }
 
 .tab-btn.active,
 .tab-btn.tab-btn-info.active {
-    background: linear-gradient(165deg, #09152b 0%, #040914 100%);
+    background: linear-gradient(165deg, #0b1b38 0%, #050b18 100%);
     color: var(--zap-gold);
     border-color: var(--neon-cyan);
     text-shadow: 0 0 10px rgba(250, 218, 94, 0.42);
     transform: translateY(4px);
     box-shadow:
-        inset 0 0 14px rgba(0, 240, 255, 0.28),
-        0 1px 0 #02060f,
-        0 0 18px rgba(0, 240, 255, 0.32);
+        inset 0 2px 6px rgba(0, 0, 0, 0.60),
+        inset 0 0 14px rgba(0, 240, 255, 0.26),
+        0 1.5px 0 rgba(0, 240, 255, 0.55),
+        0 0 18px rgba(0, 240, 255, 0.30);
 }
 
 .tab-content {
@@ -760,6 +764,8 @@ body {
     border: 1px solid rgba(250, 218, 94, 0.55);
     border-radius: 5px;
     padding: 1px 6px;
+    font-family: var(--font-mono);
+    font-size: 10px;
     font-weight: 700;
 }
 
@@ -1956,6 +1962,19 @@ body {
     .saved-shops-bar,
     .pos-setup-card,
     .pos-hide-print,
+    .pos-banner-paid,
+    .pos-banner-mempool,
+    #tab-pocket > .terminal-card > .notice-box,
+    #tab-pocket .station-bar,
+    #pocket-status-msg,
+    #pocket-storage-badge,
+    .pocket-hero-box,
+    .action-grid-4,
+    #pocket-drawer-box ~ .card-cream,
+    #recv-zero-hint,
+    #recv-amt-warn,
+    #recv-amt-input,
+    #recv-memo-input,
     .footer-bar,
     button,
     .no-print {
@@ -1965,6 +1984,7 @@ body {
     .header-terminal,
     .terminal-card,
     .card-cream,
+    .addr-bar,
     .uri-banner,
     .qr-frame {
         box-shadow: none !important;
