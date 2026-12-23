@@ -1,5 +1,5 @@
 /* ============================================================================
-   NAH-PAY.CSS (v3.9): 3D NEON SAPPHIRE, SIGNATURE ORANGE & ZAP-GOLD THEME
+   NAH-PAY.CSS (v4.0): 3D NEON SAPPHIRE, SIGNATURE ORANGE & ZAP-GOLD THEME
    Typography: IBM Plex Sans (UI) • IBM Plex Mono (Data) • Orbitron (Nameplate)
    Fonts loaded via <link> in index.html (zero render-blocking CSS @import)
    ============================================================================ */
@@ -389,6 +389,10 @@ body {
     line-height: 1.52;
     margin: 0;
     text-wrap: pretty;
+}
+
+.hero-sub + .hero-sub {
+    margin-top: 8px;
 }
 
 .tier-grid {
