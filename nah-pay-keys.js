@@ -1,5 +1,5 @@
 // ============================================================================
-// NAH-PAY-KEYS.JS (v4.1): LAYER 1A — SECP256K1, SCHNORR, BIP-86 VAULT & URIS
+// NAH-PAY-KEYS.JS (v4.2): LAYER 1A — SECP256K1, SCHNORR, BIP-86 VAULT & URIS
 // Design Philosophy: Pure Whole-Number nah • Zero-String RAM • Strict 1-Way DAG
 // Load Order: nah-pay-keys.js (1A) -> core (1B) -> pocket (2) -> app (3)
 // ============================================================================
@@ -21,6 +21,7 @@
     const NAH_RUNE_TX = 118n;
     const MAX_NAH_SUPPLY = 85300000000000n;
     const MAX_SATS_SUPPLY = 2100000000000000n;
+    const MAX_SEND_FEE_PPM = 50000;
 
     const INTERNAL_CARRIER_SATS = 330n;
     const EXTERNAL_CARRIER_SATS = 546n;
@@ -208,6 +209,13 @@
         if (!/^\d+$/.test(cleaned) || cleaned.length > 14) return null;
         const val = BigInt(cleaned);
         return (val > 0n && val <= MAX_NAH_SUPPLY) ? val : null;
+    }
+
+    function computeOperatorFeeNah(amountNahBig, feePpm) {
+        const amt = parseNonNegBigInt(amountNahBig) ?? 0n;
+        const rawPpm = Math.floor(Number(feePpm ?? 0));
+        const clampedPpm = BigInt(Math.max(0, Math.min(MAX_SEND_FEE_PPM, Number.isFinite(rawPpm) ? rawPpm : 0)));
+        return (amt > 0n && clampedPpm > 0n) ? ((amt * clampedPpm + 999999n) / 1000000n) : 0n;
     }
 
     function toJsonSafeInt(valBig) {
@@ -598,18 +606,124 @@
         return getForbiddenRecipientReason(low, stationInfo);
     }
 
-    // --- 5. STATION URL NORMALIZER, SSRF GUARD & URL-BINDING INSPECTOR ---
+    // --- 5. STATION URL NORMALIZER, RFC-4291 IPv6 SSRF GUARD & URL-BINDING INSPECTOR ---
     function parseIpv4Octets(host) {
         if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return null;
         const parts = host.split(".").map(Number);
         return parts.every((n) => Number.isInteger(n) && n >= 0 && n <= 255) ? parts : null;
     }
 
+    function parseIpv6Words(rawHost) {
+        let h = String(rawHost ?? "").trim().replace(/^\[|\]$/g, "").toLowerCase();
+        if (!h || !h.includes(":") || !/^[0-9a-f:.]+$/.test(h)) return null;
+
+        if (h.includes(".")) {
+            const lastColon = h.lastIndexOf(":");
+            if (lastColon < 0) return null;
+            const v4Tail = parseIpv4Octets(h.slice(lastColon + 1));
+            if (!v4Tail) return null;
+            const w6 = ((v4Tail[0] << 8) | v4Tail[1]).toString(16);
+            const w7 = ((v4Tail[2] << 8) | v4Tail[3]).toString(16);
+            h = `${h.slice(0, lastColon)}:${w6}:${w7}`;
+        }
+
+        if (h.includes(":::")) return null;
+        if ((h.startsWith(":") && !h.startsWith("::")) || (h.endsWith(":") && !h.endsWith("::"))) return null;
+
+        const parseGroupList = (part) => {
+            if (part === "") return [];
+            const groups = part.split(":");
+            const nums = [];
+            for (const g of groups) {
+                if (!/^[0-9a-f]{1,4}$/.test(g)) return null;
+                nums.push(parseInt(g, 16));
+            }
+            return nums;
+        };
+
+        const halves = h.split("::");
+        if (halves.length > 2) return null;
+        if (halves.length === 1) {
+            const words = parseGroupList(halves[0]);
+            return (words && words.length === 8) ? words : null;
+        }
+        const left = parseGroupList(halves[0]);
+        const right = parseGroupList(halves[1]);
+        if (!left || !right) return null;
+        const missing = 8 - (left.length + right.length);
+        if (missing < 1) return null;
+        return [...left, ...new Array(missing).fill(0), ...right];
+    }
+
+    function extractIpv4FromMappedIpv6(words) {
+        if (
+            Array.isArray(words) && words.length === 8 &&
+            words[0] === 0 && words[1] === 0 && words[2] === 0 &&
+            words[3] === 0 && words[4] === 0 && words[5] === 0xffff
+        ) {
+            return [
+                (words[6] >> 8) & 0xff,
+                words[6] & 0xff,
+                (words[7] >> 8) & 0xff,
+                words[7] & 0xff
+            ];
+        }
+        return null;
+    }
+
+    function isRestrictedIpv4Octets(v4, allowLoopback = false) {
+        const [a, b, c] = v4;
+        if (a === 127) return !allowLoopback;
+        if (a === 0 || a === 10 || a >= 224) return true;
+        if (a === 100 && b >= 64 && b <= 127) return true;
+        if (a === 169 && b === 254) return true;
+        if (a === 172 && b >= 16 && b <= 31) return true;
+        if (a === 192 && b === 0 && (c === 0 || c === 2)) return true;
+        if (a === 192 && b === 88 && c === 99) return true;
+        if (a === 192 && b === 168) return true;
+        if (a === 198 && (b === 18 || b === 19)) return true;
+        if (a === 198 && b === 51 && c === 100) return true;
+        if (a === 203 && b === 0 && c === 113) return true;
+        return false;
+    }
+
+    function isRestrictedIpv6Words(v6, allowLoopback = false) {
+        const isZeroPrefix6 = v6[0] === 0 && v6[1] === 0 && v6[2] === 0 && v6[3] === 0 && v6[4] === 0;
+        if (isZeroPrefix6 && v6[5] === 0 && v6[6] === 0 && v6[7] === 1) {
+            return !allowLoopback;
+        }
+        const mapped4 = extractIpv4FromMappedIpv6(v6);
+        if (mapped4) {
+            return isRestrictedIpv4Octets(mapped4, allowLoopback);
+        }
+        // Require Global Unicast 2000::/3 (blocks ::, ULA fc00::/7, link-local fe80::/10, multicast ff00::/8, NAT64 64:ff9b::)
+        if ((v6[0] & 0xe000) !== 0x2000) return true;
+        // Block Teredo (2001:0000::/32), Benchmarking (2001:2::/48), Documentation (2001:db8::/32 & 3fff::/20), ORCHID, and 6to4 (2002::/16)
+        if (v6[0] === 0x2001) {
+            if (v6[1] === 0x0000 || v6[1] === 0x0db8) return true;
+            if (v6[1] === 0x0002 && v6[2] === 0x0000) return true;
+            if ((v6[1] & 0xfff0) === 0x0010) return true;
+        }
+        if (v6[0] === 0x2002) return true;
+        if (v6[0] === 0x3fff && (v6[1] & 0xf000) === 0x0000) return true;
+        return false;
+    }
+
     function isLoopbackHost(rawHost) {
         const h = String(rawHost ?? "").trim().replace(/^\[|\]$/g, "").toLowerCase();
-        if (h === "localhost" || h === "::1" || h === "0:0:0:0:0:0:0:1") return true;
+        if (!h) return false;
+        if (h === "localhost" || h.endsWith(".localhost")) return true;
         const v4 = parseIpv4Octets(h);
-        return Boolean(v4 && v4[0] === 127);
+        if (v4) return v4[0] === 127;
+        const v6 = parseIpv6Words(h);
+        if (v6) {
+            if (v6[0] === 0 && v6[1] === 0 && v6[2] === 0 && v6[3] === 0 && v6[4] === 0 && v6[5] === 0 && v6[6] === 0 && v6[7] === 1) {
+                return true;
+            }
+            const mapped4 = extractIpv4FromMappedIpv6(v6);
+            return Boolean(mapped4 && mapped4[0] === 127);
+        }
+        return false;
     }
 
     function isRestrictedNonPublicHost(rawHost, allowLoopback = false) {
@@ -618,24 +732,11 @@
         if (isLoopbackHost(h)) return !allowLoopback;
 
         const v4 = parseIpv4Octets(h);
-        if (v4) {
-            const [a, b] = v4;
-            if (a === 0 || a === 10 || a === 127 || a >= 224) return true;
-            if (a === 169 && b === 254) return true;
-            if (a === 172 && b >= 16 && b <= 31) return true;
-            if (a === 192 && b === 168) return true;
-            if (a === 100 && b >= 64 && b <= 127) return true;
-            if (a === 198 && (b === 18 || b === 19)) return true;
-            return false;
-        }
+        if (v4) return isRestrictedIpv4Octets(v4, allowLoopback);
 
         if (h.includes(":")) {
-            if (h === "::" || h.startsWith("fe8") || h.startsWith("fe9") || h.startsWith("fea") || h.startsWith("feb")) return true;
-            if (h.startsWith("fc") || h.startsWith("fd") || h.startsWith("ff")) return true;
-            if (h.startsWith("64:ff9b:") || h.startsWith("2001:0:") || h.startsWith("2001::") || h.startsWith("2002:")) return true;
-            if (h.startsWith("::ffff:")) {
-                return isRestrictedNonPublicHost(h.slice(7), allowLoopback);
-            }
+            const v6 = parseIpv6Words(h);
+            return v6 ? isRestrictedIpv6Words(v6, allowLoopback) : true;
         }
         return false;
     }
@@ -666,6 +767,9 @@
         const bareHost = rawHost.replace(/^\[|\]$/g, "");
         if (!bareHost || bareHost.startsWith(".") || bareHost.endsWith(".") || bareHost.includes("..") || bareHost.includes("%")) {
             throw new Error("Invalid Station hostname.");
+        }
+        if (bareHost.includes(":") && !parseIpv6Words(bareHost)) {
+            throw new Error("Invalid Station IPv6 hostname.");
         }
         const isLoop = isLoopbackHost(bareHost);
         if (isLoop && !allowLoopbackHttp) {
@@ -702,7 +806,10 @@
         let s = String(rawUrl ?? "").trim();
         if (!s) throw new Error("Enter a Station HTTPS URL.");
         if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) {
-            const hostCand = s.split("/")[0].split(":")[0];
+            const hostPart = s.split("/")[0];
+            const hostCand = (hostPart.startsWith("[") && hostPart.includes("]"))
+                ? hostPart.slice(0, hostPart.indexOf("]") + 1)
+                : hostPart.split(":")[0];
             const prefix = (allowLoopbackHttp && isLoopbackHost(hostCand)) ? "http://" : "https://";
             s = prefix + s;
         }
@@ -785,12 +892,14 @@
         }
     }
 
+    const MARKDOWN_ZAP_LINK_RE = /^\[[\s\S]+\]\(([^()\s]+)\)$/;
+
     function unwrapNahPaymentInput(rawInput) {
         let s = String(rawInput ?? "").trim();
         if (!s) return "";
 
-        // Unwrap Markdown zap button [⚡ Zap me nah](https://...#nah:...)
-        const mdMatch = /^\[[^\]]*\]\(([^)\s]+)\)$/.exec(s);
+        // Unwrap Markdown zap button [⚡ Zap me nah](https://...#nah:...) (supports nested brackets in label)
+        const mdMatch = MARKDOWN_ZAP_LINK_RE.exec(s);
         if (mdMatch && mdMatch[1]) {
             s = mdMatch[1].trim();
         }
@@ -957,7 +1066,7 @@
         const unwrapped = unwrapNahPaymentInput(trimmed);
         const looksLikeUri = Boolean(
             trimmed.startsWith("#") ||
-            /^\[[^\]]*\]\([^)]+\)$/.test(trimmed) ||
+            MARKDOWN_ZAP_LINK_RE.test(trimmed) ||
             /^(?:nah|bitcoin|https?):/i.test(trimmed) ||
             /^(?:nah|bitcoin):/i.test(unwrapped) ||
             unwrapped.includes("?")
@@ -1566,7 +1675,7 @@
         };
     }
 
-    // --- 8. FAST OFFLINE STARTUP CRYPTOGRAPHIC SELF-TEST ---
+    // --- 8. FAST OFFLINE STARTUP CRYPTOGRAPHIC & SSRF SELF-TEST ---
     let selfTestDonePromise = null;
 
     async function runKeysSelfTest() {
@@ -1574,6 +1683,15 @@
         selfTestDonePromise = (async () => {
             assertWebCryptoReady();
             await ensureNumsColdAddress();
+
+            if (
+                !isRestrictedNonPublicHost("::ffff:7f00:1", false) ||
+                !isRestrictedNonPublicHost("64:ff9b::a9fe:a9fe", false) ||
+                !isLoopbackHost("shop.localhost") ||
+                isRestrictedNonPublicHost("2606:4700:4700::1111", false)
+            ) {
+                throw new Error("IPv6/SSRF host filter self-test failed.");
+            }
 
             const vecBytes = utf8Bytes("abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about");
             let tweakedPriv32 = null;
@@ -1583,7 +1701,7 @@
                 if (account.address !== "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr") {
                     throw new Error("BIP-86 Taproot derivation vector self-test failed.");
                 }
-                const testDigest = await sha256(utf8Bytes("nah_pay_v41_selftest"));
+                const testDigest = await sha256(utf8Bytes("nah_pay_v42_selftest"));
                 const sig64 = await signSchnorrBip340(testDigest, tweakedPriv32);
                 const pk32 = decodeP2trAddress(account.address);
                 if (!pk32 || !(await schnorrVerify(testDigest, pk32, sig64))) {
@@ -1609,6 +1727,7 @@
         NAH_RUNE_TX,
         MAX_NAH_SUPPLY,
         MAX_SATS_SUPPLY,
+        MAX_SEND_FEE_PPM,
         INTERNAL_CARRIER_SATS,
         EXTERNAL_CARRIER_SATS,
         MIN_BTC_CHANGE_SATS,
@@ -1644,6 +1763,7 @@
         cmpBigDesc,
         parseNonNegBigInt,
         parseStrictNahAmount,
+        computeOperatorFeeNah,
         toJsonSafeInt,
         formatNahInt,
         formatReceiptMatchCode,
