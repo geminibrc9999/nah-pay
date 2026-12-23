@@ -1,5 +1,5 @@
 /* ============================================================================
-   NAH-PAY.CSS (v4.5): 3D NEON SAPPHIRE, SIGNATURE ORANGE & ZAP-GOLD THEME
+   NAH-PAY.CSS (v4.6): 3D NEON SAPPHIRE, SIGNATURE ORANGE & ZAP-GOLD THEME
    Typography: IBM Plex Sans (UI) • IBM Plex Mono (Data) • Orbitron (Nameplate)
    Fonts loaded via <link> in index.html (zero render-blocking CSS @import)
    ============================================================================ */
@@ -330,8 +330,7 @@ body {
         0 8px 18px rgba(11, 25, 44, 0.05);
 }
 
-.card-cream:last-child,
-.card-dark:last-child {
+:is(.card-cream, .card-dark):last-child {
     margin-bottom: 0;
 }
 
@@ -1368,7 +1367,7 @@ body {
     color: var(--nah-orange-plinth);
 }
 
-/* --- SCULPTED 3D HARDWARE KEYCAPS (ZERO-KEYBOARD A-Z PAD) --- */
+/* --- SCULPTED 3D HARDWARE KEYCAPS (IN-APP A-Z SEED PAD) --- */
 .seed-chip-box {
     min-height: 56px;
     background: var(--obsidian);
@@ -1431,15 +1430,17 @@ body {
     box-shadow: 0 1px 0 var(--emerald-deep);
 }
 
-.bip39-suggest-btn.exact-match {
+.bip39-suggest-btn:is(.exact-match, .single-match) {
     background: linear-gradient(180deg, #134e9e 0%, #071f46 100%);
+}
+
+.bip39-suggest-btn.exact-match {
     color: var(--champagne);
     border: 1.5px solid var(--nah-orange);
     box-shadow: 0 3px 0 #030a18;
 }
 
 .bip39-suggest-btn.single-match {
-    background: linear-gradient(180deg, #134e9e 0%, #071f46 100%);
     color: var(--zap-gold);
     border: 1.5px solid var(--zap-gold);
     padding: 6.5px 16px;
@@ -1690,7 +1691,7 @@ body {
     cursor: not-allowed;
 }
 
-/* --- QR FORMAT TOGGLE & POS QR STAGE --- */
+/* --- QR FORMAT TOGGLE & REGISTER QR STAGE --- */
 .qr-mode-toggle {
     display: inline-flex;
     background: #eaf2ff;
