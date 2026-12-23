@@ -1,8 +1,8 @@
 // ============================================================================
-// NAH-PAY-POCKET.JS (v3.9): LAYER 2 QR ENGINE, STATION POR GATE & POCKET UI
+// NAH-PAY-POCKET.JS (v4.0): LAYER 2 — STATION POR GATE, IMPORT PAD & POCKET UI
 // Design Philosophy: Pure Whole-Number nah • Verify On-Chain • Strict 1-Way DAG
-// Includes: Zero-Dependency ISO/IEC 18004 QR SVG Engine (V1-V20), Live 2-Source
-//           Vault PoR Gate, Zero-Keyboard Import Pad (15m/3m RAM Guard) & Board
+// Includes: Dual /info + /state Sparse Merkle-Sum PoR Gate, Non-Destructive
+//           Station Switcher, Zero-Keyboard Import Pad (15m/3m RAM Guard) & Hub
 // Load Order: keys (1A) -> core (1B) -> nah-pay-pocket.js (2) -> app (3)
 // ============================================================================
 
@@ -18,6 +18,7 @@
     const HIGH_MINER_FEE_WARN_SATS = 10000;
     const MAX_CLOCK_OFFSET_SEC = 300;
     const VAULT_L1_CACHE_TTL_MS = 25000;
+    const INFO_POR_REFRESH_TTL_MS = 45000;
     const IMPORT_IDLE_MS = 15 * 60 * 1000;
     const IMPORT_BG_WIPE_MS = 3 * 60 * 1000;
 
@@ -35,401 +36,15 @@
     const byId = (id) => document.getElementById(id);
     const esc = (v) => (window.NahPayCore ? window.NahPayCore.escapeHtml(v) : String(v ?? "").replace(/[&<>"']/g, ""));
 
-    // --- 1. ZERO-DEPENDENCY ISO/IEC 18004 QR CODE SVG GENERATOR (V1..V20, LEVEL M/L) ---
-    const QR_ECC_M = {
-        formatBits: 0, // 00
-        eccPerBlock: [0, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26, 30, 22, 22, 24, 24, 28, 28, 26, 26, 26],
-        numBlocks:   [0,  1,  1,  1,  2,  2,  4,  4,  4,  5,  5,  5,  8,  9,  9, 10, 10, 11, 13, 14, 16]
-    };
-    const QR_ECC_L = {
-        formatBits: 1, // 01
-        eccPerBlock: [0,  7, 10, 15, 20, 26, 18, 20, 24, 30, 18, 20, 24, 26, 30, 22, 24, 28, 30, 28, 28],
-        numBlocks:   [0,  1,  1,  1,  1,  1,  2,  2,  2,  2,  4,  4,  4,  4,  4,  6,  6,  6,  6,  7,  8]
-    };
-
-    function qrNumRawDataModules(ver) {
-        let res = (16 * ver + 128) * ver + 64;
-        if (ver >= 2) {
-            const numAlign = Math.floor(ver / 7) + 2;
-            res -= (25 * numAlign - 10) * numAlign - 55;
-            if (ver >= 7) res -= 36;
-        }
-        return res;
-    }
-
-    function qrNumDataCodewords(ver, ecl) {
-        return Math.floor(qrNumRawDataModules(ver) / 8) - ecl.eccPerBlock[ver] * ecl.numBlocks[ver];
-    }
-
-    function qrGfMul(x, y) {
-        let z = 0;
-        for (let i = 7; i >= 0; i--) {
-            z = (z << 1) ^ ((z >> 7) * 0x11d);
-            z ^= ((y >> i) & 1) * x;
-        }
-        return z;
-    }
-
-    function qrReedSolomonDivisor(degree) {
-        const res = new Uint8Array(degree);
-        res[degree - 1] = 1;
-        let root = 1;
-        for (let i = 0; i < degree; i++) {
-            for (let j = 0; j < degree; j++) {
-                res[j] = qrGfMul(res[j], root);
-                if (j + 1 < degree) res[j] ^= res[j + 1];
-            }
-            root = qrGfMul(root, 0x02);
-        }
-        return res;
-    }
-
-    function qrReedSolomonRemainder(data, divisor) {
-        const rem = new Uint8Array(divisor.length);
-        for (let i = 0; i < data.length; i++) {
-            const factor = data[i] ^ rem[0];
-            rem.copyWithin(0, 1);
-            rem[divisor.length - 1] = 0;
-            for (let j = 0; j < divisor.length; j++) {
-                rem[j] ^= qrGfMul(divisor[j], factor);
-            }
-        }
-        return rem;
-    }
-
-    function qrAlignmentPositions(ver) {
-        if (ver === 1) return [];
-        const numAlign = Math.floor(ver / 7) + 2;
-        const size = ver * 4 + 17;
-        const step = Math.ceil((size - 13) / ((numAlign - 1) * 2)) * 2;
-        const res = [6];
-        for (let pos = size - 7; res.length < numAlign; pos -= step) {
-            res.splice(1, 0, pos);
-        }
-        return res;
-    }
-
-    function encodeQrMatrix(textStr) {
-        const dataBytes = core().utf8Bytes(textStr);
-        let chosenVer = 0;
-        let chosenEcl = QR_ECC_M;
-
-        for (const ecl of [QR_ECC_M, QR_ECC_L]) {
-            for (let v = 1; v <= 20; v++) {
-                const countBits = v <= 9 ? 8 : 16;
-                const availBits = qrNumDataCodewords(v, ecl) * 8;
-                if (4 + countBits + dataBytes.length * 8 <= availBits) {
-                    chosenVer = v;
-                    chosenEcl = ecl;
-                    break;
-                }
-            }
-            if (chosenVer > 0) break;
-        }
-        if (chosenVer === 0) {
-            throw new Error("QR payload exceeds maximum length.");
-        }
-
-        const dataCapCw = qrNumDataCodewords(chosenVer, chosenEcl);
-        const capBits = dataCapCw * 8;
-        const bits = [];
-        const pushBits = (val, len) => {
-            for (let i = len - 1; i >= 0; i--) bits.push((val >>> i) & 1);
-        };
-
-        pushBits(0b0100, 4);
-        pushBits(dataBytes.length, chosenVer <= 9 ? 8 : 16);
-        for (const b of dataBytes) pushBits(b, 8);
-        pushBits(0, Math.min(4, capBits - bits.length));
-        while ((bits.length & 7) !== 0) bits.push(0);
-
-        const dataCw = new Uint8Array(dataCapCw);
-        for (let i = 0; i < bits.length; i += 8) {
-            let b = 0;
-            for (let j = 0; j < 8; j++) b = (b << 1) | bits[i + j];
-            dataCw[i >> 3] = b;
-        }
-        for (let idx = bits.length >> 3, padIdx = 0; idx < dataCapCw; idx++, padIdx ^= 1) {
-            dataCw[idx] = padIdx === 0 ? 0xec : 0x11;
-        }
-
-        // Interleave data + Reed-Solomon ECC blocks
-        const numBlocks = chosenEcl.numBlocks[chosenVer];
-        const blockEccLen = chosenEcl.eccPerBlock[chosenVer];
-        const rawCodewords = Math.floor(qrNumRawDataModules(chosenVer) / 8);
-        const numShortBlocks = numBlocks - (rawCodewords % numBlocks);
-        const shortBlockLen = Math.floor(rawCodewords / numBlocks);
-        const shortDataLen = shortBlockLen - blockEccLen;
-        const rsDiv = qrReedSolomonDivisor(blockEccLen);
-
-        const blocks = [];
-        for (let i = 0, k = 0; i < numBlocks; i++) {
-            const dLen = shortDataLen + (i < numShortBlocks ? 0 : 1);
-            const dat = dataCw.subarray(k, k + dLen);
-            k += dLen;
-            const ecc = qrReedSolomonRemainder(dat, rsDiv);
-            const full = new Uint8Array(dLen + blockEccLen);
-            full.set(dat, 0);
-            full.set(ecc, dLen);
-            blocks.push({ full, dLen });
-        }
-
-        const interleaved = new Uint8Array(rawCodewords);
-        let outPos = 0;
-        const maxDataLen = shortDataLen + (numShortBlocks < numBlocks ? 1 : 0);
-        for (let col = 0; col < maxDataLen; col++) {
-            for (let row = 0; row < numBlocks; row++) {
-                if (col < blocks[row].dLen) interleaved[outPos++] = blocks[row].full[col];
-            }
-        }
-        for (let col = 0; col < blockEccLen; col++) {
-            for (let row = 0; row < numBlocks; row++) {
-                interleaved[outPos++] = blocks[row].full[blocks[row].dLen + col];
-            }
-        }
-
-        // Build module matrix & draw function patterns
-        const size = chosenVer * 4 + 17;
-        const modules = Array.from({ length: size }, () => new Uint8Array(size));
-        const isFunc = Array.from({ length: size }, () => new Uint8Array(size));
-
-        const setFunc = (x, y, dark) => {
-            if (x < 0 || x >= size || y < 0 || y >= size) return;
-            modules[y][x] = dark ? 1 : 0;
-            isFunc[y][x] = 1;
-        };
-
-        const drawFinder = (cx, cy) => {
-            for (let dy = -4; dy <= 4; dy++) {
-                for (let dx = -4; dx <= 4; dx++) {
-                    const dist = Math.max(Math.abs(dx), Math.abs(dy));
-                    setFunc(cx + dx, cy + dy, dist !== 2 && dist !== 4);
-                }
-            }
-        };
-
-        const drawAlignment = (cx, cy) => {
-            for (let dy = -2; dy <= 2; dy++) {
-                for (let dx = -2; dx <= 2; dx++) {
-                    setFunc(cx + dx, cy + dy, Math.max(Math.abs(dx), Math.abs(dy)) !== 1);
-                }
-            }
-        };
-
-        for (let i = 0; i < size; i++) {
-            setFunc(6, i, (i & 1) === 0);
-            setFunc(i, 6, (i & 1) === 0);
-        }
-        drawFinder(3, 3);
-        drawFinder(size - 4, 3);
-        drawFinder(3, size - 4);
-
-        const alignPos = qrAlignmentPositions(chosenVer);
-        for (let i = 0; i < alignPos.length; i++) {
-            for (let j = 0; j < alignPos.length; j++) {
-                if (!((i === 0 && j === 0) || (i === 0 && j === alignPos.length - 1) || (i === alignPos.length - 1 && j === 0))) {
-                    drawAlignment(alignPos[i], alignPos[j]);
-                }
-            }
-        }
-
-        const drawFormatBits = (mask) => {
-            const data = (chosenEcl.formatBits << 3) | mask;
-            let rem = data;
-            for (let i = 0; i < 10; i++) rem = (rem << 1) ^ ((rem >>> 9) * 0x537);
-            const fmtBits = ((data << 10) | rem) ^ 0x5412;
-            const bit = (i) => ((fmtBits >>> i) & 1) !== 0;
-
-            for (let i = 0; i <= 5; i++) setFunc(8, i, bit(i));
-            setFunc(8, 7, bit(6));
-            setFunc(8, 8, bit(7));
-            setFunc(7, 8, bit(8));
-            for (let i = 9; i < 15; i++) setFunc(14 - i, 8, bit(i));
-
-            for (let i = 0; i < 8; i++) setFunc(size - 1 - i, 8, bit(i));
-            for (let i = 8; i < 15; i++) setFunc(8, size - 15 + i, bit(i));
-            setFunc(8, size - 8, true);
-        };
-
-        drawFormatBits(0);
-
-        if (chosenVer >= 7) {
-            let rem = chosenVer;
-            for (let i = 0; i < 12; i++) rem = (rem << 1) ^ ((rem >>> 11) * 0x1f25);
-            const verBits = (chosenVer << 12) | rem;
-            for (let i = 0; i < 18; i++) {
-                const dark = ((verBits >>> i) & 1) !== 0;
-                const a = size - 11 + (i % 3);
-                const b = Math.floor(i / 3);
-                setFunc(a, b, dark);
-                setFunc(b, a, dark);
-            }
-        }
-
-        // Zigzag codeword placement
-        let bitIdx = 0;
-        const totalBits = interleaved.length * 8;
-        for (let right = size - 1; right >= 1; right -= 2) {
-            if (right === 6) right = 5;
-            for (let vert = 0; vert < size; vert++) {
-                for (let j = 0; j < 2; j++) {
-                    const x = right - j;
-                    const upward = ((right + 1) & 2) === 0;
-                    const y = upward ? (size - 1 - vert) : vert;
-                    if (!isFunc[y][x] && bitIdx < totalBits) {
-                        modules[y][x] = ((interleaved[bitIdx >>> 3] >>> (7 - (bitIdx & 7))) & 1);
-                        bitIdx++;
-                    }
-                }
-            }
-        }
-
-        const maskTest = (mask, x, y) => {
-            if (mask === 0) return ((x + y) & 1) === 0;
-            if (mask === 1) return (y & 1) === 0;
-            if (mask === 2) return (x % 3) === 0;
-            if (mask === 3) return ((x + y) % 3) === 0;
-            if (mask === 4) return ((Math.floor(y / 2) + Math.floor(x / 3)) & 1) === 0;
-            if (mask === 5) return ((x * y) % 2 + (x * y) % 3) === 0;
-            if (mask === 6) return (((x * y) % 2 + (x * y) % 3) & 1) === 0;
-            return (((x + y) % 2 + (x * y) % 3) & 1) === 0;
-        };
-
-        const applyMask = (mask) => {
-            for (let y = 0; y < size; y++) {
-                for (let x = 0; x < size; x++) {
-                    if (!isFunc[y][x] && maskTest(mask, x, y)) {
-                        modules[y][x] ^= 1;
-                    }
-                }
-            }
-        };
-
-        const calcPenalty = () => {
-            let pen = 0;
-            const finderPenalty = (hist) => {
-                let hits = 0;
-                for (let i = 0; i <= hist.length - 7; i++) {
-                    const c = hist[i + 1];
-                    if (c > 0 && hist[i + 2] === c && hist[i + 3] === 3 * c && hist[i + 4] === c && hist[i + 5] === c) {
-                        if (hist[i] >= 4 * c || hist[i + 6] >= 4 * c) hits++;
-                    }
-                }
-                return hits * 40;
-            };
-
-            for (let y = 0; y < size; y++) {
-                let runCol = modules[y][0];
-                let runLen = 0;
-                const hist = [size];
-                if (runCol) hist.push(0);
-                for (let x = 0; x < size; x++) {
-                    if (modules[y][x] === runCol) {
-                        runLen++;
-                        if (runLen === 5) pen += 3;
-                        else if (runLen > 5) pen += 1;
-                    } else {
-                        hist.push(runLen);
-                        runCol = modules[y][x];
-                        runLen = 1;
-                    }
-                }
-                hist.push(runLen, size);
-                pen += finderPenalty(hist);
-            }
-
-            for (let x = 0; x < size; x++) {
-                let runCol = modules[0][x];
-                let runLen = 0;
-                const hist = [size];
-                if (runCol) hist.push(0);
-                for (let y = 0; y < size; y++) {
-                    if (modules[y][x] === runCol) {
-                        runLen++;
-                        if (runLen === 5) pen += 3;
-                        else if (runLen > 5) pen += 1;
-                    } else {
-                        hist.push(runLen);
-                        runCol = modules[y][x];
-                        runLen = 1;
-                    }
-                }
-                hist.push(runLen, size);
-                pen += finderPenalty(hist);
-            }
-
-            let darkCnt = 0;
-            for (let y = 0; y < size; y++) {
-                for (let x = 0; x < size; x++) {
-                    const c = modules[y][x];
-                    if (c) darkCnt++;
-                    if (x < size - 1 && y < size - 1 && c === modules[y][x + 1] && c === modules[y + 1][x] && c === modules[y + 1][x + 1]) {
-                        pen += 3;
-                    }
-                }
-            }
-            const totalMods = size * size;
-            const k = Math.ceil(Math.abs(darkCnt * 20 - totalMods * 10) / totalMods) - 1;
-            if (k > 0) pen += k * 10;
-            return pen;
-        };
-
-        let bestMask = 0;
-        let bestScore = Infinity;
-        for (let m = 0; m < 8; m++) {
-            applyMask(m);
-            drawFormatBits(m);
-            const score = calcPenalty();
-            if (score < bestScore) {
-                bestScore = score;
-                bestMask = m;
-            }
-            applyMask(m);
-        }
-        applyMask(bestMask);
-        drawFormatBits(bestMask);
-
-        return { size, modules };
-    }
-
-    function buildQrSvgHtml(payloadStr) {
-        const { size, modules } = encodeQrMatrix(payloadStr);
-        const border = 2;
-        const viewSize = size + border * 2;
-        const parts = [];
-        for (let y = 0; y < size; y++) {
-            for (let x = 0; x < size; x++) {
-                if (modules[y][x]) {
-                    parts.push(`M${x + border},${y + border}h1v1h-1z`);
-                }
-            }
-        }
-        return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${viewSize} ${viewSize}" shape-rendering="crispEdges" role="img" aria-label="nah payment QR code"><rect width="100%" height="100%" fill="#ffffff"/><path d="${parts.join("")}" fill="#05224d"/></svg>`;
-    }
-
-    function renderQrModeStage({ format, webBtn, rawBtn, svgSlot, uriEl, rawNahUri, webUri }) {
-        const useWeb = format !== "raw";
-        const activePayload = useWeb ? webUri : rawNahUri;
-        if (webBtn) webBtn.classList.toggle("active", useWeb);
-        if (rawBtn) rawBtn.classList.toggle("active", !useWeb);
-        if (svgSlot) {
-            try {
-                svgSlot.innerHTML = buildQrSvgHtml(activePayload);
-            } catch (err) {
-                svgSlot.innerHTML = `<div style="padding:18px 10px; font-size:11.5px; color:#be123c; font-weight:700;">${esc(err.message || "Could not render QR code")}</div>`;
-            }
-        }
-        if (uriEl) uriEl.textContent = activePayload;
-        return activePayload;
-    }
-
-    // --- 2. RUNTIME STATE (STATION, SESSION, DEEP-LINKS, SHOPS, PEERS & BOARD) ---
+    // --- 1. RUNTIME STATE (STATION, SESSION, DEEP-LINKS, SHOPS, PEERS & BOARD) ---
     let activePocketStationUrl = DEFAULT_STATION_URL;
     let pocketStationInfo = null;
     let pocketUrlBinding = null;
     let pocketStationHealth = null;
+    let lastStationInfoVerifiedAt = 0;
     let serverClockOffsetSec = 0;
     let pocketConnectSeq = 0;
+    let inFlightConnect = null;
     let pocketRefreshSeq = 0;
     let boardRefreshSeq = 0;
 
@@ -449,12 +64,30 @@
     let importIdleTimer = null;
     let importHiddenAtMs = 0;
 
-    let savedShops = [];
+    let savedShops = [DEFAULT_STATION_URL];
     let savedZapPeers = [];
 
     const VAULT_L1_CACHE = new Map();
+    const POR_SEQ_MONO_TRACKER = new Map();
 
-    // --- 3. SHARED DOM, STORAGE, CLIPBOARD & FORMATTER PRIMITIVES ---
+    // --- 2. SHARED DOM, QR STAGE, STORAGE, CLIPBOARD & FORMATTER PRIMITIVES ---
+    function renderQrModeStage({ format, webBtn, rawBtn, svgSlot, uriEl, rawNahUri, webUri }) {
+        const C = core();
+        const useWeb = format !== "raw";
+        const activePayload = useWeb ? webUri : rawNahUri;
+        if (webBtn) webBtn.classList.toggle("active", useWeb);
+        if (rawBtn) rawBtn.classList.toggle("active", !useWeb);
+        if (svgSlot) {
+            try {
+                svgSlot.innerHTML = C.buildQrSvgHtml(activePayload);
+            } catch (err) {
+                svgSlot.innerHTML = `<div style="padding:18px 10px; font-size:11.5px; color:#be123c; font-weight:700;">${esc(err.message || "Could not render QR code")}</div>`;
+            }
+        }
+        if (uriEl) uriEl.textContent = activePayload;
+        return activePayload;
+    }
+
     function initTactilePressEngine() {
         const PRESS_SEL = ".tab-btn, .btn-primary, .btn-orange, .btn-dark, .btn-green, .btn-coral, .btn-cream, .btn-zap, .az-key-btn, .bip39-suggest-btn, .zap-chip, .zap-inline-btn, .zap-mini-btn";
         let pressedEl = null;
@@ -586,9 +219,9 @@
 
     function formatFeeRatePlain(ppm) {
         const n = Number(ppm ?? 0);
-        if (!Number.isFinite(n) || n <= 0) return "0 nah (FREE)";
+        if (!Number.isFinite(n) || n <= 0) return "0% (FREE)";
         const pct = (n / 10000).toFixed(4).replace(/0+$/, "").replace(/\.$/, "");
-        return `${n} ppm (${pct}%)`;
+        return `${pct}%`;
     }
 
     function formatShopChipLabel(stationUrl) {
@@ -602,7 +235,7 @@
     }
 
     function buildAcquireNahLinksHtml() {
-        return `<a href="https://www.satflow.com/runes/NAH•SOVEREIGN•DIAMOND" target="_blank" rel="noopener noreferrer" style="font-weight:800;">Satflow ↗</a> or <a href="https://unisat.io/market/v2/runes/NAH•SOVEREIGN•DIAMOND" target="_blank" rel="noopener noreferrer" style="font-weight:800;">UniSat ↗</a>`;
+        return `<a href="https://www.satflow.com/runes/NAH%E2%80%A2SOVEREIGN%E2%80%A2DIAMOND" target="_blank" rel="noopener noreferrer" style="font-weight:700;">Satflow ↗</a> or <a href="https://unisat.io/market/v2/runes/NAH%E2%80%A2SOVEREIGN%E2%80%A2DIAMOND" target="_blank" rel="noopener noreferrer" style="font-weight:700;">UniSat ↗</a>`;
     }
 
     function buildReceiptProofUrl(stationUrl, transferId) {
@@ -623,8 +256,8 @@
         const matchCode = C.formatReceiptMatchCode(tid);
         const proofUrl = buildReceiptProofUrl(stationUrl, tid);
         const sigHtml = sigOk
-            ? `<span style="color:#059669; font-size:11px; font-weight:800;"> ✓</span>`
-            : `<span style="color:#be123c; font-weight:800;"> ⚠️</span>`;
+            ? `<span style="color:#059669; font-size:11px; font-weight:700;"> ✓</span>`
+            : `<span style="color:#be123c; font-weight:700;"> ⚠️</span>`;
         const linkHtml = proofUrl
             ? `<a href="${esc(proofUrl)}" target="_blank" rel="noopener noreferrer" class="receipt-proof-link" title="Open signed Station receipt JSON">Receipt ↗</a>`
             : "";
@@ -678,7 +311,7 @@
         }
     }
 
-    // --- 4. DEEP-LINK QUEUE, AIRGAP BAR & SAVED SHOPS ---
+    // --- 3. DEEP-LINK QUEUE, AIRGAP BAR & SAVED STATIONS ---
     function updateAirgapBar() {
         const C = core();
         const netEl = byId("pocket-net-indicator");
@@ -718,8 +351,7 @@
     function clearAddressBarDeepLink() {
         try {
             if (window.history && typeof window.history.replaceState === "function") {
-                const cleanUrl = `${window.location.pathname || "/"}${window.location.search ? "" : ""}`;
-                window.history.replaceState(null, "", cleanUrl);
+                window.history.replaceState(null, "", window.location.pathname || "/");
             }
         } catch (e) {}
     }
@@ -830,7 +462,7 @@
         if (!savedShops.includes(normUrl)) {
             savedShops.push(normUrl);
             if (savedShops.length > 8) {
-                savedShops = [DEFAULT_STATION_URL, ...savedShops.filter(u => u !== DEFAULT_STATION_URL).slice(-7)];
+                savedShops = [DEFAULT_STATION_URL, ...savedShops.filter((u) => u !== DEFAULT_STATION_URL).slice(-7)];
             }
             saveShopsToStorage();
         }
@@ -841,7 +473,7 @@
         let norm = String(rawUrl || "").trim();
         try { norm = core().normalizeStationUrl(norm, true); } catch (e) {}
         if (!norm || norm === DEFAULT_STATION_URL) return;
-        savedShops = savedShops.filter(u => u !== norm);
+        savedShops = savedShops.filter((u) => u !== norm);
         saveShopsToStorage();
         renderSavedShopsBar();
     }
@@ -859,8 +491,8 @@
             : [...savedShops, activePocketStationUrl];
         bar.style.display = "flex";
         bar.innerHTML = `<span class="saved-shops-label">STATIONS:</span>` + list.map((u) => {
-            const isAct = (u === activePocketStationUrl);
-            const canDel = (u !== DEFAULT_STATION_URL);
+            const isAct = u === activePocketStationUrl;
+            const canDel = u !== DEFAULT_STATION_URL;
             const delBtn = canDel
                 ? `<button type="button" class="shop-chip-del" data-remove-shop="${esc(u)}" title="Remove saved Station">✕</button>`
                 : "";
@@ -868,7 +500,7 @@
         }).join("");
     }
 
-    // --- 5. STATION HTTP, LIVE 2-SOURCE VAULT POR VERIFICATION & SAFETY GATES ---
+    // --- 4. STATION HTTP TRANSPORT, DUAL /INFO + /STATE POR GATE & SWITCHER ---
     function getActivePocketStationUrl() {
         return activePocketStationUrl;
     }
@@ -912,22 +544,69 @@
         serverClockOffsetSec = Math.max(-MAX_CLOCK_OFFSET_SEC, Math.min(MAX_CLOCK_OFFSET_SEC, rawDelta));
     }
 
+    async function requestStationJson(url, options = {}, timeoutMs = 10000) {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), Math.max(1500, Number(timeoutMs) || 10000));
+        try {
+            const res = await fetch(url, { cache: "no-store", ...options, signal: ctrl.signal });
+            const rawTxt = await res.text();
+            const trimmed = rawTxt.trim();
+            const ct = String(res.headers.get("content-type") || "").toLowerCase();
+            const looksJson = ct.includes("application/json") || trimmed.startsWith("{") || trimmed.startsWith("[");
+
+            let parsed = trimmed;
+            if (looksJson && trimmed) {
+                try {
+                    parsed = JSON.parse(trimmed);
+                } catch (parseErr) {
+                    if (res.ok) throw new Error("Received malformed JSON from Station.");
+                }
+            }
+            if (!res.ok) {
+                const errMsg = (parsed && typeof parsed === "object" && parsed.error)
+                    ? String(parsed.error)
+                    : (trimmed ? trimmed.slice(0, 140) : `HTTP ${res.status}`);
+                const httpErr = new Error(errMsg);
+                httpErr.status = res.status;
+                httpErr.isClientReject = res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429;
+                throw httpErr;
+            }
+            if (parsed && typeof parsed === "object" && parsed.server_unix_time) {
+                updateServerClockOffset(parsed.server_unix_time);
+            }
+            return parsed;
+        } catch (err) {
+            if (err && err.name === "AbortError") {
+                throw new Error("Station request timed out — check your connection and retry.");
+            }
+            throw err;
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+
     async function fetchStationJson(stationUrl, path, timeoutMs = 10000) {
         const C = core();
         const norm = C.normalizeStationUrl(stationUrl || activePocketStationUrl, true);
         const rel = path.startsWith("/") ? path : `/${path}`;
-        const res = await C.fetchApiJson(`${norm}${rel}`, {}, timeoutMs);
-        if (res && typeof res === "object" && res.server_unix_time) {
-            updateServerClockOffset(res.server_unix_time);
-        }
-        return res;
+        return await requestStationJson(`${norm}${rel}`, {
+            method: "GET",
+            headers: { "Accept": "application/json" }
+        }, timeoutMs);
     }
 
     async function postStationJson(stationUrl, path, payload, timeoutMs = 12000) {
         const C = core();
         const norm = C.normalizeStationUrl(stationUrl || activePocketStationUrl, true);
         const rel = path.startsWith("/") ? path : `/${path}`;
-        return await C.postApiJson(`${norm}${rel}`, payload, timeoutMs);
+        return await requestStationJson(`${norm}${rel}`, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "Accept": "application/json"
+            },
+            body: JSON.stringify(payload || {})
+        }, timeoutMs);
     }
 
     async function postSignedPocketAction({
@@ -960,84 +639,160 @@
         return `<div style="margin-top:6px;"><button type="button" class="zap-inline-btn" ${dataAttr}="${esc(urlBind.bindUrl)}">🔄 ${esc(btnLabel)} (${esc(formatShopChipLabel(urlBind.bindUrl))})</button></div>`;
     }
 
-    async function getCachedOrFreshVaultL1Status(vaultAddress, reqLiabBig, reportedTip = 0, forceRefresh = false, nonBlocking = false) {
+    function checkAndRecordMonotonicPorSeq(stationPubkeyHex, vaultAddress, bindUrl, porSeq, reqStartMs) {
+        const C = core();
+        if (porSeq === null || porSeq === undefined) {
+            return { ok: true, equivocation: false, reason: "Verified" };
+        }
+        const seqNum = Number(porSeq);
+        if (!Number.isSafeInteger(seqNum) || seqNum < 1) {
+            return { ok: false, equivocation: false, reason: "Invalid reserve proof sequence number." };
+        }
+        const key = `${String(stationPubkeyHex || "").toLowerCase()}|${String(vaultAddress || "").toLowerCase()}|${C.normalizeOptionalStationUrl(bindUrl, true)}`;
+        const prev = POR_SEQ_MONO_TRACKER.get(key);
+        if (prev && seqNum < prev.maxSeq && reqStartMs > (prev.recordedAtMs + 2000)) {
+            return {
+                ok: false,
+                equivocation: true,
+                reason: `Station reserve sequence rolled backward (#${seqNum} < #${prev.maxSeq}).`
+            };
+        }
+        if (!prev || seqNum > prev.maxSeq) {
+            if (POR_SEQ_MONO_TRACKER.has(key)) POR_SEQ_MONO_TRACKER.delete(key);
+            POR_SEQ_MONO_TRACKER.set(key, { maxSeq: seqNum, recordedAtMs: Date.now() });
+            while (POR_SEQ_MONO_TRACKER.size > 32) {
+                POR_SEQ_MONO_TRACKER.delete(POR_SEQ_MONO_TRACKER.keys().next().value);
+            }
+        }
+        return { ok: true, equivocation: false, reason: "Verified" };
+    }
+
+    async function verifyRootEnvelopeDetailed(porMeta, stationPubkeyHex, vaultAddress, bindUrl, reqStartMs = Date.now()) {
+        const C = core();
+        try {
+            const env = await C.verifyPorRootEnvelope(porMeta, stationPubkeyHex, vaultAddress, {
+                requireVaultBind: true,
+                publicUrl: bindUrl,
+                serverTimeOffsetSec: serverClockOffsetSec
+            });
+            const mono = checkAndRecordMonotonicPorSeq(stationPubkeyHex, vaultAddress, bindUrl, porMeta && porMeta.por_seq, reqStartMs);
+            if (!mono.ok) return mono;
+            return {
+                ok: true,
+                equivocation: false,
+                totalLiabilitiesNah: env.totalLiabilitiesBig,
+                porSeq: Number((porMeta && porMeta.por_seq) || 1),
+                reason: "Verified"
+            };
+        } catch (err) {
+            return {
+                ok: false,
+                equivocation: Boolean(err && err.isEquivocation),
+                totalLiabilitiesNah: 0n,
+                reason: (err && err.message) || "Station reserve proof verification failed."
+            };
+        }
+    }
+
+    async function verifyLeafProofDetailed(proofObj, address, stationPubkeyHex, vaultAddress, expectedLiabilityBig, bindUrl, reqStartMs = Date.now()) {
+        const C = core();
+        if (!proofObj || typeof proofObj !== "object") {
+            return { ok: false, equivocation: false, totalLiabilitiesNah: 0n, reason: "Pocket Sparse Merkle-Sum proof is missing." };
+        }
+        const cleanAddr = String(address || "").trim().toLowerCase();
+        if (proofObj.address && String(proofObj.address).trim().toLowerCase() !== cleanAddr) {
+            return { ok: false, equivocation: false, totalLiabilitiesNah: 0n, reason: "Reserve proof address does not match your Pocket." };
+        }
+        const liabBig = C.parseNonNegBigInt(proofObj.liability_nah, C.MAX_NAH_SUPPLY);
+        if (liabBig === null) {
+            return { ok: false, equivocation: false, totalLiabilitiesNah: 0n, reason: "Invalid Pocket liability amount in proof." };
+        }
+        if (expectedLiabilityBig !== null && expectedLiabilityBig !== undefined && liabBig !== BigInt(expectedLiabilityBig)) {
+            return {
+                ok: false,
+                equivocation: true,
+                totalLiabilitiesNah: 0n,
+                reason: `Reported Pocket balance (${C.formatNahInt(expectedLiabilityBig)}) does not match signed Merkle leaf (${C.formatNahInt(liabBig)}).`
+            };
+        }
+
+        const rootRes = await verifyRootEnvelopeDetailed(proofObj, stationPubkeyHex, vaultAddress, bindUrl, reqStartMs);
+        if (!rootRes.ok) return rootRes;
+
+        const foldOk = await C.verifyPorMerkleSumProof(proofObj, cleanAddr, stationPubkeyHex, vaultAddress, {
+            expectedLiabilityBig,
+            requireVaultBind: true,
+            publicUrl: bindUrl,
+            serverTimeOffsetSec: serverClockOffsetSec
+        });
+        if (!foldOk) {
+            return {
+                ok: false,
+                equivocation: true,
+                totalLiabilitiesNah: rootRes.totalLiabilitiesNah,
+                reason: "Merkle-Sum branch fold did not match the Station's signed reserve root."
+            };
+        }
+        return rootRes;
+    }
+
+    async function getCachedOrFreshVaultL1Status(vaultAddress, reqLiabBig, stationInfo = null, forceRefresh = false, nonBlocking = false) {
         const C = core();
         const cleanV = String(vaultAddress || "").trim().toLowerCase();
         const now = Date.now();
         const cached = VAULT_L1_CACHE.get(cleanV);
 
-        const evaluateAgainstCached = (baseL1) => {
-            const coversLiabilities = baseL1.reachable && (baseL1.confirmedVaultNah >= reqLiabBig);
-            const confirmingCovers = baseL1.reachable && !coversLiabilities && (baseL1.mempoolAdjustedNah >= reqLiabBig);
-            let reason = baseL1.reason;
-            if (baseL1.reachable) {
-                if (coversLiabilities) {
-                    reason = "2-source Bitcoin timechain Vault nah balance verified";
-                } else if (confirmingCovers) {
-                    reason = `Vault funding transaction confirming on the Bitcoin timechain (${C.formatNahInt(baseL1.confirmedVaultNah)} confirmed-backed, ${C.formatNahInt(baseL1.mempoolAdjustedNah)} after mempool)`;
-                } else {
-                    reason = `Confirmed Bitcoin timechain Vault (${C.formatNahInt(baseL1.confirmedVaultNah)}) is below Pocket balances (${C.formatNahInt(reqLiabBig)})`;
-                }
-            }
-            return { ...baseL1, coversLiabilities, confirmingCovers, reason };
+        const evaluate = (rawL1) => {
+            const reachable = !rawL1.explorerOffline;
+            const coversLiabilities = reachable && (rawL1.confirmedVaultNah >= reqLiabBig);
+            const reason = !reachable
+                ? (rawL1.reason || "Bitcoin timechain explorer temporarily unreachable.")
+                : (coversLiabilities
+                    ? "2-source Bitcoin timechain Vault nah balance verified."
+                    : `Confirmed Bitcoin timechain Vault (${C.formatNahInt(rawL1.confirmedVaultNah)}) is below Pocket balances (${C.formatNahInt(reqLiabBig)}).`);
+            return { ...rawL1, reachable, coversLiabilities, reason };
         };
 
         if (!forceRefresh && cached && (now - cached.ts) < VAULT_L1_CACHE_TTL_MS) {
-            return evaluateAgainstCached(cached.val);
+            return evaluate(cached.val);
         }
 
         if (nonBlocking && cached) {
             if (!cached.refreshInFlight) {
                 cached.refreshInFlight = true;
-                C.verifyIndependentVaultL1Nah(cleanV, reqLiabBig, reportedTip, false).then((fresh) => {
+                C.verifyIndependentVaultL1Nah(cleanV, reqLiabBig, stationInfo).then((fresh) => {
                     VAULT_L1_CACHE.set(cleanV, { ts: Date.now(), val: fresh, refreshInFlight: false });
                 }).catch(() => {
                     cached.refreshInFlight = false;
                 });
             }
-            return evaluateAgainstCached(cached.val);
+            return evaluate(cached.val);
         }
 
-        const fresh = await C.verifyIndependentVaultL1Nah(cleanV, reqLiabBig, reportedTip, forceRefresh);
+        const fresh = await C.verifyIndependentVaultL1Nah(cleanV, reqLiabBig, stationInfo);
         VAULT_L1_CACHE.set(cleanV, { ts: Date.now(), val: fresh, refreshInFlight: false });
-        return fresh;
+        return evaluate(fresh);
     }
 
-    function checkStationPorSeq(infoObj, urlBind, statePorSeq = null, reqStartedMs = 0, stateStartedMs = 0) {
-        return core().verifyPorSeqCoherence({
-            stationPublicUrl: (urlBind && urlBind.bindUrl) || "",
-            stationPubkeyHex: infoObj && infoObj.station_pubkey_hex,
-            vaultAddress: infoObj && infoObj.vault_address,
-            infoPorSeq: infoObj && infoObj.por_root && infoObj.por_root.por_seq,
-            statePorSeq,
-            requestStartedAtMs: reqStartedMs,
-            stateRequestStartedAtMs: stateStartedMs || reqStartedMs
-        });
-    }
+    function buildCombinedReserveHealth(info, urlBind, porCheck, vaultStatus, porMetaOverride = null) {
+        const C = core();
+        const base = C.synthesizeReserveHealth(info, porMetaOverride || (info && info.por_root), vaultStatus);
+        const proofsOk = Boolean(porCheck && porCheck.ok);
+        const equivocation = Boolean(porCheck && porCheck.equivocation);
+        const urlOk = Boolean(!urlBind || urlBind.ok);
+        const confirmedDeficit = Boolean(base.confirmedDeficit || (info && info.proof_of_reserves_solvent === false));
+        const explorerOfflineOnly = Boolean(proofsOk && !confirmedDeficit && base.explorerOfflineOnly);
+        const reserveHealthy = Boolean(urlOk && proofsOk && base.reserveHealthy && !explorerOfflineOnly && !confirmedDeficit);
 
-    function synthesizeReserveHealth({ info, urlBind, porCheck, seqCheck, vaultStatus }) {
-        const proofsOk = Boolean(porCheck && porCheck.ok && seqCheck && seqCheck.ok);
-        const equivocation = Boolean((porCheck && porCheck.equivocation) || (seqCheck && seqCheck.equivocation));
-        const stationSelfDeficit = Boolean(info && info.proof_of_reserves_solvent === false);
-        const l1Deficit = Boolean(vaultStatus && vaultStatus.reachable && !vaultStatus.coversLiabilities && !vaultStatus.confirmingCovers);
-        const confirmedDeficit = stationSelfDeficit || l1Deficit;
-        const confirmingOnly = Boolean(proofsOk && !confirmedDeficit && vaultStatus && vaultStatus.reachable && vaultStatus.confirmingCovers);
-        const explorerOfflineOnly = Boolean(proofsOk && !confirmedDeficit && vaultStatus && !vaultStatus.reachable);
-        const reserveHealthy = Boolean(urlBind && urlBind.ok && proofsOk && !confirmedDeficit && vaultStatus && vaultStatus.reachable && vaultStatus.coversLiabilities);
-
-        let reason = "1-for-1 Bitcoin Vault Reserve Proof Verified";
+        let reason = base.reason || "1-for-1 Bitcoin Timechain Vault Verified";
         if (urlBind && !urlBind.ok) reason = urlBind.reason;
-        else if (porCheck && !porCheck.ok) reason = porCheck.reason;
-        else if (seqCheck && !seqCheck.ok) reason = seqCheck.reason;
-        else if (confirmedDeficit) reason = (vaultStatus && vaultStatus.reachable) ? vaultStatus.reason : String((info && info.status_note) || "Station Vault reserve deficit detected.");
-        else if (confirmingOnly) reason = vaultStatus.reason;
-        else if (explorerOfflineOnly) reason = `Signed Station reserve proof verified (${vaultStatus.reason})`;
+        else if (!proofsOk) reason = (porCheck && porCheck.reason) || "Station reserve proof check failed.";
+        else if (confirmedDeficit) reason = (vaultStatus && vaultStatus.reachable) ? vaultStatus.reason : (base.reason || "Station Vault reserve deficit detected.");
 
         return {
             proofsOk,
             equivocation,
             confirmedDeficit,
-            confirmingOnly,
             explorerOfflineOnly,
             reserveHealthy,
             reason
@@ -1054,32 +809,25 @@
 
         const urlBind = C.inspectStationUrlBinding(normUrl, info.public_url);
         const bindUrlForSig = urlBind.bindUrl || String(info.public_url || "").trim();
-        const rootProof = await C.verifyPorRootEnvelope(
+        const rootProof = await verifyRootEnvelopeDetailed(
             info.por_root,
             info.station_pubkey_hex,
             info.vault_address,
-            bindUrlForSig
+            bindUrlForSig,
+            requestStartedAtMs
         );
-        const seqCheck = checkStationPorSeq(info, urlBind, null, requestStartedAtMs, 0);
         const reqLiab = rootProof.ok
             ? rootProof.totalLiabilitiesNah
             : (C.parseNonNegBigInt(info.pocket_liabilities_nahs, C.MAX_NAH_SUPPLY) ?? 0n);
         const vaultStatus = await getCachedOrFreshVaultL1Status(
             info.vault_address,
             reqLiab,
-            Number(info.synced_tip || 0),
+            info,
             forceVaultRefresh,
             false
         );
-        const health = synthesizeReserveHealth({
-            info,
-            urlBind,
-            porCheck: rootProof,
-            seqCheck,
-            vaultStatus
-        });
-
-        return { info, urlBind, rootProof, vaultStatus, seqCheck, health };
+        const health = buildCombinedReserveHealth(info, urlBind, rootProof, vaultStatus, info.por_root);
+        return { info, urlBind, rootProof, vaultStatus, health };
     }
 
     async function verifyPosStateProof({
@@ -1093,19 +841,13 @@
         const C = core();
         const bindUrl = (urlBind && urlBind.bindUrl) || String((stationInfo && stationInfo.public_url) || "").trim();
         const porProof = stateSnap && stateSnap.por_proof;
-        const leafCheck = await C.verifyPorMerkleSumProof(
+        const leafCheck = await verifyLeafProofDetailed(
             porProof,
             coldAddress,
             stationInfo.station_pubkey_hex,
             stationInfo.vault_address,
             0n,
-            bindUrl
-        );
-        const seqCheck = checkStationPorSeq(
-            stationInfo,
-            urlBind,
-            porProof && porProof.por_seq,
-            requestStartedAtMs,
+            bindUrl,
             requestStartedAtMs
         );
         const reqLiab = leafCheck.ok
@@ -1114,18 +856,17 @@
         const vaultStatus = await getCachedOrFreshVaultL1Status(
             stationInfo.vault_address,
             reqLiab,
-            Number(stationInfo.synced_tip || 0),
+            stationInfo,
             false,
             Boolean(nonBlockingVaultRefresh)
         );
-        const health = synthesizeReserveHealth({
-            info: stationInfo,
-            urlBind,
-            porCheck: leafCheck,
-            seqCheck,
-            vaultStatus
-        });
-        const allowCounterTap = Boolean(urlBind && urlBind.ok && health.proofsOk && !health.confirmedDeficit);
+        const health = buildCombinedReserveHealth(stationInfo, urlBind, leafCheck, vaultStatus, porProof);
+        const allowCounterTap = Boolean(
+            (!urlBind || urlBind.ok) &&
+            health.proofsOk &&
+            !health.confirmedDeficit &&
+            stationInfo.indexer_synced !== false
+        );
         return { health, allowCounterTap, reason: health.reason };
     }
 
@@ -1195,20 +936,15 @@
         const reserveHealthy = Boolean(h.reserveHealthy && leafOk && syncedOk);
 
         const allowSend = Boolean(proofsOk && !h.confirmedDeficit && syncedOk);
-        const allowDeposit = Boolean(
-            proofsOk &&
-            !h.confirmedDeficit &&
-            !h.explorerOfflineOnly &&
-            syncedOk
-        );
-        // Never lock the user's Bitcoin timechain exit door if URL binding is genuine
+        const allowDeposit = Boolean(proofsOk && !h.confirmedDeficit && !h.explorerOfflineOnly && syncedOk);
+        // Never lock the user's Bitcoin timechain exit door when URL binding is genuine
         const allowWithdraw = true;
 
         let reason = h.reason || "";
         if (!leafOk && walletProofStatus && walletProofStatus.reason) {
             reason = walletProofStatus.reason;
         } else if (!syncedOk) {
-            reason = String(pocketStationInfo.status_note || "Station is catching up with the latest Bitcoin block — retry in a few seconds.");
+            reason = String(pocketStationInfo.status_note || "Station is catching up with the latest Bitcoin timechain block — retry in a few seconds.");
         }
 
         return {
@@ -1248,22 +984,23 @@
 
         if (vEl) vEl.textContent = vaultBig.toLocaleString("en-US");
         if (oEl) oEl.textContent = owedBig.toLocaleString("en-US");
-        if (fEl) fEl.textContent = ppm <= 0 ? "0 (FREE)" : `${ppm} ppm`;
+        if (fEl) fEl.textContent = formatFeeRatePlain(ppm);
 
         if (!subEl) return;
         const h = pocketStationHealth || {};
-        const syncModeLbl = pocketStationInfo.sync_mode === "SOVEREIGN_NODE" ? "Sovereign Node" : "Cloud Explorer";
         const fixBtn = buildSafeBoundSwitchBtn(activePocketStationUrl, pocketUrlBinding, "data-switch-station", "SWITCH TO BOUND STATION URL");
 
         if (pocketUrlBinding && !pocketUrlBinding.ok) {
-            subEl.innerHTML = `<span style="color:#be123c; font-weight:800;">🛡️ URL Mismatch:</span> ${esc(pocketUrlBinding.reason)}${fixBtn}`;
+            subEl.innerHTML = `<span style="color:#be123c; font-weight:700;">🛡️ URL Mismatch:</span> ${esc(pocketUrlBinding.reason)}${fixBtn}`;
         } else if (!h.proofsOk || h.confirmedDeficit) {
-            subEl.innerHTML = `<span style="color:#be123c; font-weight:800;">🚨 Reserve Alert:</span> ${esc(h.reason)}`;
-        } else if (h.confirmingOnly || h.explorerOfflineOnly) {
-            subEl.innerHTML = `<span style="color:#b45309; font-weight:700;">⏳ ${esc(h.reason)}</span> • ${esc(syncModeLbl)}`;
+            subEl.innerHTML = `<span style="color:#be123c; font-weight:700;">🚨 Reserve Alert:</span> ${esc(h.reason)}`;
+        } else if (pocketStationInfo.indexer_synced === false) {
+            subEl.innerHTML = `<span style="color:#b45309; font-weight:700;">⏳ ${esc(pocketStationInfo.status_note || "Station syncing with latest Bitcoin timechain block...")}</span>`;
+        } else if (h.explorerOfflineOnly) {
+            subEl.innerHTML = `<span style="color:#b45309; font-weight:700;">⏳ ${esc(h.reason)}</span>`;
         } else {
             const privTag = (pocketUrlBinding && pocketUrlBinding.privateUnbound) ? " • Unbound URL" : "";
-            subEl.innerHTML = `<span style="color:#059669; font-weight:800;">✓ 1-for-1 Bitcoin Vault Verified</span> • ${esc(syncModeLbl)}${esc(privTag)}`;
+            subEl.innerHTML = `<span style="color:#059669; font-weight:700;">✓ 1-for-1 Bitcoin Timechain Vault Verified</span>${esc(privTag)}`;
         }
     }
 
@@ -1275,68 +1012,98 @@
         try {
             normUrl = C.coerceStationInputUrl(rawUrl || (inp && inp.value) || activePocketStationUrl, true);
         } catch (err) {
-            if (subEl) subEl.innerHTML = `<span style="color:#be123c; font-weight:700;">⚠️ ${esc(err.message)}</span>`;
+            if (inp && pocketStationInfo) inp.value = activePocketStationUrl;
+            if (!pocketStationInfo && subEl) {
+                subEl.innerHTML = `<span style="color:#be123c; font-weight:700;">⚠️ ${esc(err.message)}</span>`;
+            }
             if (isManualSwitch) showPocketNotice("⚠️ " + esc(err.message), true);
             return false;
         }
 
+        // Reuse in-flight boot handshake when user unlocks password immediately on arrival
+        if (inFlightConnect && inFlightConnect.url === normUrl && !isManualSwitch) {
+            return await inFlightConnect.promise;
+        }
+
         const mySeq = ++pocketConnectSeq;
         const reqStartMs = Date.now();
-        const stationChanged = (normUrl !== activePocketStationUrl);
+        const prevUrl = activePocketStationUrl;
+        const hadExistingStation = Boolean(pocketStationInfo);
+        const stationChanged = normUrl !== prevUrl;
 
-        if (stationChanged) {
-            window.dispatchEvent(new CustomEvent(EVT_TEARDOWN_DRAWERS));
-            walletStateSnap = null;
-            walletProofStatus = null;
-            lastPocketSyncAt = 0;
-            expiredPrepSyncTriggeredForWid = "";
+        if (!hadExistingStation) {
+            activePocketStationUrl = normUrl;
+            if (inp) inp.value = normUrl;
+            renderSavedShopsBar();
+        }
+        if (subEl) {
+            subEl.textContent = `Connecting to ${formatShopChipLabel(normUrl)} & verifying 1-for-1 Bitcoin timechain Vault proof...`;
         }
 
-        activePocketStationUrl = normUrl;
-        if (inp) inp.value = normUrl;
-        renderSavedShopsBar();
-        if (subEl) subEl.textContent = `Connecting to ${formatShopChipLabel(normUrl)} & verifying 1-for-1 Bitcoin Vault proof...`;
+        const taskPromise = (async () => {
+            try {
+                const bundle = await withButtonBusy(
+                    isBootAuto ? null : "btn-pocket-connect",
+                    "VERIFYING...",
+                    () => fetchAndVerifyStationBundle(normUrl, isManualSwitch, reqStartMs),
+                    "SWITCH STATION"
+                );
+                if (!bundle || mySeq !== pocketConnectSeq) return false;
 
-        try {
-            const bundle = await withButtonBusy(
-                isBootAuto ? null : "btn-pocket-connect",
-                "VERIFYING...",
-                () => fetchAndVerifyStationBundle(normUrl, isManualSwitch, reqStartMs),
-                "SWITCH STATION"
-            );
-            if (!bundle || mySeq !== pocketConnectSeq) return false;
-
-            pocketStationInfo = bundle.info;
-            pocketUrlBinding = bundle.urlBind;
-            pocketStationHealth = { ...bundle.health, vaultL1: bundle.vaultStatus };
-
-            if (bundle.urlBind.ok && bundle.health.proofsOk) {
-                if (canPersistPrivatePrefs()) writeStorageStr(POCKET_STATION_KEY, normUrl);
-                rememberVerifiedShop(normUrl);
-            }
-            renderStationTelemetryUi();
-            if (isManualSwitch) hidePocketNotice();
-
-            if (unlockedAccount && C.isSessionUnlocked()) {
-                if (stationChanged || isManualSwitch || !walletStateSnap || lastPocketSyncAt < reqStartMs) {
-                    await refreshPocketState(isManualSwitch);
+                if (stationChanged) {
+                    window.dispatchEvent(new CustomEvent(EVT_TEARDOWN_DRAWERS));
+                    walletStateSnap = null;
+                    walletProofStatus = null;
+                    lastPocketSyncAt = 0;
+                    expiredPrepSyncTriggeredForWid = "";
                 }
-                refreshZapBoard(false).catch(() => {});
+
+                activePocketStationUrl = normUrl;
+                if (inp) inp.value = normUrl;
+                pocketStationInfo = bundle.info;
+                pocketUrlBinding = bundle.urlBind;
+                pocketStationHealth = { ...bundle.health, vaultL1: bundle.vaultStatus };
+                lastStationInfoVerifiedAt = Date.now();
+
+                if (bundle.urlBind.ok && bundle.health.proofsOk) {
+                    if (canPersistPrivatePrefs()) writeStorageStr(POCKET_STATION_KEY, normUrl);
+                    rememberVerifiedShop(normUrl);
+                } else {
+                    renderSavedShopsBar();
+                }
+                renderStationTelemetryUi();
+                if (isManualSwitch) hidePocketNotice();
+
+                if (unlockedAccount && C.isSessionUnlocked()) {
+                    if (stationChanged || isManualSwitch || !walletStateSnap || lastPocketSyncAt < reqStartMs) {
+                        await refreshPocketState(isManualSwitch);
+                    }
+                    refreshZapBoard(false).catch(() => {});
+                }
+                return true;
+            } catch (err) {
+                if (mySeq !== pocketConnectSeq) return false;
+                const errTxt = (err && err.message) || "Could not connect to Station";
+                if (hadExistingStation && stationChanged) {
+                    if (inp) inp.value = prevUrl;
+                    renderSavedShopsBar();
+                    renderStationTelemetryUi();
+                    showPocketNotice(`❌ Could not switch to <strong>${esc(formatShopChipLabel(normUrl))}</strong> (${esc(errTxt)}) — stayed connected to <strong>${esc(formatShopChipLabel(prevUrl))}</strong>.`, true);
+                } else {
+                    renderStationTelemetryUi();
+                    if (subEl) subEl.innerHTML = `<span style="color:#be123c; font-weight:700;">❌ ${esc(errTxt)}</span>`;
+                    if (isManualSwitch) showPocketNotice("❌ " + esc(errTxt), true);
+                }
+                return false;
+            } finally {
+                if (inFlightConnect && inFlightConnect.seq === mySeq) {
+                    inFlightConnect = null;
+                }
             }
-            return true;
-        } catch (err) {
-            if (mySeq !== pocketConnectSeq) return false;
-            if (stationChanged) {
-                pocketStationInfo = null;
-                pocketUrlBinding = null;
-                pocketStationHealth = null;
-            }
-            renderStationTelemetryUi();
-            const errTxt = (err && err.message) || "Could not connect to Station";
-            if (subEl) subEl.innerHTML = `<span style="color:#be123c; font-weight:700;">❌ ${esc(errTxt)}</span>`;
-            if (isManualSwitch) showPocketNotice("❌ " + esc(errTxt), true);
-            return false;
-        }
+        })();
+
+        inFlightConnect = { seq: mySeq, url: normUrl, promise: taskPromise };
+        return await taskPromise;
     }
 
     async function ensurePocketStationReady(actionMode = "send") {
@@ -1355,7 +1122,7 @@
         return true;
     }
 
-    // --- 6. ZERO-KEYBOARD IMPORT PAD (WITH 15M IDLE / 3M BACKGROUND RAM GUARD) & UNLOCK ---
+    // --- 5. ZERO-KEYBOARD IMPORT PAD (15M IDLE / 3M BACKGROUND RAM GUARD) & UNLOCK ---
     function stopImportIdleTimer() {
         if (importIdleTimer) {
             clearTimeout(importIdleTimer);
@@ -1470,7 +1237,7 @@
             "pocket-vault-panel"
         ].forEach((id) => {
             const el = byId(id);
-            if (el) el.style.display = (id === screenId) ? "block" : "none";
+            if (el) el.style.display = id === screenId ? "block" : "none";
         });
     }
 
@@ -1643,7 +1410,7 @@
             return;
         }
         if (importWords.length >= 24) {
-            strip.innerHTML = `<span style="color:#059669; font-size:11px; font-weight:800;">✓ 24 words selected — create your Pocket password below.</span>`;
+            strip.innerHTML = `<span style="color:#059669; font-size:11px; font-weight:700;">✓ 24 words selected — create your Pocket password below.</span>`;
             return;
         }
         if (!currentTouchPrefix) {
@@ -1657,7 +1424,7 @@
         }
         strip.innerHTML = "";
         const lbl = document.createElement("span");
-        lbl.style.cssText = "font-family:var(--font-mono); font-size:10.5px; font-weight:800; color:#0b4594; margin-right:3px;";
+        lbl.style.cssText = "font-family:var(--font-mono); font-size:10.5px; font-weight:700; color:#0b4594; margin-right:3px;";
         lbl.textContent = `"${currentTouchPrefix.toUpperCase()}":`;
         strip.appendChild(lbl);
 
@@ -1724,6 +1491,19 @@
                 : ` <span style="color:#be123c;">• ⏳ Confirm password does not match yet</span>`)
             : "";
         meterEl.innerHTML = `<span style="color:${ev.color};">${esc(ev.label)}:</span> <span style="color:#475569;">${esc(ev.hint)}</span>${matchHtml}`;
+    }
+
+    function wipeAllPocketLocalData() {
+        const C = core();
+        C.wipeStoredVaultAndSession();
+        C.clearSessionOutpointsSpent();
+        writeStorageStr(SAVED_PEERS_KEY, "");
+        writeStorageStr(SAVED_SHOPS_KEY, "");
+        writeStorageStr(POCKET_STATION_KEY, "");
+        savedZapPeers = [];
+        savedShops = [DEFAULT_STATION_URL];
+        renderSavedShopsBar();
+        renderZapCircleList();
     }
 
     async function activateUnlockedPocketSession(account, statelessMode, storageBlockedNotice = false) {
@@ -1818,6 +1598,7 @@
             } catch (err) {
                 if (pwdEl) pwdEl.value = "";
                 if (err && err.vaultWiped) {
+                    wipeAllPocketLocalData();
                     showPocketEntryOrUnlockScreen();
                 } else if (pwdEl) {
                     pwdEl.focus();
@@ -1851,12 +1632,12 @@
     }
 
     function wipePocketPrompt() {
-        if (!confirm("Remove this saved daily Pocket from your browser? Make sure you have your 12 paper backup words saved first.")) {
+        if (!confirm("Remove this saved daily Pocket (and saved Zap Circle peers) from your browser? Make sure you have your 12 paper backup words saved first.")) {
             return;
         }
         pocketRefreshSeq++;
         window.dispatchEvent(new CustomEvent(EVT_TEARDOWN_DRAWERS));
-        core().wipeStoredVaultAndSession();
+        wipeAllPocketLocalData();
         unlockedAccount = null;
         isStatelessSession = false;
         walletStateSnap = null;
@@ -1867,7 +1648,7 @@
         hidePocketNotice();
     }
 
-    // --- 7. POCKET STATE SYNC, POR LEAF VERIFICATION, COOLDOWNS & RECEIPTS ---
+    // --- 6. POCKET STATE SYNC, DUAL POR LEAF/ROOT CHECK, COOLDOWNS & RECEIPTS ---
     function getUnlockedAccount() {
         return unlockedAccount;
     }
@@ -1928,7 +1709,7 @@
             };
         }
         const remBig = curBalBig - totalDebitBig;
-        const floorOk = (remBig === 0n || remBig >= minFloorBig);
+        const floorOk = remBig === 0n || remBig >= minFloorBig;
         const floorWarnHtml = floorOk
             ? ""
             : `<div style="color:#be123c; margin-top:4px;">⚠️ Remaining Pocket balance (${C.formatNahInt(remBig)}) cannot sit between 1 and ${C.formatNahInt(minFloorBig - 1n)} — keep at least <strong>${C.formatNahInt(minFloorBig)}</strong> or sweep your full balance.</div>`;
@@ -1952,7 +1733,7 @@
         const pendWds = (walletStateSnap && Array.isArray(walletStateSnap.pending_withdrawals))
             ? walletStateSnap.pending_withdrawals
             : [];
-        const prepRaw = pendWds.find(w => w && w.status === "PREPARED") || null;
+        const prepRaw = pendWds.find((w) => w && w.status === "PREPARED") || null;
         let prepExpiresInSec = 0;
         if (prepRaw) {
             const baseRem = Math.max(0, Math.floor(Number(prepRaw.expires_in_seconds || 0)));
@@ -1961,9 +1742,9 @@
         const hasPreparedLock = Boolean(prepRaw && prepExpiresInSec > 0);
         const prepExpiredNeedsSync = Boolean(prepRaw && prepExpiresInSec === 0);
 
-        const broadcastingWithdrawal = pendWds.find(w => w && w.status === "BROADCASTING") || null;
+        const broadcastingWithdrawal = pendWds.find((w) => w && w.status === "BROADCASTING") || null;
         const inflightWithdrawal = pendWds.find(
-            w => w && (w.status === "BROADCASTING" || (w.status === "COMPLETED" && !w.is_sponsored))
+            (w) => w && (w.status === "BROADCASTING" || (w.status === "COMPLETED" && !w.is_sponsored))
         ) || null;
 
         return {
@@ -2025,12 +1806,131 @@
         return ok;
     }
 
+    async function isUnverifiedOpenRunestoneCoin(coin) {
+        const C = core();
+        if (!coin || !coin.txid) return false;
+        try {
+            const rawHex = await requestStationJson(`${C.MEMPOOL_API_BASE}/tx/${coin.txid}/hex`, {}, 8000);
+            if (typeof rawHex !== "string" || !rawHex) return false;
+            const parsed = C.parseRawBitcoinTx(rawHex);
+            const rsOpen = C.allocateRunestoneNahOutputs(parsed.outputs, null);
+            return rsOpen.openVouts.has(Number(coin.vout));
+        } catch (e) {
+            return false;
+        }
+    }
+
     async function fetchPocketL1Coins(forceTipRefresh = false) {
+        const C = core();
         if (!unlockedAccount) throw new Error("Unlock your Pocket first.");
-        return await core().fetchCrossVerifiedL1Coins(unlockedAccount.address, activePocketStationUrl, {
-            forceTipRefresh,
-            stationSyncMode: (pocketStationInfo && pocketStationInfo.sync_mode) || ""
-        });
+        const myAddr = unlockedAccount.address;
+
+        if (forceTipRefresh) {
+            await C.fetchMempoolTipHeight(true).catch(() => 0);
+        }
+
+        // Step 1: Query 2-source explorers without hitting /station/v1/coins first
+        const base = await C.fetchCrossVerifiedL1Coins(myAddr, "", [], false);
+        const rawNah = base.nahCoins || [];
+        const rawFee = base.btcFeeCoins || [];
+
+        // Zero-UTXO fast path: skip /station/v1/coins completely so empty wallets never trigger scantxoutset
+        if (rawNah.length === 0 && rawFee.length === 0) {
+            return {
+                synced_tip: base.tipHeight,
+                nah_coins: [],
+                deposit_btc_fee_coins: [],
+                btc_fee_coins: [],
+                confirming_coins: base.confirmingCoins || [],
+                incoming_confirming_nah: base.incomingConfirmingNah || 0n,
+                locked_nah_coins_count: 0,
+                locked_nah_total: 0n,
+                locked_btc_fee_coins_count: 0,
+                locked_btc_fee_sats: 0n,
+                cloud_unverified_fee_coins_count: 0,
+                cloud_unverified_fee_sats: 0n
+            };
+        }
+
+        let availNah = rawNah;
+        let availWithdrawFee = rawFee;
+        let availDepositFee = rawFee;
+        let lockedNahCnt = 0;
+        let lockedNahTot = 0n;
+        let lockedFeeCnt = 0;
+        let lockedFeeSats = 0n;
+        let cloudUnverifiedCnt = 0;
+        let cloudUnverifiedSats = 0n;
+
+        // Step 2: Always pass non-empty ?sat_hints= (>= 1,000-sat fee coins first, then nah coins)
+        if (activePocketStationUrl) {
+            const orderedHints = [];
+            const seenHints = new Set();
+            const pushHint = (op) => {
+                if (op && !seenHints.has(op) && orderedHints.length < 32) {
+                    seenHints.add(op);
+                    orderedHints.push(op);
+                }
+            };
+            rawFee
+                .slice()
+                .sort((a, b) => ((b.vout > 0 ? 1 : 0) - (a.vout > 0 ? 1 : 0)) || C.cmpBigDesc(a.sats, b.sats))
+                .forEach((c) => pushHint(c.outpoint));
+            rawNah.forEach((c) => pushHint(c.outpoint));
+
+            const stCoins = await fetchStationJson(
+                activePocketStationUrl,
+                `/station/v1/coins/${encodeURIComponent(myAddr)}?sat_hints=${encodeURIComponent(orderedHints.join(","))}`,
+                10000
+            ).catch(() => null);
+
+            if (stCoins && typeof stCoins === "object") {
+                const stNahSet = new Set((stCoins.nah_coins || []).map((c) => String(c && c.outpoint || "").toLowerCase()));
+                const stFeeSet = new Set((stCoins.btc_fee_coins || []).map((c) => String(c && c.outpoint || "").toLowerCase()));
+                const isCloudMode = String((pocketStationInfo && pocketStationInfo.sync_mode) || "").toUpperCase() === "CLOUD_EXPLORER";
+
+                availNah = [];
+                for (const nc of rawNah) {
+                    if (stNahSet.has(nc.outpoint)) {
+                        availNah.push(nc);
+                    } else {
+                        lockedNahCnt++;
+                        lockedNahTot += nc.nah;
+                    }
+                }
+
+                availWithdrawFee = [];
+                const lockedFeeOps = new Set();
+                for (const fc of rawFee) {
+                    if (stFeeSet.has(fc.outpoint) || (!isCloudMode && !seenHints.has(fc.outpoint))) {
+                        availWithdrawFee.push(fc);
+                    } else if (isCloudMode && (await isUnverifiedOpenRunestoneCoin(fc))) {
+                        cloudUnverifiedCnt++;
+                        cloudUnverifiedSats += fc.sats;
+                    } else {
+                        lockedFeeOps.add(fc.outpoint);
+                        lockedFeeCnt++;
+                        lockedFeeSats += fc.sats;
+                    }
+                }
+                availDepositFee = rawFee.filter((fc) => !lockedFeeOps.has(fc.outpoint));
+            }
+        }
+
+        return {
+            synced_tip: base.tipHeight,
+            nah_coins: availNah,
+            deposit_btc_fee_coins: availDepositFee,
+            btc_fee_coins: availWithdrawFee,
+            confirming_coins: base.confirmingCoins || [],
+            incoming_confirming_nah: base.incomingConfirmingNah || 0n,
+            locked_nah_coins_count: lockedNahCnt,
+            locked_nah_total: lockedNahTot,
+            locked_btc_fee_coins_count: lockedFeeCnt,
+            locked_btc_fee_sats: lockedFeeSats,
+            cloud_unverified_fee_coins_count: cloudUnverifiedCnt,
+            cloud_unverified_fee_sats: cloudUnverifiedSats
+        };
     }
 
     async function refreshPocketState(isManual = false) {
@@ -2050,44 +1950,78 @@
         const myStUrl = activePocketStationUrl;
         const mySeq = ++pocketRefreshSeq;
         const reqStartMs = Date.now();
+        const shouldRefreshInfo = Boolean(isManual || (reqStartMs - lastStationInfoVerifiedAt) >= INFO_POR_REFRESH_TTL_MS);
 
         try {
             const [stSnap, freshInfo] = await Promise.all([
                 fetchStationJson(myStUrl, `/station/v1/state/${encodeURIComponent(myAddr)}`, 10000),
-                isManual ? fetchStationJson(myStUrl, "/station/v1/info", 10000).catch(() => null) : Promise.resolve(null)
+                shouldRefreshInfo ? fetchStationJson(myStUrl, "/station/v1/info", 10000).catch(() => null) : Promise.resolve(null)
             ]);
             if (mySeq !== pocketRefreshSeq || !isUnlockedFor(myAddr) || myStUrl !== activePocketStationUrl) {
                 return false;
             }
-            if (freshInfo && typeof freshInfo === "object" && freshInfo.vault_address) {
+
+            let infoRootCheck = null;
+            if (freshInfo && typeof freshInfo === "object" && freshInfo.vault_address && freshInfo.station_pubkey_hex) {
+                const prevPk = String(pocketStationInfo.station_pubkey_hex || "").toLowerCase();
+                const prevVault = String(pocketStationInfo.vault_address || "").toLowerCase();
+                const nextPk = String(freshInfo.station_pubkey_hex || "").toLowerCase();
+                const nextVault = String(freshInfo.vault_address || "").toLowerCase();
+
+                if ((prevPk && nextPk !== prevPk) || (prevVault && nextVault !== prevVault)) {
+                    walletProofStatus = {
+                        ok: false,
+                        equivocation: true,
+                        reason: "Station changed its signing public key or Bitcoin Vault address mid-session."
+                    };
+                    pocketStationHealth = {
+                        proofsOk: false,
+                        equivocation: true,
+                        confirmedDeficit: false,
+                        explorerOfflineOnly: false,
+                        reserveHealthy: false,
+                        reason: walletProofStatus.reason
+                    };
+                    renderStationTelemetryUi();
+                    await renderPocketDashboardUi();
+                    showPocketNotice(`🚨 <strong>Security Alert:</strong> ${esc(walletProofStatus.reason)}`, true);
+                    return false;
+                }
+
+                const freshBind = C.inspectStationUrlBinding(myStUrl, freshInfo.public_url);
+                const freshBindUrl = freshBind.bindUrl || String(freshInfo.public_url || "").trim();
+                infoRootCheck = await verifyRootEnvelopeDetailed(
+                    freshInfo.por_root,
+                    freshInfo.station_pubkey_hex,
+                    freshInfo.vault_address,
+                    freshBindUrl,
+                    reqStartMs
+                );
                 pocketStationInfo = freshInfo;
-                pocketUrlBinding = C.inspectStationUrlBinding(myStUrl, freshInfo.public_url);
+                pocketUrlBinding = freshBind;
+                lastStationInfoVerifiedAt = Date.now();
             }
 
             const bindUrl = (pocketUrlBinding && pocketUrlBinding.bindUrl) || String(pocketStationInfo.public_url || "").trim();
             const expBalBig = getPocketBalanceBig(stSnap);
-            const leafProof = await C.verifyPorMerkleSumProof(
+            const leafProof = await verifyLeafProofDetailed(
                 stSnap && stSnap.por_proof,
                 myAddr,
                 pocketStationInfo.station_pubkey_hex,
                 pocketStationInfo.vault_address,
                 expBalBig,
-                bindUrl
-            );
-            const seqCheck = checkStationPorSeq(
-                pocketStationInfo,
-                pocketUrlBinding,
-                stSnap && stSnap.por_proof && stSnap.por_proof.por_seq,
-                reqStartMs,
+                bindUrl,
                 reqStartMs
             );
+
+            const combinedProof = (infoRootCheck && !infoRootCheck.ok) ? infoRootCheck : leafProof;
             const reqLiab = leafProof.ok
                 ? leafProof.totalLiabilitiesNah
                 : (C.parseNonNegBigInt(pocketStationInfo.pocket_liabilities_nahs, C.MAX_NAH_SUPPLY) ?? expBalBig);
             const vaultL1 = await getCachedOrFreshVaultL1Status(
                 pocketStationInfo.vault_address,
                 reqLiab,
-                Number(pocketStationInfo.synced_tip || 0),
+                pocketStationInfo,
                 Boolean(isManual),
                 !isManual
             );
@@ -2096,16 +2030,16 @@
             }
 
             walletStateSnap = stSnap;
-            walletProofStatus = leafProof.ok ? seqCheck : leafProof;
+            walletProofStatus = combinedProof;
             lastPocketSyncAt = Date.now();
             pocketStationHealth = {
-                ...synthesizeReserveHealth({
-                    info: pocketStationInfo,
-                    urlBind: pocketUrlBinding,
-                    porCheck: leafProof,
-                    seqCheck,
-                    vaultStatus: vaultL1
-                }),
+                ...buildCombinedReserveHealth(
+                    pocketStationInfo,
+                    pocketUrlBinding,
+                    combinedProof,
+                    vaultL1,
+                    (stSnap && stSnap.por_proof) || pocketStationInfo.por_root
+                ),
                 vaultL1
             };
 
@@ -2163,9 +2097,12 @@
             } else if (gate.reserveHealthy) {
                 badgeEl.className = "pill-badge pill-green";
                 badgeEl.textContent = "✓ 1-FOR-1 BITCOIN VERIFIED";
+            } else if (pocketStationInfo && pocketStationInfo.indexer_synced === false) {
+                badgeEl.className = "pill-badge pill-amber";
+                badgeEl.textContent = "⏳ STATION SYNCING TIMECHAIN";
             } else {
                 badgeEl.className = "pill-badge pill-amber";
-                badgeEl.textContent = "⏳ PROOF OK • L1 CONFIRMING";
+                badgeEl.textContent = "⏳ PROOF SIGNED • RETRYING TIMECHAIN";
             }
         }
 
@@ -2179,19 +2116,19 @@
             const porSeq = (walletStateSnap && walletStateSnap.por_proof && walletStateSnap.por_proof.por_seq) ||
                 (pocketStationInfo.por_root && pocketStationInfo.por_root.por_seq) || 1;
             const vAddr = pocketStationInfo.vault_address;
-            const l1Line = (vL1 && vL1.reachable)
+            const timechainVaultLine = (vL1 && vL1.reachable)
                 ? `<strong style="color:#00f0ff;">${C.formatNahInt(vL1.confirmedVaultNah)}</strong> confirmed on Bitcoin`
-                : `<strong style="color:#fde68a;">Explorer check pending</strong>`;
+                : `<strong style="color:#fde68a;">Timechain explorer check pending</strong>`;
             porBox.innerHTML = `
-                <div style="color:#fada5e; font-weight:800; margin-bottom:3px;">🛡️ Sparse Merkle-Sum Proof #${esc(porSeq)}</div>
+                <div style="color:#fada5e; font-weight:700; margin-bottom:3px;">🛡️ Sparse Merkle-Sum Proof #${esc(porSeq)}</div>
                 <div>• Your Verified Leaf: <strong style="color:#00f0ff;">${C.formatNahInt(balBig)}</strong></div>
                 <div>• Total Station Owed: <strong>${C.formatNahInt(totLiab)}</strong></div>
-                <div>• Independent L1 Vault: ${l1Line}</div>
+                <div>• Bitcoin Timechain Vault: ${timechainVaultLine}</div>
                 <div style="margin-top:4px; word-break:break-all;">
                     • Vault Address: <a href="https://mempool.space/address/${esc(vAddr)}" target="_blank" rel="noopener noreferrer" style="color:#fada5e; text-decoration:underline;">${shortAddress(vAddr)} ↗</a>
                 </div>
                 <div style="margin-top:3px; color:${gate.severeAlert ? "#fda4af" : "#6ee7b7"}; font-weight:700;">
-                    ${esc(gate.reason || h.reason || "1-for-1 backed on Bitcoin")}
+                    ${esc(gate.reason || h.reason || "1-for-1 backed on the Bitcoin timechain")}
                 </div>
             `;
         }
@@ -2287,18 +2224,29 @@
                 const isDep = rail === "POCKET_DEPOSIT";
                 const isWd = rail === "POCKET_WITHDRAW" || rail === "SPONSORED_WITHDRAW";
                 const isSent = !isDep && String(tx.sender_address || "").toLowerCase() === myAddr;
+                const isIncomingOnChainWd = isWd && !isSent;
 
-                const sign = isSent ? "-" : "+";
-                const color = isSent ? "#be123c" : "#059669";
                 const peerAddr = isSent ? tx.recipient_address : tx.sender_address;
                 const peerHandle = findSavedPeerHandle(peerAddr);
                 const peerDisplay = peerHandle ? `${esc(peerHandle)} (${shortAddress(peerAddr)})` : shortAddress(peerAddr);
 
+                let sign = isSent ? "-" : "+";
+                let color = isSent ? "#be123c" : "#059669";
                 let actionDesc;
-                if (isDep) actionDesc = "📥 L1 Top-Up Credited";
-                else if (isWd) actionDesc = `📤 L1 Payout to ${peerAddr === myAddr ? "Self" : peerDisplay}`;
-                else if (isSent) actionDesc = `⚡ Zapped ${peerDisplay}`;
-                else actionDesc = `⚡ Received from ${peerDisplay}`;
+
+                if (isDep) {
+                    actionDesc = "📥 Bitcoin Timechain Top-Up Credited";
+                } else if (isIncomingOnChainWd) {
+                    sign = "💎 ";
+                    color = "#0b4594";
+                    actionDesc = `⛓️ Bitcoin Timechain Payout from ${peerDisplay} (to your bc1p wallet)`;
+                } else if (isWd) {
+                    actionDesc = `📤 Bitcoin Timechain Payout to ${String(peerAddr || "").toLowerCase() === myAddr ? "Self" : peerDisplay}`;
+                } else if (isSent) {
+                    actionDesc = `⚡ Zapped ${peerDisplay}`;
+                } else {
+                    actionDesc = `⚡ Received from ${peerDisplay}`;
+                }
 
                 const feeBig = C.parseNonNegBigInt(tx.operator_fee_nah ?? 0, C.MAX_NAH_SUPPLY) ?? 0n;
                 const feeNote = (isSent && feeBig > 0n) ? ` • Fee: ${C.formatNahInt(feeBig)}` : "";
@@ -2318,7 +2266,7 @@
         }
     }
 
-    // --- 8. ZAP CIRCLE (SAVED + RECENT PEERS) & ACTIVE STATION POCKETS BOARD ---
+    // --- 7. ZAP CIRCLE (SAVED + RECENT PEERS) & ACTIVE STATION POCKETS BOARD ---
     function loadSavedZapPeersFromStorage() {
         const C = core();
         const raw = readStorageStr(SAVED_PEERS_KEY);
@@ -2330,7 +2278,7 @@
                     for (const p of arr) {
                         if (!p || typeof p !== "object") continue;
                         const addr = String(p.address || "").trim().toLowerCase();
-                        if (!C.isValidP2trAddress(addr) || out.some(x => x.address === addr)) continue;
+                        if (!C.isValidP2trAddress(addr) || out.some((x) => x.address === addr)) continue;
                         out.push({
                             address: addr,
                             handle: C.truncateUtf8Str(p.handle || "", 28),
@@ -2351,7 +2299,7 @@
 
     function findSavedPeer(addr) {
         const clean = String(addr || "").trim().toLowerCase();
-        return savedZapPeers.find(p => p.address === clean) || null;
+        return savedZapPeers.find((p) => p.address === clean) || null;
     }
 
     function findSavedPeerHandle(addr) {
@@ -2370,7 +2318,7 @@
             const peer = s === myAddr ? r : (r === myAddr ? s : "");
             if (!peer || peer === myAddr || peer === coldAddr || !C.isValidP2trAddress(peer)) continue;
             if (C.getForbiddenRecipientReason(peer, pocketStationInfo)) continue;
-            if (!savedZapPeers.some(x => x.address === peer) && savedZapPeers.length < 32) {
+            if (!savedZapPeers.some((x) => x.address === peer) && savedZapPeers.length < 32) {
                 savedZapPeers.push({ address: peer, handle: "", stationUrl: activePocketStationUrl });
                 changed = true;
             }
@@ -2432,7 +2380,7 @@
 
     function removeSavedZapPeer(addr) {
         const clean = String(addr || "").trim().toLowerCase();
-        savedZapPeers = savedZapPeers.filter(p => p.address !== clean);
+        savedZapPeers = savedZapPeers.filter((p) => p.address !== clean);
         saveZapPeersToStorage();
         renderZapCircleList();
     }
@@ -2450,7 +2398,7 @@
         const el = byId("pocket-zap-circle-list");
         if (!el) return;
         const myAddr = unlockedAccount ? unlockedAccount.address : "";
-        const visible = savedZapPeers.filter(p => p.address !== myAddr);
+        const visible = savedZapPeers.filter((p) => p.address !== myAddr);
         if (visible.length === 0) {
             el.textContent = "Peers you zap or save appear here for 1-tap zapping.";
             return;
@@ -2507,7 +2455,8 @@
             const seen = new Set();
 
             for (const tx of txs) {
-                if (!tx || String(tx.recipient_address || "").toLowerCase() !== coldAddr) continue;
+                if (!tx || String(tx.rail || "").trim().toUpperCase() !== "POCKET_TO_POCKET") continue;
+                if (String(tx.recipient_address || "").toLowerCase() !== coldAddr) continue;
                 const sender = String(tx.sender_address || "").toLowerCase();
                 if (!sender || sender === coldAddr || seen.has(sender) || !C.isValidP2trAddress(sender)) continue;
                 if (C.getForbiddenRecipientReason(sender, pocketStationInfo)) continue;
@@ -2528,7 +2477,7 @@
 
             const myAddr = unlockedAccount ? unlockedAccount.address : "";
             el.innerHTML = members.map((m) => {
-                const isMe = (m.address === myAddr);
+                const isMe = m.address === myAddr;
                 const savedName = findSavedPeerHandle(m.address);
                 const label = isMe
                     ? `${savedName ? esc(savedName) + " " : ""}<span style="color:#059669;">(YOU)</span>`
