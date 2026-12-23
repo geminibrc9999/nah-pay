@@ -1,5 +1,5 @@
 // ============================================================================
-// NAH-PAY-POCKET.JS (v4.0): LAYER 2 — STATION POR GATE, IMPORT PAD & POCKET UI
+// NAH-PAY-POCKET.JS (v4.1): LAYER 2 — STATION POR GATE, IMPORT PAD & POCKET UI
 // Design Philosophy: Pure Whole-Number nah • Verify On-Chain • Strict 1-Way DAG
 // Includes: Dual /info + /state Sparse Merkle-Sum PoR Gate, Non-Destructive
 //           Station Switcher, Zero-Keyboard Import Pad (15m/3m RAM Guard) & Hub
@@ -19,6 +19,7 @@
     const MAX_CLOCK_OFFSET_SEC = 300;
     const VAULT_L1_CACHE_TTL_MS = 25000;
     const INFO_POR_REFRESH_TTL_MS = 45000;
+    const MONO_SEQ_ROLLBACK_GRACE_MS = 30000;
     const IMPORT_IDLE_MS = 15 * 60 * 1000;
     const IMPORT_BG_WIPE_MS = 3 * 60 * 1000;
 
@@ -99,8 +100,9 @@
         };
         document.addEventListener("pointerdown", (e) => {
             clearPressed();
-            if (!e.target || typeof e.target.closest !== "function") return;
-            const hit = e.target.closest(PRESS_SEL);
+            const targetEl = (e.target && e.target.nodeType === 1) ? e.target : (e.target && e.target.parentElement);
+            if (!targetEl || typeof targetEl.closest !== "function") return;
+            const hit = targetEl.closest(PRESS_SEL);
             if (hit && !hit.disabled) {
                 pressedEl = hit;
                 hit.classList.add("is-pressed");
@@ -368,12 +370,14 @@
         }
         const amtTxt = dec.amount_nah_big > 0n ? ` for <strong>${C.formatNahInt(dec.amount_nah_big)}</strong>` : "";
         const memoTxt = dec.memo ? ` (<em>${esc(dec.memo)}</em>)` : "";
+        const addrFullHtml = `<div style="font-family:var(--font-mono); font-size:11px; font-weight:700; word-break:break-all; margin-top:3px;">${formatAddressHighlight(dec.recipient_address)}</div>`;
+        const copyAddrBtn = `<button type="button" class="zap-mini-btn" data-copy-text="${esc(dec.recipient_address)}">📋 COPY bc1p ADDRESS</button>`;
         const dismissBtn = `<button type="button" class="zap-mini-btn" data-dismiss-deeplink="1">✕ DISMISS</button>`;
 
         if (isColdRegisterUnlocked()) {
             setNoticeBox(
                 "pocket-status-msg",
-                `❄️ <strong>Cold Register Address Active:</strong> Queued zap link to ${shortAddress(dec.recipient_address)}${amtTxt}${memoTxt} cannot be paid from this Station's own Cold Wallet address — switch to a personal daily Pocket wallet to send.<div style="margin-top:6px;">${dismissBtn}</div>`,
+                `❄️ <strong>Cold Register Address Active:</strong> Queued zap link${amtTxt}${memoTxt} cannot be paid from this Station's own Cold Wallet address — switch to a personal daily Pocket wallet or copy their <span class="inline-code">bc1p</span> address below:${addrFullHtml}<div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:7px;">${copyAddrBtn}${dismissBtn}</div>`,
                 true,
                 scrollIntoView ? "always" : "none"
             );
@@ -383,7 +387,7 @@
         if (unlockedAccount && C.isSessionUnlocked()) {
             setNoticeBox(
                 "pocket-status-msg",
-                `⚡ <strong>Zap Link Ready:</strong> Pay ${shortAddress(dec.recipient_address)}${amtTxt}${memoTxt}.<div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:6px;"><button type="button" class="zap-inline-btn" data-retry-deeplink="1">⚡ OPEN ZAP &amp; SYNC NOW</button>${dismissBtn}</div>`,
+                `⚡ <strong>Zap Link Ready:</strong> Pay${amtTxt}${memoTxt}${addrFullHtml}<div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:7px;"><button type="button" class="zap-inline-btn" data-retry-deeplink="1">⚡ OPEN ZAP &amp; SYNC NOW</button>${copyAddrBtn}${dismissBtn}</div>`,
                 false,
                 scrollIntoView ? "always" : "none"
             );
@@ -392,7 +396,7 @@
 
         setNoticeBox(
             "pocket-status-msg",
-            `⚡ <strong>Zap / Payment Link Detected:</strong> Ready to pay ${shortAddress(dec.recipient_address)}${amtTxt}${memoTxt} — unlock or import your daily Pocket below to continue.<div style="margin-top:6px;">${dismissBtn}</div>`,
+            `⚡ <strong>Zap / Payment Link Detected:</strong> Pay${amtTxt}${memoTxt}${addrFullHtml}<div style="margin-top:4px; font-size:11.5px; color:#334155;">Unlock or import your daily Pocket below for a 0.1s zap, or copy this <span class="inline-code">bc1p</span> address to send <strong>nah</strong> directly on the Bitcoin timechain:</div><div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:7px;">${copyAddrBtn}${dismissBtn}</div>`,
             false,
             scrollIntoView ? "always" : "none"
         );
@@ -537,6 +541,16 @@
         return r === "POCKET_WITHDRAW" || r === "SPONSORED_WITHDRAW" || r === "WITHDRAW" || r === "L1";
     }
 
+    function getNewestVerifiedPorMeta() {
+        const infoRoot = pocketStationInfo && pocketStationInfo.por_root;
+        const stateProof = (walletProofStatus && walletProofStatus.ok && walletStateSnap && walletStateSnap.por_proof)
+            ? walletStateSnap.por_proof
+            : null;
+        const infoSeq = Number((infoRoot && infoRoot.por_seq) || 0);
+        const stateSeq = Number((stateProof && stateProof.por_seq) || 0);
+        return (stateProof && stateSeq >= infoSeq) ? stateProof : infoRoot;
+    }
+
     function updateServerClockOffset(srvUnixSec) {
         const srv = Number(srvUnixSec || 0);
         if (!Number.isFinite(srv) || srv <= 1700000000) return;
@@ -650,7 +664,7 @@
         }
         const key = `${String(stationPubkeyHex || "").toLowerCase()}|${String(vaultAddress || "").toLowerCase()}|${C.normalizeOptionalStationUrl(bindUrl, true)}`;
         const prev = POR_SEQ_MONO_TRACKER.get(key);
-        if (prev && seqNum < prev.maxSeq && reqStartMs > (prev.recordedAtMs + 2000)) {
+        if (prev && seqNum < prev.maxSeq && reqStartMs > (prev.recordedAtMs + MONO_SEQ_ROLLBACK_GRACE_MS)) {
             return {
                 ok: false,
                 equivocation: true,
@@ -736,7 +750,7 @@
         return rootRes;
     }
 
-    async function getCachedOrFreshVaultL1Status(vaultAddress, reqLiabBig, stationInfo = null, forceRefresh = false, nonBlocking = false) {
+    async function getCachedOrFreshVaultL1Status(vaultAddress, reqLiabBig, forceRefresh = false, nonBlocking = false) {
         const C = core();
         const cleanV = String(vaultAddress || "").trim().toLowerCase();
         const now = Date.now();
@@ -744,13 +758,17 @@
 
         const evaluate = (rawL1) => {
             const reachable = !rawL1.explorerOffline;
-            const coversLiabilities = reachable && (rawL1.confirmedVaultNah >= reqLiabBig);
+            const totalBacked = rawL1.totalBackedVaultNah !== undefined
+                ? rawL1.totalBackedVaultNah
+                : (rawL1.confirmedVaultNah ?? 0n);
+            const coversLiabilities = reachable && (totalBacked >= reqLiabBig);
+            const deficitNah = coversLiabilities ? 0n : (reachable ? (reqLiabBig - totalBacked) : 0n);
             const reason = !reachable
                 ? (rawL1.reason || "Bitcoin timechain explorer temporarily unreachable.")
                 : (coversLiabilities
                     ? "2-source Bitcoin timechain Vault nah balance verified."
-                    : `Confirmed Bitcoin timechain Vault (${C.formatNahInt(rawL1.confirmedVaultNah)}) is below Pocket balances (${C.formatNahInt(reqLiabBig)}).`);
-            return { ...rawL1, reachable, coversLiabilities, reason };
+                    : `Verified Bitcoin timechain Vault (${C.formatNahInt(totalBacked)}) is below Pocket balances (${C.formatNahInt(reqLiabBig)}).`);
+            return { ...rawL1, totalBackedVaultNah: totalBacked, reachable, coversLiabilities, deficitNah, reason };
         };
 
         if (!forceRefresh && cached && (now - cached.ts) < VAULT_L1_CACHE_TTL_MS) {
@@ -760,7 +778,7 @@
         if (nonBlocking && cached) {
             if (!cached.refreshInFlight) {
                 cached.refreshInFlight = true;
-                C.verifyIndependentVaultL1Nah(cleanV, reqLiabBig, stationInfo).then((fresh) => {
+                C.verifyIndependentVaultL1Nah(cleanV, reqLiabBig).then((fresh) => {
                     VAULT_L1_CACHE.set(cleanV, { ts: Date.now(), val: fresh, refreshInFlight: false });
                 }).catch(() => {
                     cached.refreshInFlight = false;
@@ -769,7 +787,7 @@
             return evaluate(cached.val);
         }
 
-        const fresh = await C.verifyIndependentVaultL1Nah(cleanV, reqLiabBig, stationInfo);
+        const fresh = await C.verifyIndependentVaultL1Nah(cleanV, reqLiabBig);
         VAULT_L1_CACHE.set(cleanV, { ts: Date.now(), val: fresh, refreshInFlight: false });
         return evaluate(fresh);
     }
@@ -822,7 +840,6 @@
         const vaultStatus = await getCachedOrFreshVaultL1Status(
             info.vault_address,
             reqLiab,
-            info,
             forceVaultRefresh,
             false
         );
@@ -856,7 +873,6 @@
         const vaultStatus = await getCachedOrFreshVaultL1Status(
             stationInfo.vault_address,
             reqLiab,
-            stationInfo,
             false,
             Boolean(nonBlockingVaultRefresh)
         );
@@ -937,7 +953,7 @@
 
         const allowSend = Boolean(proofsOk && !h.confirmedDeficit && syncedOk);
         const allowDeposit = Boolean(proofsOk && !h.confirmedDeficit && !h.explorerOfflineOnly && syncedOk);
-        // Never lock the user's Bitcoin timechain exit door when URL binding is genuine
+        // Keep the user's Bitcoin timechain exit open whenever URL binding is genuine
         const allowWithdraw = true;
 
         let reason = h.reason || "";
@@ -973,11 +989,14 @@
             return;
         }
 
-        const vaultBig = (pocketStationHealth && pocketStationHealth.vaultL1 && pocketStationHealth.vaultL1.reachable)
-            ? pocketStationHealth.vaultL1.confirmedVaultNah
+        const vL1 = pocketStationHealth && pocketStationHealth.vaultL1;
+        const vaultBig = (vL1 && vL1.reachable)
+            ? (vL1.totalBackedVaultNah ?? vL1.confirmedVaultNah ?? 0n)
             : (C.parseNonNegBigInt(pocketStationInfo.vault_nahs, C.MAX_NAH_SUPPLY) ?? 0n);
+
+        const newestPor = getNewestVerifiedPorMeta();
         const owedBig = C.parseNonNegBigInt(
-            (pocketStationInfo.por_root && pocketStationInfo.por_root.por_total_liabilities_nah) ?? pocketStationInfo.pocket_liabilities_nahs,
+            (newestPor && newestPor.por_total_liabilities_nah) ?? pocketStationInfo.pocket_liabilities_nahs,
             C.MAX_NAH_SUPPLY
         ) ?? 0n;
         const ppm = Number((pocketStationInfo.fee_schedule && pocketStationInfo.fee_schedule.send_fee_ppm) ?? 1);
@@ -1020,7 +1039,6 @@
             return false;
         }
 
-        // Reuse in-flight boot handshake when user unlocks password immediately on arrival
         if (inFlightConnect && inFlightConnect.url === normUrl && !isManualSwitch) {
             return await inFlightConnect.promise;
         }
@@ -1065,7 +1083,8 @@
                 pocketStationHealth = { ...bundle.health, vaultL1: bundle.vaultStatus };
                 lastStationInfoVerifiedAt = Date.now();
 
-                if (bundle.urlBind.ok && bundle.health.proofsOk) {
+                // Only persist solvent, URL-bound, proof-verified Stations as default or saved shops
+                if (bundle.urlBind.ok && bundle.health.proofsOk && !bundle.health.confirmedDeficit) {
                     if (canPersistPrivatePrefs()) writeStorageStr(POCKET_STATION_KEY, normUrl);
                     rememberVerifiedShop(normUrl);
                 } else {
@@ -1609,20 +1628,33 @@
     }
 
     function lockPocketSession(isAutoTimeout = false) {
-        if (!isAutoTimeout && unlockedAccount && isStatelessSession) {
+        const wasStateless = Boolean(unlockedAccount && isStatelessSession);
+        if (!isAutoTimeout && wasStateless) {
             if (!confirm("You are in Temporary RAM Session mode. Locking erases this session from memory. Continue?")) {
                 return;
             }
         }
         pocketRefreshSeq++;
         window.dispatchEvent(new CustomEvent(EVT_TEARDOWN_DRAWERS));
-        core().lockSessionRamKey();
+        const C = core();
+        C.lockSessionRamKey();
+        if (wasStateless) {
+            C.clearSessionOutpointsSpent();
+        }
         unlockedAccount = null;
         isStatelessSession = false;
         walletStateSnap = null;
         walletProofStatus = null;
         lastPocketSyncAt = 0;
         expiredPrepSyncTriggeredForWid = "";
+
+        // Purge any RAM-only peers or stations added during a Temporary RAM Session
+        loadSavedShopsFromStorage();
+        loadSavedZapPeersFromStorage();
+        renderSavedShopsBar();
+        renderZapCircleList();
+        renderStationTelemetryUi();
+
         showPocketEntryOrUnlockScreen();
         if (isAutoTimeout) {
             showPocketNotice("🔒 Pocket automatically locked for your safety due to inactivity or screen lock.", false);
@@ -1644,6 +1676,7 @@
         walletProofStatus = null;
         lastPocketSyncAt = 0;
         expiredPrepSyncTriggeredForWid = "";
+        renderStationTelemetryUi();
         showPocketEntryOrUnlockScreen();
         hidePocketNotice();
     }
@@ -1806,35 +1839,24 @@
         return ok;
     }
 
-    async function isUnverifiedOpenRunestoneCoin(coin) {
-        const C = core();
-        if (!coin || !coin.txid) return false;
-        try {
-            const rawHex = await requestStationJson(`${C.MEMPOOL_API_BASE}/tx/${coin.txid}/hex`, {}, 8000);
-            if (typeof rawHex !== "string" || !rawHex) return false;
-            const parsed = C.parseRawBitcoinTx(rawHex);
-            const rsOpen = C.allocateRunestoneNahOutputs(parsed.outputs, null);
-            return rsOpen.openVouts.has(Number(coin.vout));
-        } catch (e) {
-            return false;
-        }
-    }
-
     async function fetchPocketL1Coins(forceTipRefresh = false) {
         const C = core();
         if (!unlockedAccount) throw new Error("Unlock your Pocket first.");
         const myAddr = unlockedAccount.address;
 
         if (forceTipRefresh) {
-            await C.fetchMempoolTipHeight(true).catch(() => 0);
+            await Promise.all([
+                C.fetchMempoolTipHeight(true).catch(() => 0),
+                C.fetchNahIndexerTipHeight(true).catch(() => 0)
+            ]);
         }
 
-        // Step 1: Query 2-source explorers without hitting /station/v1/coins first
-        const base = await C.fetchCrossVerifiedL1Coins(myAddr, "", [], false);
+        // Step 1: Fail-closed 2-source Bitcoin timechain check (nah-core + mempool.space)
+        const base = await C.fetchCrossVerifiedL1Coins(myAddr);
         const rawNah = base.nahCoins || [];
         const rawFee = base.btcFeeCoins || [];
 
-        // Zero-UTXO fast path: skip /station/v1/coins completely so empty wallets never trigger scantxoutset
+        // Zero-UTXO fast path: skip /station/v1/coins so empty wallets never trigger scantxoutset
         if (rawNah.length === 0 && rawFee.length === 0) {
             return {
                 synced_tip: base.tipHeight,
@@ -1848,6 +1870,7 @@
                 locked_btc_fee_coins_count: 0,
                 locked_btc_fee_sats: 0n,
                 cloud_unverified_fee_coins_count: 0,
+                cloud_unverified_fee_coins_sats: 0n,
                 cloud_unverified_fee_sats: 0n
             };
         }
@@ -1862,7 +1885,7 @@
         let cloudUnverifiedCnt = 0;
         let cloudUnverifiedSats = 0n;
 
-        // Step 2: Always pass non-empty ?sat_hints= (>= 1,000-sat fee coins first, then nah coins)
+        // Step 2: Pass non-empty ?sat_hints= (vout > 0 fee coins first, then nah coins)
         if (activePocketStationUrl) {
             const orderedHints = [];
             const seenHints = new Set();
@@ -1885,17 +1908,20 @@
             ).catch(() => null);
 
             if (stCoins && typeof stCoins === "object") {
-                const stNahSet = new Set((stCoins.nah_coins || []).map((c) => String(c && c.outpoint || "").toLowerCase()));
-                const stFeeSet = new Set((stCoins.btc_fee_coins || []).map((c) => String(c && c.outpoint || "").toLowerCase()));
+                const stNahSet = new Set((stCoins.nah_coins || []).map((c) => String((c && c.outpoint) || "").toLowerCase()));
+                const stFeeSet = new Set((stCoins.btc_fee_coins || []).map((c) => String((c && c.outpoint) || "").toLowerCase()));
                 const isCloudMode = String((pocketStationInfo && pocketStationInfo.sync_mode) || "").toUpperCase() === "CLOUD_EXPLORER";
 
-                availNah = [];
-                for (const nc of rawNah) {
-                    if (stNahSet.has(nc.outpoint)) {
-                        availNah.push(nc);
-                    } else {
-                        lockedNahCnt++;
-                        lockedNahTot += nc.nah;
+                // Guard against false deposit lockout on CLOUD_EXPLORER Stations whose Esplora /utxo lacks inline rune fields
+                if (!isCloudMode || stNahSet.size > 0) {
+                    availNah = [];
+                    for (const nc of rawNah) {
+                        if (stNahSet.has(nc.outpoint)) {
+                            availNah.push(nc);
+                        } else {
+                            lockedNahCnt++;
+                            lockedNahTot += nc.nah;
+                        }
                     }
                 }
 
@@ -1904,7 +1930,7 @@
                 for (const fc of rawFee) {
                     if (stFeeSet.has(fc.outpoint) || (!isCloudMode && !seenHints.has(fc.outpoint))) {
                         availWithdrawFee.push(fc);
-                    } else if (isCloudMode && (await isUnverifiedOpenRunestoneCoin(fc))) {
+                    } else if (isCloudMode && (await C.isOpenRunestoneOutpoint(fc.txid, fc.vout))) {
                         cloudUnverifiedCnt++;
                         cloudUnverifiedSats += fc.sats;
                     } else {
@@ -2021,7 +2047,6 @@
             const vaultL1 = await getCachedOrFreshVaultL1Status(
                 pocketStationInfo.vault_address,
                 reqLiab,
-                pocketStationInfo,
                 Boolean(isManual),
                 !isManual
             );
@@ -2107,18 +2132,23 @@
         }
 
         if (porBox && pocketStationInfo) {
+            const newestPor = getNewestVerifiedPorMeta();
             const totLiab = C.parseNonNegBigInt(
-                (walletStateSnap && walletStateSnap.por_proof && walletStateSnap.por_proof.por_total_liabilities_nah) ??
-                (pocketStationInfo.por_root && pocketStationInfo.por_root.por_total_liabilities_nah) ??
-                pocketStationInfo.pocket_liabilities_nahs,
+                (newestPor && newestPor.por_total_liabilities_nah) ?? pocketStationInfo.pocket_liabilities_nahs,
                 C.MAX_NAH_SUPPLY
             ) ?? 0n;
-            const porSeq = (walletStateSnap && walletStateSnap.por_proof && walletStateSnap.por_proof.por_seq) ||
-                (pocketStationInfo.por_root && pocketStationInfo.por_root.por_seq) || 1;
+            const porSeq = (newestPor && newestPor.por_seq) || 1;
             const vAddr = pocketStationInfo.vault_address;
-            const timechainVaultLine = (vL1 && vL1.reachable)
-                ? `<strong style="color:#00f0ff;">${C.formatNahInt(vL1.confirmedVaultNah)}</strong> confirmed on Bitcoin`
-                : `<strong style="color:#fde68a;">Timechain explorer check pending</strong>`;
+
+            let timechainVaultLine = `<strong style="color:#fde68a;">Timechain explorer check pending</strong>`;
+            if (vL1 && vL1.reachable) {
+                const totV = vL1.totalBackedVaultNah ?? vL1.confirmedVaultNah ?? 0n;
+                const memV = vL1.mempoolVaultNah ?? 0n;
+                timechainVaultLine = memV > 0n
+                    ? `<strong style="color:#00f0ff;">${C.formatNahInt(totV)}</strong> verified on Bitcoin (${C.formatNahInt(vL1.confirmedVaultNah)} 3+ conf + ${C.formatNahInt(memV)} Vault change confirming)`
+                    : `<strong style="color:#00f0ff;">${C.formatNahInt(vL1.confirmedVaultNah)}</strong> confirmed on Bitcoin`;
+            }
+
             porBox.innerHTML = `
                 <div style="color:#fada5e; font-weight:700; margin-bottom:3px;">🛡️ Sparse Merkle-Sum Proof #${esc(porSeq)}</div>
                 <div>• Your Verified Leaf: <strong style="color:#00f0ff;">${C.formatNahInt(balBig)}</strong></div>
@@ -2150,7 +2180,6 @@
             }
         }
 
-        // Pending deposits & withdrawals
         if (pendBox) {
             const deps = (walletStateSnap && Array.isArray(walletStateSnap.pending_deposits)) ? walletStateSnap.pending_deposits : [];
             const wds = (walletStateSnap && Array.isArray(walletStateSnap.pending_withdrawals)) ? walletStateSnap.pending_withdrawals : [];
@@ -2208,7 +2237,6 @@
 
         renderZapCircleList();
 
-        // Signed receipts
         if (histEl) {
             const txs = (walletStateSnap && Array.isArray(walletStateSnap.recent_transfers)) ? walletStateSnap.recent_transfers : [];
             if (!txs.length || !pocketStationInfo) {
