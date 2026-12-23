@@ -1,8 +1,8 @@
 // ============================================================================
-// NAH-PAY-POCKET.JS (v4.4): LAYER 2 — STATION POR GATE, IMPORT PAD & POCKET UI
+// NAH-PAY-POCKET.JS (v4.5): LAYER 2 — STATION POR GATE, IMPORT PAD & POCKET UI
 // Design Philosophy: Pure Whole-Number nahs • Verify On-Chain • Strict 1-Way DAG
-// Includes: Dual /info + /state Sparse Merkle-Sum PoR Gate, Non-Destructive
-//           Station Switcher, Zero-Keyboard Import Pad (15m/3m RAM Guard) & Hub
+// Includes: Single-Pass /info + /state Sparse Merkle-Sum PoR Gate, Shared
+//           Station Status Formatter, Touch + Laptop-Key Seed Pad & Zap Hub
 // Load Order: keys (1A) -> core (1B) -> pocket (2) -> drawers (3A) -> app (3B)
 // ============================================================================
 
@@ -21,7 +21,6 @@
     const MAX_CLOCK_OFFSET_SEC = 300;
     const VAULT_TIMECHAIN_CACHE_TTL_MS = 25000;
     const INFO_POR_REFRESH_TTL_MS = 45000;
-    const MONO_SEQ_ROLLBACK_GRACE_MS = 30000;
     const IMPORT_IDLE_MS = 15 * 60 * 1000;
     const IMPORT_BG_WIPE_MS = 3 * 60 * 1000;
 
@@ -68,12 +67,12 @@
     let importDictLoadError = "";
     let importIdleTimer = null;
     let importHiddenAtMs = 0;
+    let importKeyListenerBound = false;
 
     let savedShops = [DEFAULT_STATION_URL];
     let savedZapPeers = [];
 
     const VAULT_TIMECHAIN_CACHE = new Map();
-    const POR_SEQ_MONO_TRACKER = new Map();
 
     // --- 2. SHARED DOM, QR STAGE, STORAGE, CLIPBOARD & FORMATTER PRIMITIVES ---
     function renderQrModeStage({
@@ -101,9 +100,19 @@
             }
         }
         if (uriEl) uriEl.textContent = activePayload;
-        if (copyBtn && !copyBtn.dataset.origLabel) {
-            const desiredLabel = useWeb ? webCopyLabel : rawCopyLabel;
-            if (desiredLabel) copyBtn.textContent = desiredLabel;
+        const desiredLabel = useWeb ? webCopyLabel : rawCopyLabel;
+        if (copyBtn && desiredLabel) {
+            const modeChanged = Boolean(copyBtn.dataset.modeLabel && copyBtn.dataset.modeLabel !== desiredLabel);
+            copyBtn.dataset.modeLabel = desiredLabel;
+            if (modeChanged) {
+                copyBtn.dataset.copySeq = String(Number(copyBtn.dataset.copySeq || 0) + 1);
+                delete copyBtn.dataset.origLabel;
+                copyBtn.textContent = desiredLabel;
+            } else if (copyBtn.dataset.origLabel) {
+                copyBtn.dataset.origLabel = desiredLabel;
+            } else {
+                copyBtn.textContent = desiredLabel;
+            }
         }
         return activePayload;
     }
@@ -178,11 +187,14 @@
         if (!str) return;
         const flash = () => {
             if (!btnEl) return;
+            const seq = String(Number(btnEl.dataset.copySeq || 0) + 1);
+            btnEl.dataset.copySeq = seq;
             const prev = btnEl.dataset.origLabel || btnEl.textContent;
             btnEl.dataset.origLabel = prev;
             btnEl.textContent = copiedLabel;
             setTimeout(() => {
-                if (btnEl.textContent === copiedLabel) btnEl.textContent = prev;
+                if (btnEl.dataset.copySeq !== seq) return;
+                btnEl.textContent = btnEl.dataset.origLabel || prev;
                 delete btnEl.dataset.origLabel;
             }, 2000);
         };
@@ -498,7 +510,7 @@
         }).join("");
     }
 
-    // --- 4. STATION HTTP TRANSPORT, ZAP FLOOR BOUNDS, DUAL POR GATE & SWITCHER ---
+    // --- 4. STATION HTTP TRANSPORT, ZAP FLOOR BOUNDS, SINGLE-PASS POR GATE & SWITCHER ---
     function getActivePocketStationUrl() {
         return activePocketStationUrl;
     }
@@ -588,6 +600,17 @@
         serverClockOffsetSec = Math.max(-MAX_CLOCK_OFFSET_SEC, Math.min(MAX_CLOCK_OFFSET_SEC, rawDelta));
     }
 
+    function serverTsToLocalMs(serverUnixSec, fallbackDurationSec = 120) {
+        const nowMs = Date.now();
+        const srvSec = Number(serverUnixSec || 0);
+        if (!Number.isFinite(srvSec) || srvSec <= 1700000000) {
+            return nowMs + Math.max(5, Number(fallbackDurationSec) || 120) * 1000;
+        }
+        const rawLocalMs = (srvSec - serverClockOffsetSec) * 1000;
+        if (rawLocalMs <= (nowMs - 5000)) return nowMs;
+        return nowMs + Math.max(2000, Math.min(3600000, rawLocalMs - nowMs));
+    }
+
     async function requestStationJson(url, options = {}, timeoutMs = 10000) {
         const C = core();
         let res;
@@ -652,64 +675,104 @@
         return `<div style="margin-top:6px;"><button type="button" class="zap-inline-btn" ${dataAttr}="${esc(urlBind.bindUrl)}">🔄 ${esc(btnLabel)} (${esc(formatShopChipLabel(urlBind.bindUrl))})</button></div>`;
     }
 
-    function checkAndRecordMonotonicPorSeq(stationPubkeyHex, vaultAddress, bindUrl, porSeq, reqStartMs) {
-        const C = core();
-        if (porSeq === null || porSeq === undefined) return { ok: true, equivocation: false, reason: "Verified" };
-        const seqNum = Number(porSeq);
-        if (!Number.isSafeInteger(seqNum) || seqNum < 1) return { ok: false, equivocation: false, reason: "Invalid reserve proof sequence number." };
-        const key = `${String(stationPubkeyHex || "").toLowerCase()}|${String(vaultAddress || "").toLowerCase()}|${C.normalizeOptionalStationUrl(bindUrl, true)}`;
-        const prev = POR_SEQ_MONO_TRACKER.get(key);
-        if (prev && seqNum < prev.maxSeq && reqStartMs > (prev.recordedAtMs + MONO_SEQ_ROLLBACK_GRACE_MS)) {
-            return { ok: false, equivocation: true, reason: `Station reserve sequence rolled backward (#${seqNum} < #${prev.maxSeq}).` };
+    // Shared 5-way Station status formatter for Tab 3 (Pocket) and Tab 4 (Merchant POS)
+    function describeStationStatus({
+        currentUrl,
+        stationInfo,
+        urlBind,
+        health,
+        switchAttr = "data-switch-station",
+        switchLabel = "SWITCH TO BOUND STATION URL"
+    }) {
+        const h = health || {};
+        const fixBtnHtml = buildSafeBoundSwitchBtn(currentUrl, urlBind, switchAttr, switchLabel);
+        const pocketPriv = (urlBind && urlBind.privateUnbound) ? " • Unbound URL" : "";
+        const posPriv = (urlBind && urlBind.privateUnbound) ? " • Private/Unbound URL" : "";
+
+        if (urlBind && !urlBind.ok) {
+            return {
+                color: "#be123c",
+                fixBtnHtml,
+                pocketHtml: `<span style="color:#be123c; font-weight:700;">🛡️ URL Mismatch:</span> ${esc(urlBind.reason)}${fixBtnHtml}`,
+                posHeadHtml: `🛡️ URL Mismatch: ${esc(urlBind.reason)}`,
+                statusKey: `URL:${urlBind.reason}`
+            };
         }
-        if (!prev || seqNum > prev.maxSeq) {
-            if (POR_SEQ_MONO_TRACKER.has(key)) POR_SEQ_MONO_TRACKER.delete(key);
-            POR_SEQ_MONO_TRACKER.set(key, { maxSeq: seqNum, recordedAtMs: Date.now() });
-            while (POR_SEQ_MONO_TRACKER.size > 32) POR_SEQ_MONO_TRACKER.delete(POR_SEQ_MONO_TRACKER.keys().next().value);
+        if (!h.proofsOk || h.confirmedDeficit) {
+            const alertTxt = h.reason || "Station reserve proof check failed.";
+            return {
+                color: "#be123c",
+                fixBtnHtml: "",
+                pocketHtml: `<span style="color:#be123c; font-weight:700;">🚨 Reserve Alert:</span> ${esc(alertTxt)}`,
+                posHeadHtml: `🚨 Reserve Alert: ${esc(alertTxt)}`,
+                statusKey: `ALERT:${alertTxt}`
+            };
         }
-        return { ok: true, equivocation: false, reason: "Verified" };
+        if (stationInfo && stationInfo.indexer_synced === false) {
+            const syncNote = stationInfo.status_note || "Catching up with latest Bitcoin timechain block";
+            return {
+                color: "#b45309",
+                fixBtnHtml: "",
+                pocketHtml: `<span style="color:#b45309; font-weight:700;">⏳ ${esc(syncNote)}</span>`,
+                posHeadHtml: `⏳ Register Syncing • ${esc(syncNote)}${esc(posPriv)}`,
+                statusKey: `SYNC:${syncNote}`
+            };
+        }
+        if (h.explorerOfflineOnly) {
+            const offTxt = h.reason || "Bitcoin timechain explorer temporarily unreachable — signed reserve proof verified.";
+            return {
+                color: "#b45309",
+                fixBtnHtml: "",
+                pocketHtml: `<span style="color:#b45309; font-weight:700;">⏳ ${esc(offTxt)}</span>`,
+                posHeadHtml: `⏳ Register Ready • Signed Proof OK (Bitcoin Timechain Explorer Unreachable)${esc(posPriv)}`,
+                statusKey: "EXP_OFFLINE"
+            };
+        }
+        return {
+            color: "#059669",
+            fixBtnHtml: "",
+            pocketHtml: `<span style="color:#059669; font-weight:700;">✓ 1-for-1 Bitcoin Timechain Vault Verified</span>${esc(pocketPriv)}`,
+            posHeadHtml: `✓ Register Ready • 1-for-1 Verified${esc(posPriv)}`,
+            statusKey: `OK:${posPriv}`
+        };
+    }
+
+    function isSameSignedPorRootEnvelope(a, b) {
+        return Boolean(
+            a && b &&
+            a.por_seq === b.por_seq &&
+            a.por_root_hex === b.por_root_hex &&
+            a.por_total_liabilities_nah === b.por_total_liabilities_nah &&
+            a.por_leaf_count === b.por_leaf_count &&
+            a.por_root_ts === b.por_root_ts &&
+            a.por_sig_hex === b.por_sig_hex &&
+            a.vault_bind_sig_hex === b.vault_bind_sig_hex
+        );
     }
 
     async function verifyRootEnvelopeDetailed(porMeta, stationPubkeyHex, vaultAddress, bindUrl, reqStartMs = Date.now()) {
         const C = core();
         try {
             const env = await C.verifyPorRootEnvelope(porMeta, stationPubkeyHex, vaultAddress, {
-                requireVaultBind: true, publicUrl: bindUrl, serverTimeOffsetSec: serverClockOffsetSec
+                requireVaultBind: true,
+                publicUrl: bindUrl,
+                serverTimeOffsetSec: serverClockOffsetSec,
+                requestStartedAtMs: reqStartMs
             });
-            const mono = checkAndRecordMonotonicPorSeq(stationPubkeyHex, vaultAddress, bindUrl, porMeta && porMeta.por_seq, reqStartMs);
-            if (!mono.ok) return mono;
-            return { ok: true, equivocation: false, totalLiabilitiesNah: env.totalLiabilitiesBig, porSeq: Number((porMeta && porMeta.por_seq) || 1), reason: "Verified" };
+            return { ok: true, equivocation: false, totalLiabilitiesNah: env.totalLiabilitiesBig, porSeq: env.porSeq, reason: "Verified" };
         } catch (err) {
             return { ok: false, equivocation: Boolean(err && err.isEquivocation), totalLiabilitiesNah: 0n, reason: (err && err.message) || "Station reserve proof verification failed." };
         }
     }
 
     async function verifyLeafProofDetailed(proofObj, address, stationPubkeyHex, vaultAddress, expectedLiabilityBig, bindUrl, reqStartMs = Date.now()) {
-        const C = core();
-        if (!proofObj || typeof proofObj !== "object") return { ok: false, equivocation: false, totalLiabilitiesNah: 0n, reason: "Pocket Sparse Merkle-Sum proof is missing." };
-        const cleanAddr = String(address || "").trim().toLowerCase();
-        if (proofObj.address && String(proofObj.address).trim().toLowerCase() !== cleanAddr) {
-            return { ok: false, equivocation: false, totalLiabilitiesNah: 0n, reason: "Reserve proof address does not match your Pocket." };
-        }
-        const liabBig = C.parseNonNegBigInt(proofObj.liability_nah, C.MAX_NAH_SUPPLY);
-        if (liabBig === null) return { ok: false, equivocation: false, totalLiabilitiesNah: 0n, reason: "Invalid Pocket liability amount in proof." };
-        if (expectedLiabilityBig !== null && expectedLiabilityBig !== undefined && liabBig !== BigInt(expectedLiabilityBig)) {
-            return {
-                ok: false, equivocation: true, totalLiabilitiesNah: 0n,
-                reason: `Reported Pocket balance (${C.formatNahInt(expectedLiabilityBig)}) does not match signed Merkle leaf (${C.formatNahInt(liabBig)}).`
-            };
-        }
-
-        const rootRes = await verifyRootEnvelopeDetailed(proofObj, stationPubkeyHex, vaultAddress, bindUrl, reqStartMs);
-        if (!rootRes.ok) return rootRes;
-
-        const foldOk = await C.verifyPorMerkleSumProof(proofObj, cleanAddr, stationPubkeyHex, vaultAddress, {
-            expectedLiabilityBig, requireVaultBind: true, publicUrl: bindUrl, serverTimeOffsetSec: serverClockOffsetSec
+        return await core().verifyPorLeafProofDetailed(proofObj, address, stationPubkeyHex, vaultAddress, {
+            expectedLiabilityBig,
+            requireVaultBind: true,
+            publicUrl: bindUrl,
+            serverTimeOffsetSec: serverClockOffsetSec,
+            requestStartedAtMs: reqStartMs
         });
-        if (!foldOk) {
-            return { ok: false, equivocation: true, totalLiabilitiesNah: rootRes.totalLiabilitiesNah, reason: "Merkle-Sum branch fold did not match the Station's signed reserve root." };
-        }
-        return rootRes;
     }
 
     async function getCachedOrFreshVaultTimechainStatus(vaultAddress, reqLiabBig, forceRefresh = false, nonBlocking = false) {
@@ -876,21 +939,14 @@
         if (fEl) fEl.textContent = formatFeeRatePlain(ppm);
 
         if (!subEl) return;
-        const h = pocketStationHealth || {};
-        const fixBtn = buildSafeBoundSwitchBtn(activePocketStationUrl, pocketUrlBinding, "data-switch-station", "SWITCH TO BOUND STATION URL");
-
-        if (pocketUrlBinding && !pocketUrlBinding.ok) {
-            subEl.innerHTML = `<span style="color:#be123c; font-weight:700;">🛡️ URL Mismatch:</span> ${esc(pocketUrlBinding.reason)}${fixBtn}`;
-        } else if (!h.proofsOk || h.confirmedDeficit) {
-            subEl.innerHTML = `<span style="color:#be123c; font-weight:700;">🚨 Reserve Alert:</span> ${esc(h.reason)}`;
-        } else if (pocketStationInfo.indexer_synced === false) {
-            subEl.innerHTML = `<span style="color:#b45309; font-weight:700;">⏳ ${esc(pocketStationInfo.status_note || "Station syncing with latest Bitcoin timechain block...")}</span>`;
-        } else if (h.explorerOfflineOnly) {
-            subEl.innerHTML = `<span style="color:#b45309; font-weight:700;">⏳ ${esc(h.reason)}</span>`;
-        } else {
-            const privTag = (pocketUrlBinding && pocketUrlBinding.privateUnbound) ? " • Unbound URL" : "";
-            subEl.innerHTML = `<span style="color:#059669; font-weight:700;">✓ 1-for-1 Bitcoin Timechain Vault Verified</span>${esc(privTag)}`;
-        }
+        subEl.innerHTML = describeStationStatus({
+            currentUrl: activePocketStationUrl,
+            stationInfo: pocketStationInfo,
+            urlBind: pocketUrlBinding,
+            health: pocketStationHealth,
+            switchAttr: "data-switch-station",
+            switchLabel: "SWITCH TO BOUND STATION URL"
+        }).pocketHtml;
     }
 
     async function connectPocketStation(rawUrl, isBootAuto = false, isManualSwitch = false) {
@@ -1002,15 +1058,19 @@
         return true;
     }
 
-    // --- 5. ZERO-KEYBOARD IMPORT PAD (15M IDLE / 3M BACKGROUND RAM GUARD) & UNLOCK ---
+    // --- 5. TOUCH + LAPTOP-KEY IMPORT PAD (15M IDLE / 3M BACKGROUND RAM GUARD) & UNLOCK ---
     function stopImportIdleTimer() {
         if (importIdleTimer) { clearTimeout(importIdleTimer); importIdleTimer = null; }
         importHiddenAtMs = 0;
     }
 
-    function hasActiveImportSecrets() {
+    function isImportScreenVisible() {
         const impScreen = byId("pocket-import-screen");
-        if (!impScreen || impScreen.style.display !== "block") return false;
+        return Boolean(impScreen && impScreen.style.display === "block");
+    }
+
+    function hasActiveImportSecrets() {
+        if (!isImportScreenVisible()) return false;
         const p1 = byId("pay-import-pwd1");
         const p2 = byId("pay-import-pwd2");
         return Boolean(importWords.length > 0 || currentTouchPrefix.length > 0 || (p1 && p1.value.length > 0) || (p2 && p2.value.length > 0));
@@ -1145,7 +1205,93 @@
         });
     }
 
+    function appendImportPrefixLetter(ch) {
+        const C = core();
+        if (!C.isWordlistReady() || importWords.length >= 24) return false;
+        const allowed = C.getValidNextBip39Letters(currentTouchPrefix);
+        if (!allowed.includes(ch) || currentTouchPrefix.length >= 8) return false;
+        clearTransientPocketNotice();
+        if (importChipsMasked) { importChipsMasked = false; renderImportChips(); }
+        currentTouchPrefix += ch;
+        touchImportPadActivity();
+        renderImportSuggestions();
+        return true;
+    }
+
+    function deleteImportPrefixLetter() {
+        if (currentTouchPrefix.length === 0) return false;
+        clearTransientPocketNotice();
+        currentTouchPrefix = currentTouchPrefix.slice(0, -1);
+        touchImportPadActivity();
+        renderImportSuggestions();
+        return true;
+    }
+
+    function commitImportWord(word) {
+        if (!word || importWords.length >= 24) return false;
+        clearTransientPocketNotice();
+        importChipsMasked = false;
+        importWords.push(word);
+        currentTouchPrefix = "";
+        touchImportPadActivity();
+        renderImportChips();
+        renderImportSuggestions();
+        return true;
+    }
+
+    function ensureImportKeyboardBound() {
+        if (importKeyListenerBound) return;
+        importKeyListenerBound = true;
+
+        document.addEventListener("keydown", (e) => {
+            if (!isImportScreenVisible() || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+            const activeEl = document.activeElement;
+            const tag = activeEl && activeEl.tagName ? activeEl.tagName.toUpperCase() : "";
+            if (
+                tag === "TEXTAREA" ||
+                tag === "SELECT" ||
+                (tag === "INPUT" && activeEl.type !== "radio" && activeEl.type !== "checkbox")
+            ) {
+                return;
+            }
+
+            const C = core();
+            if (!C.isWordlistReady()) return;
+            const rawKey = String(e.key || "");
+            const lowKey = rawKey.length === 1 ? rawKey.toLowerCase() : "";
+
+            if (lowKey >= "a" && lowKey <= "z") {
+                if (importWords.length < 24) {
+                    e.preventDefault();
+                    appendImportPrefixLetter(lowKey);
+                }
+                return;
+            }
+
+            if (rawKey === "Backspace") {
+                if (currentTouchPrefix.length > 0) {
+                    e.preventDefault();
+                    deleteImportPrefixLetter();
+                } else if (importWords.length > 0) {
+                    e.preventDefault();
+                    undoImportWord();
+                }
+                return;
+            }
+
+            if ((rawKey === " " || rawKey === "Enter") && currentTouchPrefix.length > 0) {
+                e.preventDefault();
+                const matches = C.matchBip39WordsByPrefix(currentTouchPrefix, 10);
+                const chosen = matches.length === 1
+                    ? matches[0]
+                    : (matches.includes(currentTouchPrefix) ? currentTouchPrefix : "");
+                if (chosen) commitImportWord(chosen);
+            }
+        });
+    }
+
     function openImportScreen() {
+        ensureImportKeyboardBound();
         clearImportPadState();
         clearTransientPocketNotice();
         const saveRad = byId("pay-mode-save");
@@ -1166,11 +1312,7 @@
             btn.className = "az-key-btn";
             btn.dataset.letter = ch;
             btn.textContent = ch.toUpperCase();
-            btn.onclick = () => {
-                clearTransientPocketNotice();
-                if (!core().isWordlistReady() || importWords.length >= 24) return;
-                if (currentTouchPrefix.length < 8) { currentTouchPrefix += ch; touchImportPadActivity(); renderImportSuggestions(); }
-            };
+            btn.onclick = () => appendImportPrefixLetter(ch);
             pad.appendChild(btn);
         }
         const delBtn = document.createElement("button");
@@ -1179,10 +1321,7 @@
         delBtn.className = "az-key-btn";
         delBtn.style.cssText = "grid-column:span 2; background:#fdf6d8; color:#be123c;";
         delBtn.textContent = "⌫ DEL";
-        delBtn.onclick = () => {
-            clearTransientPocketNotice();
-            if (currentTouchPrefix.length > 0) { currentTouchPrefix = currentTouchPrefix.slice(0, -1); touchImportPadActivity(); renderImportSuggestions(); }
-        };
+        delBtn.onclick = () => deleteImportPrefixLetter();
         pad.appendChild(delBtn);
         syncAzPadDeadKeys();
     }
@@ -1208,9 +1347,8 @@
     }
 
     function maskImportChips() {
-        const impScreen = byId("pocket-import-screen");
         const box = byId("pay-import-chips");
-        if (!impScreen || impScreen.style.display !== "block" || !box || importWords.length === 0) return;
+        if (!isImportScreenVisible() || !box || importWords.length === 0) return;
         importChipsMasked = true;
         box.innerHTML = "";
         const unBtn = document.createElement("button");
@@ -1243,7 +1381,7 @@
 
         if (!box) return;
         if (len === 0) {
-            box.innerHTML = `<span style="color:#94a3b8; font-size:11px; text-align:center; width:100%;">Tap letters below (e.g. A &rarr; B) then tap the matching word chip — your OS keyboard stays closed...</span>`;
+            box.innerHTML = `<span style="color:#94a3b8; font-size:11px; text-align:center; width:100%;">Tap letters below (or type A–Z + Space on laptop) to add each seed word...</span>`;
             return;
         }
         if (importChipsMasked) { maskImportChips(); return; }
@@ -1266,7 +1404,7 @@
             return;
         }
         if (importWords.length >= 24) { strip.innerHTML = `<span style="color:#059669; font-size:11px; font-weight:700;">✓ 24 words selected — create your Pocket password below.</span>`; return; }
-        if (!currentTouchPrefix) { strip.innerHTML = `<span style="color:#64748b; font-size:11px;">Tap 1–4 letters below to filter official BIP-39 words...</span>`; return; }
+        if (!currentTouchPrefix) { strip.innerHTML = `<span style="color:#64748b; font-size:11px;">Tap or type 1–4 letters to filter official BIP-39 words...</span>`; return; }
         const matches = C.matchBip39WordsByPrefix(currentTouchPrefix, 10);
         if (matches.length === 0) { strip.innerHTML = `<span style="color:#be123c; font-size:11px;">No BIP-39 word starts with "${esc(currentTouchPrefix.toUpperCase())}"</span>`; return; }
 
@@ -1282,16 +1420,7 @@
             btn.type = "button";
             btn.className = "bip39-suggest-btn" + (isSingle ? " single-match" : (w === currentTouchPrefix ? " exact-match" : ""));
             btn.textContent = `+ ${w}`;
-            btn.onclick = () => {
-                clearTransientPocketNotice();
-                if (importWords.length >= 24) return;
-                importChipsMasked = false;
-                importWords.push(w);
-                currentTouchPrefix = "";
-                touchImportPadActivity();
-                renderImportChips();
-                renderImportSuggestions();
-            };
+            btn.onclick = () => commitImportWord(w);
             strip.appendChild(btn);
         }
     }
@@ -1388,7 +1517,7 @@
     async function handleFinalizeImport() {
         const C = core();
         if (importWords.length !== 12 && importWords.length !== 24) {
-            showPocketNotice(`⚠️ Select 12 or 24 seed words on the Zero-Keyboard pad above (${importWords.length} selected).`, true);
+            showPocketNotice(`⚠️ Select 12 or 24 seed words on the pad above (${importWords.length} selected).`, true);
             return;
         }
         const p1 = String((byId("pay-import-pwd1") || {}).value || "").normalize("NFC");
@@ -1460,7 +1589,7 @@
         clearTransientPocketNotice();
     }
 
-    // --- 6. POCKET STATE SYNC, DUAL POR LEAF/ROOT CHECK, COOLDOWNS & RECEIPTS ---
+    // --- 6. POCKET STATE SYNC, SINGLE-PASS POR CHECK, COOLDOWNS & RECEIPTS ---
     function getUnlockedAccount() { return unlockedAccount; }
     function isUnlockedFor(addr) { return Boolean(unlockedAccount && core().isSessionUnlocked() && unlockedAccount.address === String(addr || "").toLowerCase()); }
     function isPocketActionBusy() { return pocketActionBusyCount > 0; }
@@ -1709,7 +1838,10 @@
                 }
 
                 const freshBind = C.inspectStationUrlBinding(myStUrl, freshInfo.public_url);
-                infoRootCheck = await verifyRootEnvelopeDetailed(freshInfo.por_root, freshInfo.station_pubkey_hex, freshInfo.vault_address, freshBind.bindUrl || String(freshInfo.public_url || "").trim(), reqStartMs);
+                const freshBindUrl = freshBind.bindUrl || String(freshInfo.public_url || "").trim();
+                if (!isSameSignedPorRootEnvelope(freshInfo.por_root, stSnap && stSnap.por_proof)) {
+                    infoRootCheck = await verifyRootEnvelopeDetailed(freshInfo.por_root, freshInfo.station_pubkey_hex, freshInfo.vault_address, freshBindUrl, reqStartMs);
+                }
                 pocketStationInfo = freshInfo;
                 pocketUrlBinding = freshBind;
                 lastStationInfoVerifiedAt = Date.now();
@@ -2156,7 +2288,8 @@
         getActivePocketStationUrl, setActivePocketStationUrl, getPocketStationInfo,
         getPocketStationGate, getStationColdAddress, getPolicyBound, getEffectiveOpenFloor,
         getPocketZapFloorBounds, isSponsoredWithdrawReadyOnStation, isTimechainRailPreference,
-        buildSafeBoundSwitchBtn, fetchStationJson, postStationJson, postSignedPocketAction,
+        serverTsToLocalMs, buildSafeBoundSwitchBtn, describeStationStatus,
+        fetchStationJson, postStationJson, postSignedPocketAction,
         fetchAndVerifyStationBundle, verifyPosStateProof, connectPocketStation, ensurePocketStationReady,
         touchActivity, resetPasswordFields, clearImportPadState, clearSensitiveInputs,
         showPocketEntryOrUnlockScreen, openImportScreen, maskImportChips, undoImportWord,
