@@ -2,7 +2,6 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; media-src 'self' blob:; connect-src 'self' https: http://127.0.0.1:* http://localhost:* http://[::1]:*; object-src 'none'; base-uri 'self'; form-action 'none'">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
@@ -14,7 +13,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600;700&family=IBM+Plex+Sans:wght@500;600;700&family=Orbitron:wght@800;900&display=swap">
-    <link rel="stylesheet" href="nah-pay.css?v=40">
+    <link rel="stylesheet" href="nah-pay.css?v=41">
 </head>
 <body>
     <div class="mainframe">
@@ -28,12 +27,12 @@
             </p>
         </div>
 
-        <!-- 4-TAB NAVIGATION (UNIFIED ORANGE SWITCHES — BOUND IN NAH-PAY-APP.JS) -->
+        <!-- 4-TAB NAVIGATION (BLUE INFO TABS + ORANGE ACTION TABS — BOUND IN NAH-PAY-APP.JS) -->
         <div class="tab-menu" role="tablist">
-            <button type="button" id="tab-btn-intro" data-open-tab="tab-intro" class="tab-btn active">
+            <button type="button" id="tab-btn-intro" data-open-tab="tab-intro" class="tab-btn tab-btn-info active">
                 💎 WHY NAH PAY
             </button>
-            <button type="button" id="tab-btn-zaps" data-open-tab="tab-zaps" class="tab-btn">
+            <button type="button" id="tab-btn-zaps" data-open-tab="tab-zaps" class="tab-btn tab-btn-info">
                 ⚡ ZAPS
             </button>
             <button type="button" id="tab-btn-pocket" data-open-tab="tab-pocket" class="tab-btn">
@@ -960,9 +959,9 @@ COLD_SWEEP_MAX_FEERATE=5.0</div>
 
     </div>
 
-    <script src="nah-pay-keys.js?v=40" defer></script>
-    <script src="nah-pay-core.js?v=40" defer></script>
-    <script src="nah-pay-pocket.js?v=40" defer></script>
-    <script src="nah-pay-app.js?v=40" defer></script>
+    <script data-cfasync="false" src="nah-pay-keys.js?v=41" defer></script>
+    <script data-cfasync="false" src="nah-pay-core.js?v=41" defer></script>
+    <script data-cfasync="false" src="nah-pay-pocket.js?v=41" defer></script>
+    <script data-cfasync="false" src="nah-pay-app.js?v=41" defer></script>
 </body>
 </html>
