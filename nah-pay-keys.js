@@ -1,5 +1,5 @@
 // ============================================================================
-// NAH-PAY-KEYS.JS (v4.4): LAYER 1A — SECP256K1, SCHNORR, BIP-86 VAULT & URIS
+// NAH-PAY-KEYS.JS (v4.5): LAYER 1A — SECP256K1, SCHNORR, BIP-86 VAULT & URIS
 // Design Philosophy: Pure Whole-Number nahs • Zero-String RAM • Strict 1-Way DAG
 // Load Order: keys (1A) -> core (1B) -> pocket (2) -> drawers (3A) -> app (3B)
 // ============================================================================
@@ -656,9 +656,7 @@
         if (isZeroPrefix6 && v6[5] === 0 && v6[6] === 0 && v6[7] === 1) return !allowLoopback;
         const mapped4 = extractIpv4FromMappedIpv6(v6);
         if (mapped4) return isRestrictedIpv4Octets(mapped4, allowLoopback);
-        // Require Global Unicast 2000::/3 (blocks ::, ULA fc00::/7, link-local fe80::/10, multicast ff00::/8, NAT64 64:ff9b::)
         if ((v6[0] & 0xe000) !== 0x2000) return true;
-        // Block Teredo (2001:0000::/32), Benchmarking (2001:2::/48), Documentation (2001:db8::/32 & 3fff::/20), ORCHID, and 6to4 (2002::/16)
         if (v6[0] === 0x2001) {
             if (v6[1] === 0x0000 || v6[1] === 0x0db8) return true;
             if (v6[1] === 0x0002 && v6[2] === 0x0000) return true;
@@ -1525,13 +1523,13 @@
                 const safeUri = encodeNahPaymentUri({
                     recipientAddress: account.address,
                     stationUrl: "https://station.nahkahmotors.com",
-                    memo: "SN (v4.4)"
+                    memo: "SN (v4.5)"
                 });
                 const decMd = decodeNahPaymentUri(`[⚡ Zap [100k] nahs](https://pay.nahkahmotors.com/#${safeUri})`, "https://station.nahkahmotors.com", true);
-                if (safeUri.includes("(") || safeUri.includes(")") || decMd.memo !== "SN (v4.4)") {
+                if (safeUri.includes("(") || safeUri.includes(")") || decMd.memo !== "SN (v4.5)") {
                     throw new Error("Markdown-safe URI codec self-test failed.");
                 }
-                const testDigest = await sha256(utf8Bytes("nah_pay_v44_selftest"));
+                const testDigest = await sha256(utf8Bytes("nah_pay_v45_selftest"));
                 const sig64 = await signSchnorrBip340(testDigest, tweakedPriv32);
                 const pk32 = decodeP2trAddress(account.address);
                 if (!pk32 || !(await schnorrVerify(testDigest, pk32, sig64))) {
