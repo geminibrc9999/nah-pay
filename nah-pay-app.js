@@ -1,46 +1,30 @@
 // ============================================================================
-// NAH-PAY-APP.JS (v4.2): LAYER 3B — ROUTER, KEYLESS MERCHANT POS & BOOTLOADER
+// NAH-PAY-APP.JS (v4.3): LAYER 3B — ROUTER, KEYLESS MERCHANT POS & BOOTLOADER
 // Design Philosophy: Pure Whole-Number nah • 0 Keys on POS Tablet • 1-Way DAG
 // Sections:
-//   1. Module Bridges, Constants & Seamless nah-pay-drawers.js Auto-Loader
-//   2. Top-Level 4-Tab Router, Shoulder-Surf Hygiene & Screen WakeLock
-//   3. Pure WebAudio POS Register Chime (Zero External Audio Files)
-//   4. Tab 4: Keyless Merchant & Community POS (0-Conf -> 1-Conf Upgrade)
-//   5. Deep-Link Peek (#nah:), Strict-CSP Event Delegation & App Bootloader
+//   1. Top-Level 4-Tab & Hash Router, Pocket Sync & POS Screen WakeLock
+//   2. Tab 4: Keyless Merchant & Community POS (Live PoR + 0-Conf -> 1-Conf)
+//   3. Deep-Link & Hash Route Inspector, Strict-CSP Event Delegation & Boot
 // Load Order: keys (1A) -> core (1B) -> pocket (2) -> drawers (3A) -> app (3B)
 // ============================================================================
 
 (function () {
     "use strict";
 
-    // --- 1. MODULE BRIDGES, CONSTANTS & SEAMLESS DRAWERS AUTO-LOADER ---
-    function core() {
-        if (!window.NahPayCore) {
-            throw new Error("Core verification module (nah-pay-core.js) has not finished loading — refresh the page.");
-        }
-        return window.NahPayCore;
-    }
+    const POS_POLL_MS = 2200;
+    const POS_IDLE_POLL_MS = 5500;
+    const POS_MAX_L1_HITS_PER_POLL = 3;
+    const AUTO_SYNC_THROTTLE_MS = 10000;
+    const POCKET_BG_WATCHDOG_MS = 6000;
 
-    function pocket() {
-        if (!window.NahPayPocket) {
-            throw new Error("Pocket state module (nah-pay-pocket.js) has not finished loading — refresh the page.");
-        }
-        return window.NahPayPocket;
-    }
+    const PAYMENT_HASH_PREFIX_RE = /^(?:nah[:;/?%]|bitcoin[:%]|(?:bc1|tb1|bcrt1)[a-z0-9]{6,}|[13][a-km-zA-HJ-NP-Z1-9]{24,35}(?:[?&]|$))/i;
 
-    function drawers() {
-        if (!window.NahPayDrawers) {
-            throw new Error("Pocket drawers module (nah-pay-drawers.js) has not finished loading — refresh the page.");
-        }
-        return window.NahPayDrawers;
-    }
-
-    const POS_CHIME_STORAGE_KEY = "nah_pay_pos_chime_v1";
-    const POS_TAP_POLL_MS = 2300;
-    const POS_L1_POLL_INTERVAL_MS = 8500;
-    const POS_MAX_L1_HITS_PER_CYCLE = 4;
-    const POCKET_BG_TICK_MS = 6000;
-    const POCKET_BG_SYNC_INTERVAL_MS = 20000;
+    const TAB_BUTTON_MAP = Object.freeze({
+        "tab-intro": "tab-btn-intro",
+        "tab-zaps": "tab-btn-zaps",
+        "tab-pocket": "tab-btn-pocket",
+        "tab-merchant": "tab-btn-merchant"
+    });
 
     const TAB_TO_HASH = Object.freeze({
         "tab-intro": "#why",
@@ -65,1018 +49,1127 @@
         "tab-merchant": "tab-merchant"
     });
 
-    let activeTabId = "tab-intro";
-    let suppressNextHashChange = false;
-    let lastGestureKeepAliveMs = 0;
-    let drawersLoaderPromise = null;
+    function core() {
+        if (!window.NahPayCore) {
+            throw new Error("Core Taproot module (nah-pay-core.js) has not finished loading — refresh the page.");
+        }
+        return window.NahPayCore;
+    }
 
-    // Keyless Merchant POS runtime state (0 wallet keys ever touch Tab 4)
-    let activePosStationUrl = "";
+    function pocket() {
+        if (!window.NahPayPocket) {
+            throw new Error("Pocket module (nah-pay-pocket.js) has not finished loading — refresh the page.");
+        }
+        return window.NahPayPocket;
+    }
+
+    function drawers() {
+        if (!window.NahPayDrawers) {
+            throw new Error("Pocket drawers module (nah-pay-drawers.js) has not finished loading — refresh the page.");
+        }
+        return window.NahPayDrawers;
+    }
+
+    const byId = (id) => document.getElementById(id);
+    const esc = (v) => (window.NahPayPocket ? window.NahPayPocket.esc(v) : String(v ?? "").replace(/[&<>"']/g, ""));
+
+    let activeTabId = "tab-intro";
+    let lastGestureTouchMs = 0;
+
+    // --- KEYLESS MERCHANT POS STATE (0 WALLET KEYS EVER TOUCH TAB 4) ---
+    let activePosStationUrl = "https://station.nahkahmotors.com";
     let posStationInfo = null;
     let posUrlBinding = null;
-    let posLatestProofStatus = null;
-    let posConnectSeq = 0;
-    let posRecentRenderSeq = 0;
-
-    let activePosSale = null;
-    let posSaleSeq = 0;
+    let posReserveHealth = null;
+    let posColdAddress = "";
+    let posQrFormat = "web";         // "web" | "raw"
+    let posActiveSale = null;
     let posPollTimer = null;
     let posPollInFlight = false;
-
-    let posChimeEnabled = true;
+    let posConnectSeq = 0;
+    let posSaleSeq = 0;
+    let posRecentRenderSeq = 0;
+    let posLoadedOnce = false;
     let posAudioCtx = null;
     let posWakeLockSentinel = null;
 
-    function ensureDrawersModuleLoaded() {
-        if (window.NahPayDrawers) return Promise.resolve(window.NahPayDrawers);
-        if (drawersLoaderPromise) return drawersLoaderPromise;
-
-        drawersLoaderPromise = new Promise((resolve, reject) => {
-            let targetSrc = "nah-pay-drawers.js?v=42";
-            const scripts = document.querySelectorAll("script[src]");
-            for (const s of scripts) {
-                const srcAttr = s.getAttribute("src") || "";
-                if (srcAttr.includes("nah-pay-app.js")) {
-                    targetSrc = srcAttr.replace("nah-pay-app.js", "nah-pay-drawers.js");
-                    break;
-                }
-            }
-            const scriptEl = document.createElement("script");
-            scriptEl.src = targetSrc;
-            scriptEl.async = false;
-            scriptEl.setAttribute("data-cfasync", "false");
-            scriptEl.onload = () => {
-                if (window.NahPayDrawers) resolve(window.NahPayDrawers);
-                else reject(new Error("nah-pay-drawers.js loaded without registering window.NahPayDrawers."));
-            };
-            scriptEl.onerror = () => {
-                reject(new Error("Could not load nah-pay-drawers.js — upload nah-pay-drawers.js alongside nah-pay-app.js."));
-            };
-            document.head.appendChild(scriptEl);
-        });
-        return drawersLoaderPromise;
-    }
-
-    // --- 2. TOP-LEVEL 4-TAB ROUTER, SHOULDER-SURF HYGIENE & SCREEN WAKELOCK ---
+    // --- 1. TOP-LEVEL 4-TAB & HASH ROUTER, POCKET SYNC & POS SCREEN WAKELOCK ---
     async function releasePosWakeLock() {
         const cur = posWakeLockSentinel;
         posWakeLockSentinel = null;
         if (cur && typeof cur.release === "function") {
             try { await cur.release(); } catch (e) {}
         }
-        updatePosWakeBadgeUi();
     }
 
     async function syncPosWakeLock() {
         const shouldHold = Boolean(
             !document.hidden &&
             activeTabId === "tab-merchant" &&
-            activePosSale &&
-            !activePosSale.exactPaid
+            posActiveSale &&
+            (posActiveSale.isStatic || !posActiveSale.paid)
         );
         if (!shouldHold) {
             if (posWakeLockSentinel) await releasePosWakeLock();
             return;
         }
-        if (posWakeLockSentinel && !posWakeLockSentinel.released) {
-            updatePosWakeBadgeUi();
-            return;
-        }
-        if (!navigator.wakeLock || typeof navigator.wakeLock.request !== "function") {
-            updatePosWakeBadgeUi();
-            return;
-        }
+        if (posWakeLockSentinel && !posWakeLockSentinel.released) return;
+        if (!navigator.wakeLock || typeof navigator.wakeLock.request !== "function") return;
         try {
             const sentinel = await navigator.wakeLock.request("screen");
-            if (document.hidden || activeTabId !== "tab-merchant" || !activePosSale || activePosSale.exactPaid) {
+            if (document.hidden || activeTabId !== "tab-merchant" || !posActiveSale || (!posActiveSale.isStatic && posActiveSale.paid)) {
                 try { await sentinel.release(); } catch (e) {}
                 return;
             }
             posWakeLockSentinel = sentinel;
             sentinel.addEventListener("release", () => {
-                if (posWakeLockSentinel === sentinel) {
-                    posWakeLockSentinel = null;
-                    updatePosWakeBadgeUi();
-                }
+                if (posWakeLockSentinel === sentinel) posWakeLockSentinel = null;
             });
         } catch (e) {
             posWakeLockSentinel = null;
         }
-        updatePosWakeBadgeUi();
     }
 
-    function updatePosWakeBadgeUi() {
-        const badge = document.getElementById("pos-wakelock-badge");
-        if (!badge) return;
-        const active = Boolean(posWakeLockSentinel && !posWakeLockSentinel.released);
-        badge.textContent = active ? "📱 SCREEN AWAKE" : "📱 POS LIVE";
-        badge.style.color = active ? "#059669" : "#64748b";
-    }
-
-    function applyShoulderSurfHygiene() {
+    function maybeBackgroundSyncUnlockedPocket(throttleMs = AUTO_SYNC_THROTTLE_MS) {
+        if (!window.NahPayCore || !window.NahPayPocket || !window.NahPayDrawers) return;
+        const C = core();
         const P = pocket();
-        P.maskImportChips();
-        P.resetPasswordFields();
+        const D = drawers();
+        if (
+            navigator.onLine === false ||
+            !P.getUnlockedAccount() ||
+            !C.isSessionUnlocked() ||
+            P.isPocketActionBusy() ||
+            (Date.now() - P.getLastPocketSyncAt()) < throttleMs
+        ) {
+            return;
+        }
+        P.refreshPocketState(false).then((ok) => {
+            if (ok) D.syncActiveDrawer(false);
+        }).catch(() => {});
     }
 
-    function openTab(tabId, updateUrlHash = false) {
+    async function handleManualPocketSync() {
         const P = pocket();
-        const nextTab = TAB_TO_HASH[tabId] ? tabId : "tab-intro";
-        const prevTab = activeTabId;
-        activeTabId = nextTab;
+        const D = drawers();
+        P.touchActivity();
+        await P.withButtonBusy("btn-pocket-refresh", "↻ SYNCING...", async () => {
+            const ok = await P.refreshPocketState(true);
+            if (ok) await D.syncActiveDrawer(true);
+            await P.refreshZapBoard(false);
+        }, "↻ SYNC");
+    }
 
-        if (prevTab !== nextTab) {
-            applyShoulderSurfHygiene();
-            if (prevTab === "tab-pocket" && window.NahPayDrawers) {
-                window.NahPayDrawers.pauseActiveCameraIfOpen();
+    function openPayTab(tabId, updateUrlHash = false) {
+        if (!TAB_BUTTON_MAP[tabId]) return;
+        activeTabId = tabId;
+
+        for (const [paneId, btnId] of Object.entries(TAB_BUTTON_MAP)) {
+            const pane = byId(paneId);
+            const btn = byId(btnId);
+            const isTarget = paneId === tabId;
+            if (pane) pane.classList.toggle("active", isTarget);
+            if (btn) {
+                btn.classList.toggle("active", isTarget);
+                btn.setAttribute("aria-selected", isTarget ? "true" : "false");
             }
         }
 
-        document.querySelectorAll(".tab-content").forEach((pane) => {
-            pane.classList.toggle("active", pane.id === nextTab);
-        });
-        document.querySelectorAll(".tab-btn[data-open-tab]").forEach((btn) => {
-            const isActive = btn.getAttribute("data-open-tab") === nextTab;
-            btn.classList.toggle("active", isActive);
-            btn.setAttribute("aria-selected", isActive ? "true" : "false");
-        });
+        const P = window.NahPayPocket || null;
+        const D = window.NahPayDrawers || null;
 
-        if (updateUrlHash && !P.getPendingDeepLinkUri()) {
-            const wantHash = TAB_TO_HASH[nextTab] || "";
-            if (wantHash && window.location.hash !== wantHash) {
+        if (updateUrlHash && (!P || !P.getPendingDeepLinkUri())) {
+            const desiredHash = TAB_TO_HASH[tabId] || "";
+            if (desiredHash && window.location.hash !== desiredHash) {
                 try {
-                    suppressNextHashChange = true;
-                    window.history.replaceState(null, "", `${window.location.pathname || "/"}${wantHash}`);
-                } catch (e) {
-                } finally {
-                    setTimeout(() => { suppressNextHashChange = false; }, 0);
-                }
+                    window.history.replaceState(null, "", `${window.location.pathname || "/"}${desiredHash}`);
+                } catch (e) {}
             }
         }
 
-        if (nextTab === "tab-pocket") {
-            P.touchActivity();
-            if (!P.getPocketStationInfo() && navigator.onLine) {
-                P.connectPocketStation(P.getActivePocketStationUrl(), true, false).catch(() => {});
+        if (tabId !== "tab-pocket") {
+            if (D) D.stopCameraStream();
+            if (P) {
+                P.maskImportChips();
+                P.resetPasswordFields();
             }
-        } else if (nextTab === "tab-merchant") {
-            if (!posStationInfo && navigator.onLine) {
-                connectPosStation(activePosStationUrl, false).catch(() => {});
+        } else {
+            if (P && !P.getPocketStationInfo() && navigator.onLine !== false) {
+                P.connectPocketStation(P.getActivePocketStationUrl(), true, false);
             }
+            maybeBackgroundSyncUnlockedPocket(15000);
         }
 
+        if (tabId === "tab-merchant") {
+            onMerchantTabActivated();
+        } else {
+            stopPosPolling();
+        }
         syncPosWakeLock().catch(() => {});
     }
 
-    // --- 3. PURE WEBAUDIO POS REGISTER CHIME (ZERO EXTERNAL AUDIO FILES) ---
-    function loadPosChimePreference() {
-        const raw = pocket().readStorageStr(POS_CHIME_STORAGE_KEY);
-        posChimeEnabled = raw !== "0";
-    }
-
-    function updatePosChimeBtnUi() {
-        const btn = document.getElementById("btn-pos-toggle-chime");
-        if (!btn) return;
-        btn.textContent = posChimeEnabled ? "🔔 CHIME: ON" : "🔕 CHIME: MUTED";
-        btn.style.color = posChimeEnabled ? "#05224d" : "#64748b";
-    }
-
-    function primePosAudioContext() {
-        if (!posChimeEnabled) return null;
-        const AudioCtor = window.AudioContext || window.webkitAudioContext;
-        if (!AudioCtor) return null;
-        try {
-            if (!posAudioCtx) posAudioCtx = new AudioCtor();
-            if (posAudioCtx.state === "suspended") {
-                posAudioCtx.resume().catch(() => {});
-            }
-            return posAudioCtx;
-        } catch (e) {
-            return null;
+    // --- 2. TAB 4: KEYLESS MERCHANT & COMMUNITY POS (LIVE POR + 0-CONF -> 1-CONF) ---
+    function stopPosPolling() {
+        if (posPollTimer) {
+            clearTimeout(posPollTimer);
+            posPollTimer = null;
         }
     }
 
-    function togglePosChime() {
-        const P = pocket();
-        posChimeEnabled = !posChimeEnabled;
-        if (P.canPersistPosStation()) {
-            P.writeStorageStr(POS_CHIME_STORAGE_KEY, posChimeEnabled ? "1" : "0");
-        }
-        updatePosChimeBtnUi();
-        if (posChimeEnabled) {
-            playPosRegisterChime(true);
-        }
+    function nextPosPollDelay() {
+        if (!posActiveSale) return 0;
+        return (!posActiveSale.isStatic && posActiveSale.paid) ? POS_IDLE_POLL_MS : POS_POLL_MS;
     }
 
-    function playPosRegisterChime(isSoftPreviewOrMempool = false) {
-        if (!posChimeEnabled) return;
-        const ctx = primePosAudioContext();
-        if (!ctx || ctx.state !== "running") return;
-
-        try {
-            const now = ctx.currentTime;
-            const playTone = (freqHz, startOffset, durationSec, peakGain) => {
-                const osc = ctx.createOscillator();
-                const gain = ctx.createGain();
-                osc.type = "triangle";
-                osc.frequency.setValueAtTime(freqHz, now + startOffset);
-                gain.gain.setValueAtTime(0.0001, now + startOffset);
-                gain.gain.exponentialRampToValueAtTime(peakGain, now + startOffset + 0.015);
-                gain.gain.exponentialRampToValueAtTime(0.0001, now + startOffset + durationSec);
-                osc.connect(gain);
-                gain.connect(ctx.destination);
-                osc.start(now + startOffset);
-                osc.stop(now + startOffset + durationSec + 0.02);
-            };
-
-            if (isSoftPreviewOrMempool) {
-                playTone(880, 0, 0.16, 0.09);
-            } else {
-                // Crisp 2-note counter register chime (E6 -> B6)
-                playTone(1318.5, 0, 0.16, 0.14);
-                playTone(1975.5, 0.11, 0.32, 0.16);
-            }
-        } catch (e) {}
-    }
-
-    // --- 4. TAB 4: KEYLESS MERCHANT & COMMUNITY POS (0-CONF -> 1-CONF UPGRADE) ---
     function showPosNotice(htmlMsg, isError = true) {
-        pocket().setNoticeBox("pos-status-msg", htmlMsg, isError, htmlMsg ? "always" : "none");
+        pocket().setNoticeBox("pos-status-msg", htmlMsg, isError, "always");
     }
 
     function hidePosNotice() {
         pocket().setNoticeBox("pos-status-msg", "");
     }
 
-    function ensurePosStageControls() {
-        const P = pocket();
-        const stageBox = P.byId("pos-qr-display-box");
-        if (!stageBox || P.byId("pos-live-toolbar")) return;
-
-        // Top toolbar inside QR card (hidden automatically on single-page QR print)
-        const toolbar = document.createElement("div");
-        toolbar.id = "pos-live-toolbar";
-        toolbar.className = "flex-between pos-hide-print";
-        toolbar.style.marginBottom = "8px";
-        toolbar.innerHTML = `
-            <span id="pos-wakelock-badge" style="font-family:var(--font-mono); font-size:10px; font-weight:700; color:#64748b;">📱 POS LIVE</span>
-            <div style="display:inline-flex; gap:6px; align-items:center;">
-                <button type="button" id="btn-pos-toggle-chime" class="zap-mini-btn">🔔 CHIME: ON</button>
-                <button type="button" id="btn-pos-print-sign" class="zap-mini-btn">🖨️ PRINT QR SIGN</button>
+    function renderPosPaidBannerHtml({ headline, matchCode = "", detailHtml }) {
+        const codeHtml = matchCode
+            ? `<div style="margin-bottom:6px;"><span class="match-code-chip">RECEIPT CODE ${esc(matchCode)}</span></div>`
+            : "";
+        return `
+            <div style="font-family:var(--font-mono); font-size:16px; margin-bottom:5px;">
+                ${esc(headline)}
+            </div>
+            ${codeHtml}
+            <div style="font-size:11.5px; font-weight:500;">
+                ${detailHtml}
             </div>
         `;
-        stageBox.insertBefore(toolbar, stageBox.firstChild);
-
-        // Cumulative session tally box for Static Counter / Tip Jar QRs & shift totals
-        const tallyEl = document.createElement("div");
-        tallyEl.id = "pos-session-tally";
-        tallyEl.className = "quote-box pos-hide-print";
-        tallyEl.style.display = "none";
-        tallyEl.style.textAlign = "left";
-        tallyEl.style.marginTop = "8px";
-        tallyEl.style.marginBottom = "6px";
-
-        const copyBtn = P.byId("btn-pos-copy-uri");
-        if (copyBtn && copyBtn.parentNode === stageBox) {
-            stageBox.insertBefore(tallyEl, copyBtn);
-        } else {
-            stageBox.appendChild(tallyEl);
-        }
-
-        const chimeBtn = P.byId("btn-pos-toggle-chime");
-        const printBtn = P.byId("btn-pos-print-sign");
-        if (chimeBtn) chimeBtn.onclick = () => togglePosChime();
-        if (printBtn) printBtn.onclick = () => window.print();
-        updatePosChimeBtnUi();
-        updatePosWakeBadgeUi();
     }
 
-    function stopPosPolling() {
-        if (posPollTimer) {
-            clearInterval(posPollTimer);
-            posPollTimer = null;
-        }
-        posPollInFlight = false;
+    function renderPosMempoolBannerHtml({ headline, bodyHtml }) {
+        return `
+            <div style="color:#fada5e; font-family:var(--font-mono); font-size:11.5px; font-weight:700; margin-bottom:4px;">
+                ${esc(headline)}
+            </div>
+            <div style="font-weight:500; color:#fceea7;">
+                ${bodyHtml}
+            </div>
+        `;
     }
 
-    function clearPosSaleSession(clearFormInputs = true) {
-        const P = pocket();
-        posSaleSeq++;
-        stopPosPolling();
-        activePosSale = null;
-        hidePosNotice();
-        releasePosWakeLock().catch(() => {});
-
-        if (clearFormInputs) {
-            const amtInp = P.byId("pos-amount-input");
-            const memoInp = P.byId("pos-memo-input");
-            if (amtInp) amtInp.value = "";
-            if (memoInp) memoInp.value = "";
+    function renderPosWaitingStatusHtml(sale, coldAddr) {
+        if (sale && !sale.isStatic && (sale.mempoolSeenTxid || sale.verifiedExitCounts.size > 0)) {
+            return `⏳ Payment seen in Bitcoin mempool (0/1 confirmations) — waiting for next block... (<a href="https://mempool.space/address/${esc(coldAddr)}" target="_blank" rel="noopener noreferrer" style="color:#0b4594; text-decoration:underline;">View on Bitcoin ↗</a>)`;
         }
-
-        const stageBox = P.byId("pos-qr-display-box");
-        const paidEl = P.byId("pos-paid-banner");
-        const memEl = P.byId("pos-mempool-banner");
-        const tallyEl = P.byId("pos-session-tally");
-
-        if (paidEl) { paidEl.style.display = "none"; paidEl.innerHTML = ""; }
-        if (memEl) { memEl.style.display = "none"; memEl.innerHTML = ""; }
-        if (tallyEl) { tallyEl.style.display = "none"; tallyEl.innerHTML = ""; }
-        if (stageBox) stageBox.style.display = "none";
+        const waitLabel = (sale && sale.isStatic)
+            ? "🟢 Static Counter QR live — waiting for taps..."
+            : "⏳ Waiting for customer tap...";
+        return `${waitLabel} (<a href="https://mempool.space/address/${esc(coldAddr)}" target="_blank" rel="noopener noreferrer" style="color:#0b4594; text-decoration:underline;">View Cold Address on Bitcoin ↗</a>)`;
     }
 
-    function renderPosRegisterCard(coldAddr, posProofCheck) {
-        const C = core();
-        const P = pocket();
-        const card = P.byId("pos-register-card");
-        if (!card || !posStationInfo) return;
+    function renderPosConnectionWarning() {
+        const pollSt = byId("pos-poll-status");
+        if (!pollSt) return;
+        pollSt.style.color = "#b45309";
+        pollSt.textContent = navigator.onLine === false
+            ? "⚠️ Network disconnected — reconnect to resume live payment checks..."
+            : "⚠️ Connection interrupted — retrying Station register automatically...";
+    }
 
-        const addrErr = C.explainInvalidRecipientAddress(coldAddr, posStationInfo);
-        if (addrErr) {
-            card.innerHTML = `
-                <span style="color:#be123c; font-weight:700;">⚠️ Cold Wallet Not Configured:</span> ${P.esc(addrErr)}<br>
-                <span style="font-size:11.5px;">Set <span class="inline-code">STATION_COLD_ADDRESS</span> in <span class="inline-code">nah_station.env</span> to your offline paper Cold Wallet (<span class="inline-code">bc1p...</span>) — applies live within 20s.</span>
-            `;
+    function primePosAudioContext() {
+        try {
+            const Ctx = window.AudioContext || window.webkitAudioContext;
+            if (!Ctx) return;
+            if (!posAudioCtx || posAudioCtx.state === "closed") {
+                posAudioCtx = new Ctx();
+            }
+            if (posAudioCtx.state === "suspended") {
+                posAudioCtx.resume().catch(() => {});
+            }
+        } catch (e) {}
+    }
+
+    function playPosSuccessTone() {
+        try {
+            primePosAudioContext();
+            if (!posAudioCtx) return;
+            const osc = posAudioCtx.createOscillator();
+            const gain = posAudioCtx.createGain();
+            osc.type = "sine";
+            osc.frequency.setValueAtTime(660, posAudioCtx.currentTime);
+            osc.frequency.setValueAtTime(880, posAudioCtx.currentTime + 0.09);
+            gain.gain.setValueAtTime(0.08, posAudioCtx.currentTime);
+            gain.exponentialRampToValueAtTime
+                ? gain.exponentialRampToValueAtTime(0.001, posAudioCtx.currentTime + 0.28)
+                : gain.gain.exponentialRampToValueAtTime(0.001, posAudioCtx.currentTime + 0.28);
+            osc.connect(gain);
+            gain.connect(posAudioCtx.destination);
+            osc.start();
+            osc.stop(posAudioCtx.currentTime + 0.29);
+        } catch (e) {}
+    }
+
+    function recordPosSalePayment({
+        sale,
+        amountBig,
+        verb,
+        headlineSuffix = "",
+        matchCode = "",
+        detailHtml,
+        singlePaidStatusText,
+        clearStaticMempool = false
+    }) {
+        const amtStr = core().formatNahInt(amountBig);
+        sale.tapCount = (sale.tapCount || 0) + 1;
+        playPosSuccessTone();
+
+        const banner = byId("pos-paid-banner");
+        const memBanner = byId("pos-mempool-banner");
+        const pollSt = byId("pos-poll-status");
+
+        if (sale.isStatic) {
+            if (clearStaticMempool) {
+                sale.mempoolSeenTxid = "";
+                if (memBanner) memBanner.style.display = "none";
+            }
+            if (banner) {
+                banner.style.display = "block";
+                banner.innerHTML = renderPosPaidBannerHtml({
+                    headline: `✅ TAP #${sale.tapCount}: +${amtStr} ${verb}${headlineSuffix}!`,
+                    matchCode,
+                    detailHtml
+                });
+            }
+            if (pollSt) {
+                pollSt.style.color = "#059669";
+                pollSt.textContent = "🟢 Static Counter QR live — ready for next tap...";
+            }
             return;
         }
 
-        const switchBtnHtml = P.buildSafeBoundSwitchBtn(
-            activePosStationUrl,
-            posUrlBinding,
-            "data-switch-pos-station",
-            "SWITCH POS TO BOUND STATION URL"
-        );
-
-        const bounds = P.getPocketZapFloorBounds(posStationInfo);
-        const feePpm = bounds.sendFeePpm;
-
-        let healthLineHtml;
-        if (posUrlBinding && !posUrlBinding.ok) {
-            healthLineHtml = `<div style="color:#be123c; font-weight:700; margin-top:5px;">🛡️ URL Binding Alert: ${P.esc(posUrlBinding.reason)}${switchBtnHtml}</div>`;
-        } else if (posProofCheck && !posProofCheck.allowCounterTap) {
-            healthLineHtml = `<div style="color:#be123c; font-weight:700; margin-top:5px;">🚨 Local Pocket Taps Paused: ${P.esc(posProofCheck.reason)} — Counter QRs fall back automatically to direct Bitcoin timechain payments to your Cold Wallet.</div>`;
-        } else if (posProofCheck && posProofCheck.health && posProofCheck.health.explorerOfflineOnly) {
-            healthLineHtml = `<div style="color:#b45309; font-weight:700; margin-top:5px;">⏳ ${P.esc(posProofCheck.reason)}</div>`;
-        } else {
-            healthLineHtml = `<div style="color:#059669; font-weight:700; margin-top:5px;">✓ 1-for-1 Bitcoin Vault Verified • Min Tap: ${C.formatNahInt(bounds.minTapBig)} • Counter Fee: ${P.esc(P.formatFeeRatePlain(feePpm))}</div>`;
+        sale.paid = true;
+        syncPosWakeLock().catch(() => {});
+        if (memBanner) memBanner.style.display = "none";
+        if (banner) {
+            banner.style.display = "block";
+            banner.innerHTML = renderPosPaidBannerHtml({
+                headline: `✅ ${verb} ${amtStr}${headlineSuffix}!`,
+                matchCode,
+                detailHtml
+            });
         }
-
-        card.innerHTML = `
-            <div class="flex-between">
-                <span style="font-family:var(--font-mono); font-size:10.5px; font-weight:700; color:#0b4594;">❄️ MATCH COLD WALLET FIRST &amp; LAST 6 CHARS:</span>
-                <div style="display:inline-flex; gap:5px;">
-                    <button type="button" class="zap-mini-btn" data-copy-text="${P.esc(coldAddr)}">📋 COPY</button>
-                    <a href="https://mempool.space/address/${P.esc(coldAddr)}" target="_blank" rel="noopener noreferrer" class="zap-mini-btn" style="text-decoration:none;">Mempool ↗</a>
-                </div>
-            </div>
-            <div style="font-family:var(--font-mono); font-size:11.5px; font-weight:700; word-break:break-all; margin-top:4px;">
-                ${P.formatAddressHighlight(coldAddr)}
-            </div>
-            ${healthLineHtml}
-        `;
+        if (pollSt) {
+            pollSt.style.color = "#059669";
+            pollSt.textContent = singlePaidStatusText;
+        }
     }
 
-    async function renderPosRecentPaymentsList(recentTransfers, coldAddr, stPkHex, stationUrl) {
-        const C = core();
-        const P = pocket();
-        const listEl = P.byId("pos-recent-list");
-        if (!listEl) return;
-
-        const myRenderSeq = ++posRecentRenderSeq;
-        const rows = [];
-
-        for (const tx of (recentTransfers || []).slice(0, 24)) {
-            if (!tx || String(tx.recipient_address || "").toLowerCase() !== coldAddr) continue;
-            const rail = String(tx.rail || "").trim().toUpperCase();
-            if (rail !== "POCKET_TO_POCKET" && rail !== "POCKET_WITHDRAW" && rail !== "SPONSORED_WITHDRAW") continue;
-
-            const sigOk = await C.verifyPaymentReceipt(tx, stPkHex);
-            if (myRenderSeq !== posRecentRenderSeq) return;
-            if (!sigOk) continue;
-
-            const railLabel = rail === "POCKET_TO_POCKET" ? "⚡ 0.1s Counter Tap" : "⛓️ Timechain Payout";
-            rows.push(`
-                <div class="receipt-row flex-between">
-                    <div style="min-width:0; flex:1;">
-                        <strong style="font-family:var(--font-mono); color:#059669;">+${C.formatNahInt(tx.amount_nah)}</strong>
-                        ${P.renderReceiptCodeAndProofHtml(tx, stationUrl, true)}
-                        <div style="font-size:11px; color:#475569; margin-top:2px;">
-                            ${railLabel} from ${P.shortAddress(tx.sender_address)}
-                        </div>
-                    </div>
-                    <span style="font-size:10.5px; color:#64748b; white-space:nowrap;">${P.esc(P.formatLocalTime(tx.created_at))}</span>
-                </div>
-            `);
-            if (rows.length >= 14) break;
-        }
-
-        if (myRenderSeq !== posRecentRenderSeq) return;
-        listEl.innerHTML = rows.length > 0
-            ? rows.join("")
-            : "No counter payments recorded yet on this Station's Cold Wallet register.";
+    function getActivePosQrPayload() {
+        if (!posActiveSale) return "";
+        return posQrFormat === "web" ? posActiveSale.webUri : posActiveSale.rawUri;
     }
 
-    async function connectPosStation(rawUrl, isManual = false) {
+    function renderActivePosQrPayload() {
+        const P = pocket();
+        const btnWeb = byId("btn-pos-mode-web");
+        const btnRaw = byId("btn-pos-mode-raw");
+        if (!posActiveSale) {
+            if (btnWeb) btnWeb.classList.toggle("active", posQrFormat === "web");
+            if (btnRaw) btnRaw.classList.toggle("active", posQrFormat === "raw");
+            return;
+        }
+        P.renderQrModeStage({
+            format: posQrFormat,
+            webBtn: btnWeb,
+            rawBtn: btnRaw,
+            svgSlot: byId("pos-qr-svg-slot"),
+            uriEl: byId("pos-uri-text"),
+            rawNahUri: posActiveSale.rawUri,
+            webUri: posActiveSale.webUri
+        });
+    }
+
+    async function loadMerchantPosStation(rawUrl, forceVaultRefresh = false) {
         const C = core();
         const P = pocket();
-        const inp = P.byId("pos-station-input");
-        const card = P.byId("pos-register-card");
+        const card = byId("pos-register-card");
+        const inp = byId("pos-station-input");
+        const amtInp = byId("pos-amount-input");
+        const loadBtn = byId("btn-pos-connect");
+        stopPosPolling();
+        hidePosNotice();
 
         let normUrl;
         try {
-            normUrl = C.coerceStationInputUrl(rawUrl || (inp && inp.value) || activePosStationUrl || P.DEFAULT_STATION_URL, true);
+            normUrl = C.coerceStationInputUrl(rawUrl || (inp && inp.value) || P.DEFAULT_STATION_URL, true);
         } catch (err) {
-            if (isManual) showPosNotice("⚠️ " + P.esc((err && err.message) || "Invalid Station HTTPS URL."), true);
+            if (card) card.innerHTML = `<span style="color:#be123c;">⚠️ ${esc(err.message)}</span>`;
             return false;
         }
 
-        const mySeq = ++posConnectSeq;
-        const reqStartMs = Date.now();
-
-        if (activePosSale && activePosSale.stationUrl !== normUrl) {
-            clearPosSaleSession(false);
+        const myPosConnSeq = ++posConnectSeq;
+        const reqStartedAtMs = Date.now();
+        if (posActiveSale && normUrl !== activePosStationUrl) clearPosSale();
+        if (inp) inp.value = normUrl;
+        if (card) card.textContent = "Loading Station register & checking live 1-for-1 proof...";
+        if (loadBtn) {
+            loadBtn.disabled = true;
+            loadBtn.textContent = "LOADING...";
         }
-        if (card) {
-            card.textContent = `Connecting to ${P.formatShopChipLabel(normUrl)} & verifying 1-for-1 Bitcoin Vault proof...`;
-        }
 
-        return await P.withButtonBusy(isManual ? "btn-pos-connect" : null, "LOADING...", async () => {
-            try {
-                const bundle = await P.fetchAndVerifyStationBundle(normUrl, isManual, reqStartMs);
-                if (mySeq !== posConnectSeq) return false;
+        try {
+            const bundle = await P.fetchAndVerifyStationBundle(normUrl, Boolean(forceVaultRefresh), reqStartedAtMs);
+            if (myPosConnSeq !== posConnectSeq) return false;
 
-                const coldAddr = P.getStationColdAddress(bundle.info);
-                let stateSnap = null;
-                let posProof = null;
-
-                if (C.isValidP2trAddress(coldAddr) && !C.getForbiddenRecipientReason(coldAddr, bundle.info)) {
-                    stateSnap = await P.fetchStationJson(normUrl, `/station/v1/state/${encodeURIComponent(coldAddr)}`, 9500);
-                    if (mySeq !== posConnectSeq) return false;
-                    posProof = await P.verifyPosStateProof({
-                        stationInfo: bundle.info,
-                        urlBind: bundle.urlBind,
-                        coldAddress: coldAddr,
-                        stateSnap,
-                        requestStartedAtMs: reqStartMs,
-                        nonBlockingVaultRefresh: !isManual
-                    });
-                }
-
-                activePosStationUrl = normUrl;
-                posStationInfo = bundle.info;
-                posUrlBinding = bundle.urlBind;
-                posLatestProofStatus = posProof;
-
-                if (inp) inp.value = normUrl;
-                if (isManual) hidePosNotice();
-
-                if (bundle.urlBind.ok && bundle.health.proofsOk && !bundle.health.confirmedDeficit && P.canPersistPosStation()) {
-                    P.writeStorageStr(P.POS_STATION_KEY, normUrl);
-                }
-
-                renderPosRegisterCard(coldAddr, posProof);
-                await renderPosRecentPaymentsList(
-                    (stateSnap && stateSnap.recent_transfers) || [],
-                    coldAddr,
-                    bundle.info.station_pubkey_hex,
-                    normUrl
-                );
-                return true;
-            } catch (err) {
-                if (mySeq !== posConnectSeq) return false;
-                const msg = (err && err.message) || "Could not load Station POS.";
-                if (card) card.innerHTML = `<span style="color:#be123c; font-weight:700;">❌ ${P.esc(msg)}</span>`;
-                if (isManual) showPosNotice("❌ " + P.esc(msg), true);
-                return false;
+            const info = bundle.info;
+            const health = bundle.health;
+            const coldAddr = P.getStationColdAddress(info);
+            if (!C.isValidP2trAddress(coldAddr)) {
+                throw new Error("Station has not configured a personal bc1p Cold Wallet address yet.");
             }
-        }, "LOAD POS");
+            const forbiddenCold = C.getForbiddenRecipientReason(coldAddr, info);
+            if (forbiddenCold) {
+                throw new Error(`Station has not configured a personal Cold Wallet address yet (${forbiddenCold})`);
+            }
+
+            activePosStationUrl = normUrl;
+            posStationInfo = info;
+            posUrlBinding = bundle.urlBind;
+            posReserveHealth = health;
+            posColdAddress = coldAddr;
+            posLoadedOnce = true;
+            if (P.canPersistPosStation() && bundle.urlBind.ok && health.proofsOk && !health.confirmedDeficit) {
+                P.writeStorageStr(P.POS_STATION_KEY, normUrl);
+            }
+
+            const minTr = P.getPolicyBound(info, "min_transfer_nah", 1n);
+            const feePpm = Number((info.fee_schedule && info.fee_schedule.send_fee_ppm) ?? 1);
+            if (amtInp) amtInp.placeholder = `e.g. 250,000 (min ${C.formatNahInt(minTr)})`;
+
+            const privateNote = bundle.urlBind.privateUnbound ? " • Private/Unbound URL" : "";
+            const posFixBtn = P.buildSafeBoundSwitchBtn(normUrl, bundle.urlBind, "data-switch-pos-station", "LOAD BOUND POS URL");
+
+            let headColor = "#be123c";
+            let headLine = `🚨 Reserve Alert: ${esc(health.reason)}`;
+            if (!bundle.urlBind.ok) {
+                headLine = `🛡️ URL Mismatch: ${esc(bundle.urlBind.reason)}`;
+            } else if (health.reserveHealthy) {
+                headColor = "#059669";
+                headLine = `✓ Register Ready • 1-for-1 Verified${esc(privateNote)}`;
+            } else if (info.indexer_synced === false) {
+                headColor = "#b45309";
+                headLine = `⏳ Register Syncing • ${esc(info.status_note || "Catching up with latest Bitcoin timechain block")}${esc(privateNote)}`;
+            } else if (health.explorerOfflineOnly) {
+                headColor = "#b45309";
+                headLine = `⏳ Register Ready • Signed Proof OK (Bitcoin Timechain Explorer Unreachable)${esc(privateNote)}`;
+            }
+
+            if (card) {
+                card.innerHTML = `
+                    <div style="color:${headColor}; font-weight:700; margin-bottom:4px;">
+                        ${headLine}
+                    </div>
+                    ${posFixBtn}
+                    <div style="word-break:break-all; font-family:var(--font-mono); font-size:11px;">
+                        ❄️ Cold Wallet Target: <strong>${P.formatAddressHighlight(coldAddr)}</strong>
+                    </div>
+                    <div style="font-size:11px; color:#64748b; margin-top:3px;">
+                        Min counter sale: <strong>${C.formatNahInt(minTr)}</strong> • Fee: <strong>${esc(P.formatFeeRatePlain(feePpm))}</strong>
+                    </div>
+                `;
+            }
+
+            await pollPosCounterState(false);
+            return true;
+        } catch (err) {
+            if (myPosConnSeq !== posConnectSeq) return false;
+            posStationInfo = null;
+            posUrlBinding = null;
+            posReserveHealth = null;
+            posColdAddress = "";
+            if (card) card.innerHTML = `<span style="color:#be123c;">❌ ${esc(err.message || "Could not load Station POS")}</span>`;
+            return false;
+        } finally {
+            if (myPosConnSeq === posConnectSeq && loadBtn) {
+                loadBtn.disabled = false;
+                loadBtn.textContent = "LOAD POS";
+            }
+        }
     }
 
-    function syncPosSaleQrPayload(sale, allowLocalTaps) {
-        const C = core();
-        sale.allowLocalTaps = Boolean(allowLocalTaps);
-        sale.rawNahUri = C.encodeNahPaymentUri({
-            recipientAddress: sale.coldAddr,
-            amountNah: sale.amountBig,
-            stationUrl: sale.allowLocalTaps ? sale.stationUrl : "",
-            preferredRail: sale.allowLocalTaps ? "" : "L1",
-            memo: sale.memo
-        });
-        sale.webUri = C.encodeNahWebQrUrl(sale.rawNahUri);
-    }
-
-    function renderPosQrStage() {
-        if (!activePosSale) return;
-        const P = pocket();
-        ensurePosStageControls();
-        activePosSale.activePayload = P.renderQrModeStage({
-            format: activePosSale.qrFormat,
-            webBtn: P.byId("btn-pos-mode-web"),
-            rawBtn: P.byId("btn-pos-mode-raw"),
-            svgSlot: P.byId("pos-qr-svg-slot"),
-            uriEl: P.byId("pos-uri-text"),
-            rawNahUri: activePosSale.rawNahUri,
-            webUri: activePosSale.webUri
-        });
-    }
-
-    function renderPosSessionTally(sale) {
-        const C = core();
-        const P = pocket();
-        const tallyEl = P.byId("pos-session-tally");
-        if (!tallyEl || !sale) return;
-
-        if (!sale.isStatic && sale.paidEvents.length <= 1 && sale.watchedMempoolMap.size === 0) {
-            tallyEl.style.display = "none";
-            tallyEl.innerHTML = "";
+    async function pollPosCounterState(scheduleNext = true) {
+        if (!posStationInfo || !posColdAddress) return;
+        if (posPollInFlight) {
+            const delay = nextPosPollDelay();
+            if (scheduleNext && delay > 0 && !posPollTimer && !document.hidden) {
+                posPollTimer = setTimeout(() => pollPosCounterState(true), delay);
+            }
             return;
         }
 
-        const recentHitsHtml = sale.paidEvents.slice(0, 4).map((ev) => {
-            const badge = ev.matchCode
-                ? `<span class="receipt-code-tag">${P.esc(ev.matchCode)}</span>`
-                : `<span class="receipt-code-tag">BLOCK #${P.esc(ev.blockHeight || "1+")}</span>`;
-            return `<div class="quote-row" style="font-size:11px;"><span>#${ev.tapNumber} ${badge} (${P.shortAddress(ev.senderAddr || "Bitcoin L1")})</span><strong>+${C.formatNahInt(ev.amountBig)}</strong></div>`;
-        }).join("");
-
-        tallyEl.style.display = "block";
-        tallyEl.innerHTML = `
-            <div class="quote-row">
-                <span>Session Verified Payments (${sale.tapCount}):</span>
-                <strong style="color:#059669;">${C.formatNahInt(sale.totalCollectedBig)}</strong>
-            </div>
-            ${sale.watchedMempoolMap.size > 0 ? `<div class="quote-row" style="color:#b45309;"><span>Confirming in Bitcoin Mempool:</span><strong>${sale.watchedMempoolMap.size} tx</strong></div>` : ""}
-            ${recentHitsHtml ? `<div style="border-top:1px solid #dbeafe; margin-top:5px; padding-top:5px;">${recentHitsHtml}</div>` : ""}
-        `;
-    }
-
-    function renderPosMempoolStage(sale) {
         const C = core();
         const P = pocket();
-        const memEl = P.byId("pos-mempool-banner");
-        if (!memEl || !sale) return;
-
-        const pendingList = Array.from(sale.watchedMempoolMap.values());
-        if (pendingList.length === 0) {
-            memEl.style.display = "none";
-            memEl.innerHTML = "";
-            return;
-        }
-
-        const newest = pendingList[pendingList.length - 1];
-        const extraCnt = pendingList.length > 1 ? ` (+${pendingList.length - 1} more in mempool)` : "";
-        const fromTxt = newest.counterparty ? ` from ${P.shortAddress(newest.counterparty)}` : "";
-
-        memEl.style.display = "block";
-        memEl.innerHTML = `
-            ⚡ <strong>0-Conf Bitcoin Timechain Payment Detected (+${C.formatNahInt(newest.amountNahBig)}${P.esc(extraCnt)})</strong><br>
-            Seen in mempool${fromTxt} — waiting for <strong>1 Bitcoin block confirmation</strong> before marking final PAID.
-            <a href="https://mempool.space/tx/${P.esc(newest.txid)}" target="_blank" rel="noopener noreferrer" style="color:#00f0ff; font-weight:700; text-decoration:underline; margin-left:4px;">View Tx ↗</a>
-        `;
-    }
-
-    function recordPosSalePayment(sale, {
-        amountBig,
-        railType,
-        matchCode = "",
-        proofUrl = "",
-        senderAddr = "",
-        txid = "",
-        blockHeight = 0
-    }) {
-        const C = core();
-        const P = pocket();
-        if (!sale) return;
-
-        sale.tapCount += 1;
-        sale.totalCollectedBig += BigInt(amountBig);
-
-        const evObj = {
-            tapNumber: sale.tapCount,
-            amountBig: BigInt(amountBig),
-            railType,
-            matchCode,
-            proofUrl,
-            senderAddr,
-            txid,
-            blockHeight,
-            paidAtUnix: Math.floor(Date.now() / 1000)
-        };
-        sale.paidEvents.unshift(evObj);
-        if (sale.paidEvents.length > 25) sale.paidEvents.length = 25;
-
-        if (!sale.isStatic) {
-            sale.exactPaid = true;
-            sale.watchedMempoolMap.clear();
-            stopPosPolling();
-            releasePosWakeLock().catch(() => {});
-        }
-
-        renderPosMempoolStage(sale);
-        renderPosSessionTally(sale);
-        playPosRegisterChime(false);
-
-        const paidEl = P.byId("pos-paid-banner");
-        const pollEl = P.byId("pos-poll-status");
-        if (paidEl) {
-            const headline = sale.isStatic
-                ? `✓ TAP #${evObj.tapNumber} PAID: ${C.formatNahInt(evObj.amountBig)}`
-                : `✓ PAYMENT VERIFIED: ${C.formatNahInt(evObj.amountBig)}`;
-            const codeChipHtml = matchCode
-                ? `<div><span class="match-code-chip">RECEIPT ${P.esc(matchCode)}</span></div>`
-                : `<div><span class="match-code-chip">BITCOIN BLOCK #${P.esc(blockHeight || "CONFIRMED")}</span></div>`;
-            const railDesc = railType === "POCKET_TAP"
-                ? `0.1s Pocket Tap from ${P.shortAddress(senderAddr)}`
-                : `1-Conf Bitcoin Timechain Settlement${senderAddr ? ` from ${P.shortAddress(senderAddr)}` : ""}`;
-            const verifyLink = proofUrl
-                ? ` • <a href="${P.esc(proofUrl)}" target="_blank" rel="noopener noreferrer" style="color:#fef08a; text-decoration:underline;">Signed Proof ↗</a>`
-                : (txid ? ` • <a href="https://mempool.space/tx/${P.esc(txid)}" target="_blank" rel="noopener noreferrer" style="color:#fef08a; text-decoration:underline;">Mempool Tx ↗</a>` : "");
-
-            paidEl.style.display = "block";
-            paidEl.innerHTML = `
-                <div style="font-size:15.5px; letter-spacing:0.35px; margin-bottom:4px;">${P.esc(headline)}</div>
-                ${codeChipHtml}
-                <div style="font-size:11.5px; font-weight:600; color:#d1fae5; margin-top:4px;">${railDesc}${verifyLink}</div>
-            `;
-        }
-
-        if (pollEl) {
-            pollEl.textContent = sale.isStatic
-                ? `✅ Tap #${evObj.tapNumber} verified! Static QR remains live for the next customer...`
-                : "✅ Payment complete & cryptographically verified.";
-        }
-        P.scrollElementIntoViewSmooth("pos-qr-display-box");
-    }
-
-    async function pollPosCounterState() {
-        if (!activePosSale || posPollInFlight || document.hidden || !navigator.onLine) return;
-        const sale = activePosSale;
-        if (sale.exactPaid) return;
-
-        const C = core();
-        const P = pocket();
-        const mySeq = sale.seq;
+        const pollUrl = activePosStationUrl;
+        const pollCold = posColdAddress;
+        const pollPubkey = posStationInfo.station_pubkey_hex;
+        const saleSnap = posActiveSale;
+        const saleSeqAtStart = saleSnap ? saleSnap.saleSeq : posSaleSeq;
+        stopPosPolling();
         posPollInFlight = true;
 
         try {
-            const reqStartMs = Date.now();
-            const stateSnap = await P.fetchStationJson(
-                sale.stationUrl,
-                `/station/v1/state/${encodeURIComponent(sale.coldAddr)}`,
-                8000
-            ).catch(() => null);
-            if (!activePosSale || activePosSale.seq !== mySeq || sale.exactPaid) return;
+            const pollReqStartMs = Date.now();
+            const st = await P.fetchStationJson(pollUrl, `/station/v1/state/${encodeURIComponent(pollCold)}`);
+            if (pollUrl !== activePosStationUrl || pollCold !== posColdAddress || !posStationInfo) {
+                return;
+            }
 
-            if (stateSnap && typeof stateSnap === "object") {
-                const posProof = await P.verifyPosStateProof({
-                    stationInfo: sale.stationInfo,
-                    urlBind: sale.urlBind,
-                    coldAddress: sale.coldAddr,
-                    stateSnap,
-                    requestStartedAtMs: reqStartMs,
-                    nonBlockingVaultRefresh: true
-                });
-                if (!activePosSale || activePosSale.seq !== mySeq) return;
+            if (st && st.is_cold_register === false) {
+                posSaleSeq++;
+                posActiveSale = null;
+                posStationInfo = null;
+                posReserveHealth = null;
+                posColdAddress = "";
+                syncPosWakeLock().catch(() => {});
+                const qrBox = byId("pos-qr-display-box");
+                if (qrBox) qrBox.style.display = "none";
+                const regCard = byId("pos-register-card");
+                if (regCard) {
+                    regCard.innerHTML = `<span style="color:#be123c; font-weight:700;">⚠️ Station Cold Wallet address changed — tap LOAD POS above to refresh.</span>`;
+                }
+                showPosNotice("⚠️ This Station's Cold Wallet address was updated on the server — tap <strong>LOAD POS</strong> above before ringing up the next sale.");
+                return;
+            }
 
-                posLatestProofStatus = posProof;
-                renderPosRegisterCard(sale.coldAddr, posProof);
+            const posProof = await P.verifyPosStateProof({
+                stationInfo: posStationInfo,
+                urlBind: posUrlBinding,
+                coldAddress: pollCold,
+                stateSnap: st,
+                requestStartedAtMs: pollReqStartMs,
+                nonBlockingVaultRefresh: true
+            });
+            if (pollUrl !== activePosStationUrl || pollCold !== posColdAddress || !posStationInfo) {
+                return;
+            }
+            posReserveHealth = posProof.health;
 
-                // Dynamically downgrade/upgrade QR local-tap hint if Station reserve health changes mid-shift
-                if (posProof.allowCounterTap !== sale.allowLocalTaps) {
-                    syncPosSaleQrPayload(sale, posProof.allowCounterTap);
-                    renderPosQrStage();
-                    const pollEl = P.byId("pos-poll-status");
-                    if (pollEl && !sale.exactPaid) {
-                        pollEl.textContent = sale.allowLocalTaps
-                            ? "⏳ Listening for 0.1s Pocket taps & direct Bitcoin timechain payments..."
-                            : "⛓️ Local taps paused — QR switched to direct Bitcoin timechain Cold Wallet mode...";
+            if (posActiveSale && posActiveSale.saleSeq === saleSeqAtStart) {
+                const pollSt = byId("pos-poll-status");
+                if (!posProof.allowCounterTap) {
+                    showPosNotice(`🚨 <strong>Reserve Safety Alert:</strong> ${esc(posProof.reason)} — local Pocket taps are paused until 1-for-1 Vault backing is restored.`);
+                    if (pollSt && (posActiveSale.isStatic || !posActiveSale.paid)) {
+                        pollSt.style.color = "#be123c";
+                        pollSt.textContent = "🚨 Reserve proof / Vault deficit alert — local Pocket taps paused.";
+                    }
+                } else if (posActiveSale.pollFailures > 0 || posActiveSale.hadReserveAlert) {
+                    posActiveSale.pollFailures = 0;
+                    if (posActiveSale.hadReserveAlert) {
+                        posActiveSale.hadReserveAlert = false;
+                        hidePosNotice();
+                    }
+                    if (pollSt && (posActiveSale.isStatic || !posActiveSale.paid)) {
+                        const hasMempoolWait = !posActiveSale.isStatic && (posActiveSale.mempoolSeenTxid || posActiveSale.verifiedExitCounts.size > 0);
+                        pollSt.style.color = hasMempoolWait
+                            ? "#b45309"
+                            : ((posActiveSale.isStatic && posActiveSale.tapCount > 0) ? "#059669" : "#0b4594");
+                        pollSt.innerHTML = renderPosWaitingStatusHtml(posActiveSale, pollCold);
                     }
                 }
-
-                const txs = Array.isArray(stateSnap.recent_transfers) ? stateSnap.recent_transfers : [];
-                await renderPosRecentPaymentsList(txs, sale.coldAddr, sale.stPkHex, sale.stationUrl);
-                if (!activePosSale || activePosSale.seq !== mySeq || sale.exactPaid) return;
-
-                const freshLocalTaps = [];
-                for (const tx of txs) {
-                    if (!tx || !C.isHexStr(tx.transfer_id, 32)) continue;
-                    const tid = String(tx.transfer_id).toLowerCase();
-                    const recip = String(tx.recipient_address || "").toLowerCase();
-                    if (recip !== sale.coldAddr) continue;
-
-                    const rail = String(tx.rail || "").trim().toUpperCase();
-                    const amtBig = C.parseNonNegBigInt(tx.amount_nah, C.MAX_NAH_SUPPLY) ?? 0n;
-
-                    // Track post-baseline verified Vault withdrawals to coldAddr so L1 detector distinguishes customer exits from operator Cold Sweeps
-                    if (
-                        (rail === "POCKET_WITHDRAW" || rail === "SPONSORED_WITHDRAW") &&
-                        amtBig > 0n &&
-                        !sale.baselineTransferIds.has(tid) &&
-                        !sale.verifiedSessionExitTids.has(tid)
-                    ) {
-                        if (await C.verifyPaymentReceipt(tx, sale.stPkHex)) {
-                            sale.verifiedSessionExitTids.add(tid);
-                            sale.verifiedSessionExitAmounts.add(amtBig.toString());
-                        }
-                    }
-
-                    if (sale.seenTransferIds.has(tid)) continue;
-                    if (rail !== "POCKET_TO_POCKET" || !posProof.allowCounterTap) continue;
-                    freshLocalTaps.push(tx);
-                }
-
-                // Process oldest-first so Static Counter QRs number sequential customer taps in exact chronological order
-                for (const tx of freshLocalTaps.reverse()) {
-                    const tid = String(tx.transfer_id).toLowerCase();
-                    sale.seenTransferIds.add(tid);
-                    const amtBig = C.parseNonNegBigInt(tx.amount_nah, C.MAX_NAH_SUPPLY) ?? 0n;
-                    const matchesSale = sale.isStatic ? (amtBig >= sale.minTapBig) : (amtBig === sale.amountBig);
-                    if (!matchesSale) continue;
-
-                    const sigOk = await C.verifyPaymentReceipt(tx, sale.stPkHex);
-                    if (!activePosSale || activePosSale.seq !== mySeq) return;
-                    if (!sigOk) continue;
-
-                    recordPosSalePayment(sale, {
-                        amountBig: amtBig,
-                        railType: "POCKET_TAP",
-                        matchCode: C.formatReceiptMatchCode(tid),
-                        proofUrl: P.buildReceiptProofUrl(sale.stationUrl, tid),
-                        senderAddr: tx.sender_address
-                    });
-                    if (sale.exactPaid) return;
+                if (!posProof.allowCounterTap) {
+                    posActiveSale.hadReserveAlert = true;
                 }
             }
 
-            // Throttled Bitcoin timechain 0-conf mempool -> 1-conf block detector on STATION_COLD_ADDRESS
-            const nowMs = Date.now();
-            if ((nowMs - sale.lastL1PollAtMs) >= POS_L1_POLL_INTERVAL_MS) {
-                sale.lastL1PollAtMs = nowMs;
-                const exitAmts = Array.from(sale.verifiedSessionExitAmounts);
+            const allRecent = Array.isArray(st.recent_transfers) ? st.recent_transfers : [];
+            const incoming = allRecent.filter(
+                (tx) => tx && String(tx.recipient_address || "").toLowerCase() === pollCold
+            );
 
-                for (let step = 0; step < POS_MAX_L1_HITS_PER_CYCLE; step++) {
-                    const hit = await C.detectColdAddressMempoolNah({
-                        coldAddress: sale.coldAddr,
-                        vaultAddress: sale.stationInfo.vault_address,
-                        exactAmountNah: sale.isStatic ? 0n : sale.amountBig,
-                        minAmountNah: sale.minTapBig,
-                        baseline: sale.l1Baseline,
-                        watchedMempoolTxids: sale.watchedMempoolTxids,
-                        paidTxids: sale.paidTxids,
-                        verifiedVaultExitAmounts: exitAmts
-                    });
-                    if (!activePosSale || activePosSale.seq !== mySeq || !hit) break;
+            await renderPosRecentReceipts(incoming, pollPubkey, pollUrl, pollCold);
 
-                    if (!hit.confirmed) {
-                        const isNewMempool = !sale.watchedMempoolTxids.has(hit.txid);
-                        sale.watchedMempoolTxids.add(hit.txid);
-                        sale.watchedMempoolMap.set(hit.txid, hit);
-                        renderPosMempoolStage(sale);
-                        renderPosSessionTally(sale);
-                        if (isNewMempool) playPosRegisterChime(true);
-                    } else {
-                        sale.paidTxids.add(hit.txid);
-                        sale.watchedMempoolTxids.delete(hit.txid);
-                        sale.watchedMempoolMap.delete(hit.txid);
-                        recordPosSalePayment(sale, {
-                            amountBig: hit.amountNahBig,
-                            railType: "TIMECHAIN_L1",
-                            senderAddr: hit.counterparty,
-                            txid: hit.txid,
-                            blockHeight: hit.blockHeight
-                        });
-                        if (sale.exactPaid) return;
+            if (posActiveSale && posActiveSale.saleSeq === saleSeqAtStart && (posActiveSale.isStatic || !posActiveSale.paid)) {
+                posActiveSale.pollCount = (posActiveSale.pollCount || 0) + 1;
+                const minTr = P.getPolicyBound(posStationInfo, "min_transfer_nah", 1n);
+                let sawNewExitReceipt = false;
+
+                if (posProof.allowCounterTap) {
+                    const orderedNew = incoming.slice().reverse();
+                    for (const tx of orderedNew) {
+                        if (!tx || !tx.transfer_id || posActiveSale.baselineIds.has(tx.transfer_id)) continue;
+                        const txTs = Number(tx.created_at || 0);
+                        if (posActiveSale.serverFloorTs > 0 && txTs > 0 && txTs < posActiveSale.serverFloorTs) {
+                            posActiveSale.baselineIds.add(tx.transfer_id);
+                            continue;
+                        }
+                        const txAmtBig = C.parseNonNegBigInt(tx.amount_nah, C.MAX_NAH_SUPPLY) ?? 0n;
+                        const amtMatches = posActiveSale.isStatic ? (txAmtBig >= minTr) : (txAmtBig === posActiveSale.amountBig);
+                        if (!amtMatches) {
+                            posActiveSale.baselineIds.add(tx.transfer_id);
+                            continue;
+                        }
+
+                        const sigOk = await C.verifyPaymentReceipt(tx, pollPubkey);
+                        if (!sigOk || !posActiveSale || posActiveSale.saleSeq !== saleSeqAtStart || pollUrl !== activePosStationUrl) {
+                            continue;
+                        }
+
+                        const rail = String(tx.rail || "").trim().toUpperCase();
+                        const matchCode = C.formatReceiptMatchCode(tx.transfer_id);
+                        const proofUrl = P.buildReceiptProofUrl(pollUrl, tx.transfer_id);
+                        const proofLink = proofUrl
+                            ? ` • <a href="${esc(proofUrl)}" target="_blank" rel="noopener noreferrer" style="color:#fef08a; text-decoration:underline;">Receipt ↗</a>`
+                            : "";
+
+                        if (rail === "POCKET_TO_POCKET") {
+                            posActiveSale.baselineIds.add(tx.transfer_id);
+                            const payerDetail = posActiveSale.isStatic
+                                ? `Signed Receipt Verified • Payer: ${P.shortAddress(tx.sender_address)} • ${esc(P.formatLocalTime(tx.created_at))}${proofLink}`
+                                : `Signed Receipt Verified • Payer: ${P.shortAddress(tx.sender_address)}${proofLink}`;
+                            recordPosSalePayment({
+                                sale: posActiveSale,
+                                amountBig: txAmtBig,
+                                verb: "PAID",
+                                matchCode,
+                                detailHtml: payerDetail,
+                                singlePaidStatusText: "✓ Instant Pocket payment settled & queued for Cold Wallet sweep."
+                            });
+                            if (!posActiveSale.isStatic) break;
+                        } else if (rail === "POCKET_WITHDRAW" || rail === "SPONSORED_WITHDRAW") {
+                            posActiveSale.baselineIds.add(tx.transfer_id);
+                            const amtKey = txAmtBig.toString();
+                            posActiveSale.verifiedExitCounts.set(amtKey, (posActiveSale.verifiedExitCounts.get(amtKey) || 0) + 1);
+                            const codeQueue = posActiveSale.exitMatchCodesByAmt.get(amtKey) || [];
+                            codeQueue.push(matchCode);
+                            posActiveSale.exitMatchCodesByAmt.set(amtKey, codeQueue);
+                            sawNewExitReceipt = true;
+
+                            const memBanner = byId("pos-mempool-banner");
+                            if (memBanner && (posActiveSale.isStatic || !posActiveSale.mempoolSeenTxid)) {
+                                memBanner.style.display = "block";
+                                memBanner.innerHTML = renderPosMempoolBannerHtml({
+                                    headline: `⏳ BITCOIN TIMECHAIN PAYOUT BROADCAST (0 CONFS • ${matchCode})`,
+                                    bodyHtml: `Buyer broadcast <strong>${C.formatNahInt(txAmtBig)}</strong> on the Bitcoin timechain — auto-upgrades to green once confirmed (<a href="https://mempool.space/address/${esc(pollCold)}" target="_blank" rel="noopener noreferrer" style="color:#00f0ff; text-decoration:underline;">View Cold Address on Bitcoin ↗</a>).`
+                                });
+                            }
+                            if (!posActiveSale.isStatic) {
+                                const pollSt = byId("pos-poll-status");
+                                if (pollSt) {
+                                    pollSt.style.color = "#b45309";
+                                    pollSt.innerHTML = renderPosWaitingStatusHtml(posActiveSale, pollCold);
+                                }
+                            }
+                        }
                     }
+                }
+
+                if (posActiveSale && posActiveSale.saleSeq === saleSeqAtStart && pollUrl === activePosStationUrl && (posActiveSale.isStatic || !posActiveSale.paid)) {
+                    if (allRecent.length >= 40) {
+                        let minWindowTs = Infinity;
+                        for (const r of allRecent) {
+                            const rTs = Number((r && r.created_at) || 0);
+                            if (rTs > 0 && rTs < minWindowTs) minWindowTs = rTs;
+                        }
+                        if (Number.isFinite(minWindowTs) && minWindowTs > posActiveSale.serverFloorTs) {
+                            posActiveSale.serverFloorTs = minWindowTs;
+                        }
+                    }
+                    if (posActiveSale.baselineIds.size > 400) {
+                        const keep = new Set(Array.from(posActiveSale.baselineIds).slice(-200));
+                        for (const r of allRecent) {
+                            if (r && r.transfer_id) keep.add(r.transfer_id);
+                        }
+                        posActiveSale.baselineIds = keep;
+                    }
+                }
+
+                if ((posActiveSale.isStatic || !posActiveSale.paid) &&
+                    (sawNewExitReceipt || posActiveSale.pollCount === 1 || posActiveSale.pollCount % 3 === 0)) {
+                    const cleanVault = String(posStationInfo.vault_address || "").trim().toLowerCase();
+
+                    for (let step = 0; step < POS_MAX_L1_HITS_PER_POLL; step++) {
+                        if (!posActiveSale || posActiveSale.saleSeq !== saleSeqAtStart || (!posActiveSale.isStatic && posActiveSale.paid)) {
+                            break;
+                        }
+                        const activeVerifiedExitAmts = [];
+                        for (const [amtKey, cnt] of posActiveSale.verifiedExitCounts.entries()) {
+                            if (cnt > 0) activeVerifiedExitAmts.push(amtKey);
+                        }
+
+                        const hit = await C.detectColdAddressMempoolNah({
+                            coldAddress: pollCold,
+                            vaultAddress: cleanVault,
+                            exactAmountNah: posActiveSale.isStatic ? 0n : posActiveSale.amountBig,
+                            minAmountNah: posActiveSale.isStatic ? minTr : posActiveSale.amountBig,
+                            baseline: posActiveSale.coldBaseline,
+                            watchedMempoolTxids: posActiveSale.watchedMempoolTxids,
+                            paidTxids: posActiveSale.paidL1Txids,
+                            verifiedVaultExitAmounts: activeVerifiedExitAmts
+                        });
+                        if (!hit || !posActiveSale || posActiveSale.saleSeq !== saleSeqAtStart || pollUrl !== activePosStationUrl || (!posActiveSale.isStatic && posActiveSale.paid)) {
+                            break;
+                        }
+
+                        const isFromThisVault = Boolean(hit.fromVault);
+                        const hitAmtKey = hit.amountNahBig.toString();
+
+                        if (hit.confirmed) {
+                            posActiveSale.paidL1Txids.add(hit.txid);
+                            posActiveSale.watchedMempoolTxids.delete(hit.txid);
+                            if (posActiveSale.mempoolSeenTxid === hit.txid) {
+                                posActiveSale.mempoolSeenTxid = "";
+                            }
+
+                            let confirmedCode = posActiveSale.matchCodeByTxid.get(hit.txid) || "";
+                            posActiveSale.matchCodeByTxid.delete(hit.txid);
+
+                            if (isFromThisVault) {
+                                if (!confirmedCode) {
+                                    const q = posActiveSale.exitMatchCodesByAmt.get(hitAmtKey);
+                                    if (q && q.length > 0) {
+                                        confirmedCode = q.shift();
+                                        if (q.length === 0) posActiveSale.exitMatchCodesByAmt.delete(hitAmtKey);
+                                    }
+                                }
+                                const prevCnt = posActiveSale.verifiedExitCounts.get(hitAmtKey) || 0;
+                                if (prevCnt <= 1) {
+                                    posActiveSale.verifiedExitCounts.delete(hitAmtKey);
+                                    posActiveSale.exitMatchCodesByAmt.delete(hitAmtKey);
+                                } else {
+                                    posActiveSale.verifiedExitCounts.set(hitAmtKey, prevCnt - 1);
+                                }
+                            }
+
+                            const cpLow = String(hit.counterparty || "").trim().toLowerCase();
+                            const payerTxt = cpLow
+                                ? (cpLow === cleanVault ? " • Via Station Vault Payout" : ` • Payer: ${P.shortAddress(cpLow)}`)
+                                : "";
+                            const blkTxt = Number(hit.blockHeight || 0) > 0 ? `Block #${Number(hit.blockHeight).toLocaleString("en-US")}` : "Confirmed";
+                            const clearStaticMempool = Boolean(
+                                posActiveSale.verifiedExitCounts.size === 0 &&
+                                posActiveSale.watchedMempoolTxids.size === 0
+                            );
+
+                            recordPosSalePayment({
+                                sale: posActiveSale,
+                                amountBig: hit.amountNahBig,
+                                verb: "CONFIRMED",
+                                headlineSuffix: " ON BITCOIN",
+                                matchCode: confirmedCode,
+                                detailHtml: `${esc(blkTxt)}${payerTxt} • <a href="https://mempool.space/tx/${esc(hit.txid)}" target="_blank" rel="noopener noreferrer" style="color:#fef08a; text-decoration:underline;">View Tx ↗</a>`,
+                                singlePaidStatusText: `✓ Direct Bitcoin timechain payment confirmed (${blkTxt}).`,
+                                clearStaticMempool
+                            });
+                            if (!posActiveSale.isStatic) break;
+                        } else {
+                            posActiveSale.watchedMempoolTxids.add(hit.txid);
+                            posActiveSale.mempoolSeenTxid = hit.txid;
+
+                            if (isFromThisVault && !posActiveSale.matchCodeByTxid.has(hit.txid)) {
+                                const q = posActiveSale.exitMatchCodesByAmt.get(hitAmtKey);
+                                if (q && q.length > 0) {
+                                    posActiveSale.matchCodeByTxid.set(hit.txid, q.shift());
+                                    if (q.length === 0) posActiveSale.exitMatchCodesByAmt.delete(hitAmtKey);
+                                }
+                            }
+                            const boundCode = posActiveSale.matchCodeByTxid.get(hit.txid) || "";
+                            const codeSuffix = boundCode ? ` • ${boundCode}` : "";
+
+                            const memBanner = byId("pos-mempool-banner");
+                            if (memBanner) {
+                                memBanner.style.display = "block";
+                                memBanner.innerHTML = renderPosMempoolBannerHtml({
+                                    headline: `⏳ BITCOIN TIMECHAIN MEMPOOL DETECTED (0 CONFS${codeSuffix})`,
+                                    bodyHtml: `Buyer broadcast <strong>${C.formatNahInt(hit.amountNahBig)}</strong> on the Bitcoin timechain — auto-upgrades to green once confirmed (<a href="https://mempool.space/tx/${esc(hit.txid)}" target="_blank" rel="noopener noreferrer" style="color:#00f0ff; text-decoration:underline;">View Mempool Tx ↗</a>).`
+                                });
+                            }
+                            if (!posActiveSale.isStatic && posProof.allowCounterTap) {
+                                const pollSt = byId("pos-poll-status");
+                                if (pollSt) {
+                                    pollSt.style.color = "#b45309";
+                                    pollSt.innerHTML = renderPosWaitingStatusHtml(posActiveSale, pollCold);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (err) {
+            if (posActiveSale && posActiveSale.saleSeq === saleSeqAtStart && (posActiveSale.isStatic || !posActiveSale.paid)) {
+                posActiveSale.pollFailures = (posActiveSale.pollFailures || 0) + 1;
+                if (posActiveSale.pollFailures >= 2 || navigator.onLine === false) {
+                    renderPosConnectionWarning();
                 }
             }
         } finally {
             posPollInFlight = false;
         }
+
+        const nextDelay = nextPosPollDelay();
+        if (scheduleNext && nextDelay > 0 && posActiveSale && posActiveSale.saleSeq === saleSeqAtStart && !document.hidden) {
+            if (activeTabId === "tab-merchant") {
+                posPollTimer = setTimeout(() => pollPosCounterState(true), nextDelay);
+            }
+        }
     }
 
-    async function launchPosQrSession(isStaticQr = false) {
+    async function renderPosRecentReceipts(incomingList, stationPubkeyHex, stationUrl = activePosStationUrl, coldAddr = posColdAddress) {
         const C = core();
         const P = pocket();
+        const el = byId("pos-recent-list");
+        if (!el) return;
+        const myRenderSeq = ++posRecentRenderSeq;
+
+        if (!incomingList.length) {
+            el.innerHTML = `No payments recorded yet for ${P.shortAddress(coldAddr)}.`;
+            return;
+        }
+        const rows = [];
+        for (const tx of incomingList.slice(0, 12)) {
+            const ok = await C.verifyPaymentReceipt(tx, stationPubkeyHex);
+            if (myRenderSeq !== posRecentRenderSeq || stationUrl !== activePosStationUrl) return;
+            const isInstantPocket = String(tx.rail || "").trim().toUpperCase() === "POCKET_TO_POCKET";
+            const railBadge = isInstantPocket
+                ? `<span style="color:#059669; font-size:10.5px; font-weight:700; margin-left:4px;">⚡ INSTANT</span>`
+                : `<span style="background:#fff7ed; color:#9a3412; border:1px solid #f4a261; border-radius:4px; padding:1px 5px; font-size:9.5px; font-weight:700; margin-left:4px;">⛓️ TIMECHAIN (CHECK CONFS)</span>`;
+
+            rows.push(`
+                <div class="receipt-row flex-between" style="gap:8px;">
+                    <div>
+                        <strong style="font-family:var(--font-mono); color:${isInstantPocket ? "#059669" : "#9a3412"};">+${C.formatNahInt(tx.amount_nah)}</strong>
+                        ${P.renderReceiptCodeAndProofHtml(tx, stationUrl, ok)}
+                        ${railBadge}
+                        <div style="font-size:10.5px; color:#64748b; margin-top:2px;">From: ${P.shortAddress(tx.sender_address)}</div>
+                    </div>
+                    <span style="font-size:10.5px; color:#64748b; white-space:nowrap;">${esc(P.formatLocalTime(tx.created_at))}</span>
+                </div>
+            `);
+        }
+        if (myRenderSeq === posRecentRenderSeq && stationUrl === activePosStationUrl) {
+            el.innerHTML = rows.join("");
+        }
+    }
+
+    async function launchPosQrSession(isStaticMode = false) {
+        const C = core();
+        const P = pocket();
+        const makeBtn = byId("btn-pos-make-qr");
+        const staticBtn = byId("btn-pos-static-qr");
+        const activeBtn = isStaticMode ? staticBtn : makeBtn;
+        const defaultBtnLabel = isStaticMode ? "🪧 STATIC COUNTER QR" : "🧾 SHOW PAYMENT QR";
+        if ((makeBtn && makeBtn.disabled) || (staticBtn && staticBtn.disabled)) return;
+
         hidePosNotice();
         primePosAudioContext();
 
-        const stInp = P.byId("pos-station-input");
+        const stInp = byId("pos-station-input");
         let wantUrl = activePosStationUrl;
-        try {
-            wantUrl = C.coerceStationInputUrl((stInp && stInp.value) || activePosStationUrl || P.DEFAULT_STATION_URL, true);
-        } catch (err) {
-            showPosNotice("⚠️ " + P.esc((err && err.message) || "Invalid Station HTTPS URL."), true);
-            return;
+        if (stInp && stInp.value.trim()) {
+            try {
+                wantUrl = C.coerceStationInputUrl(stInp.value, true);
+            } catch (err) {
+                showPosNotice(`⚠️ ${esc(err.message)}`);
+                return;
+            }
         }
 
-        if (!posStationInfo || wantUrl !== activePosStationUrl) {
-            const ok = await connectPosStation(wantUrl, true);
-            if (!ok || !posStationInfo) return;
+        const needsFreshLoad = !posStationInfo || !posColdAddress || wantUrl !== activePosStationUrl ||
+            (posReserveHealth && (!posReserveHealth.proofsOk || posReserveHealth.confirmedDeficit));
+        if (needsFreshLoad) {
+            const ok = await loadMerchantPosStation(wantUrl, true);
+            if (!ok) {
+                showPosNotice("⚠️ Could not load your Station register — verify the Station HTTPS URL above and tap <strong>LOAD POS</strong>.");
+                return;
+            }
         }
-
         if (posUrlBinding && !posUrlBinding.ok) {
-            const fixBtn = P.buildSafeBoundSwitchBtn(activePosStationUrl, posUrlBinding, "data-switch-pos-station", "SWITCH POS TO BOUND STATION URL");
-            showPosNotice(`🛡️ <strong>Station URL Mismatch:</strong> ${P.esc(posUrlBinding.reason)}${fixBtn}`, true);
+            const fixBtn = P.buildSafeBoundSwitchBtn(activePosStationUrl, posUrlBinding, "data-switch-pos-station", "LOAD BOUND POS URL");
+            showPosNotice(`🛡️ <strong>Station URL Mismatch:</strong> ${esc(posUrlBinding.reason)}. Load the bound Station HTTPS URL before displaying a live payment QR.${fixBtn}`);
+            return;
+        }
+        if (posReserveHealth && (!posReserveHealth.proofsOk || posReserveHealth.confirmedDeficit)) {
+            showPosNotice(`🚨 <strong>Reserve Safety Gate:</strong> ${esc(posReserveHealth.reason)} — restore 1-for-1 Vault backing and tap <strong>LOAD POS</strong> before ringing up counter taps.`);
             return;
         }
 
-        const coldAddr = P.getStationColdAddress(posStationInfo);
-        const addrErr = C.explainInvalidRecipientAddress(coldAddr, posStationInfo);
-        if (addrErr) {
-            showPosNotice(`⚠️ <strong>Cold Wallet Required:</strong> ${P.esc(addrErr)}`, true);
-            return;
-        }
+        const amtInp = byId("pos-amount-input");
+        const memoInp = byId("pos-memo-input");
+        const minTr = P.getPolicyBound(posStationInfo, "min_transfer_nah", 1n);
+        const maxPay = P.getPolicyBound(posStationInfo, "max_payment_nahs", C.MAX_NAH_SUPPLY);
 
-        const bounds = P.getPocketZapFloorBounds(posStationInfo);
-        const amtInp = P.byId("pos-amount-input");
-        const memoInp = P.byId("pos-memo-input");
-        const cleanMemo = C.truncateUtf8Str((memoInp && memoInp.value) || "", 60);
-
-        let amountBig = 0n;
-        if (!isStaticQr) {
-            const parsedAmt = C.parseStrictNahAmount((amtInp && amtInp.value) || "");
-            if (!parsedAmt) {
-                showPosNotice("⚠️ Enter an exact whole-number <strong>nah</strong> sale price (or tap <strong>🪧 STATIC COUNTER QR</strong> for an open-amount counter sign).", true);
+        let amtBig = 0n;
+        if (!isStaticMode) {
+            const parsed = C.parseStrictNahAmount(amtInp ? amtInp.value : "");
+            if (!parsed || parsed < minTr) {
+                showPosNotice(`⚠️ Enter a whole-number sale price of at least <strong>${C.formatNahInt(minTr)}</strong> (or tap <strong>🪧 STATIC COUNTER QR</strong> to let buyers enter the amount).`);
                 if (amtInp) amtInp.focus();
                 return;
             }
-            if (parsedAmt < bounds.minTapBig) {
-                showPosNotice(`⚠️ Sale price is below this Station's <strong>${C.formatNahInt(bounds.minTapBig)}</strong> minimum counter tap.`, true);
+            if (parsed > maxPay) {
+                showPosNotice(`⚠️ Sale price exceeds this Station's single-tap limit (<strong>${C.formatNahInt(maxPay)}</strong>).`);
+                if (amtInp) amtInp.focus();
                 return;
             }
-            if (parsedAmt > bounds.maxPayBig) {
-                showPosNotice(`⚠️ Sale price exceeds this Station's single-payment cap of <strong>${C.formatNahInt(bounds.maxPayBig)}</strong>.`, true);
-                return;
-            }
-            amountBig = parsedAmt;
+            amtBig = parsed;
+        } else if (amtInp) {
+            amtInp.value = "";
         }
 
-        const btnId = isStaticQr ? "btn-pos-static-qr" : "btn-pos-make-qr";
-        const restoreLbl = isStaticQr ? "🪧 STATIC COUNTER QR" : "🧾 SHOW PAYMENT QR";
+        stopPosPolling();
+        const mySaleSeq = ++posSaleSeq;
+        const memo = C.truncateUtf8Str(String((memoInp && memoInp.value) || "").trim(), 60);
+        const snapReqStartMs = Date.now();
 
-        await P.withButtonBusy(btnId, "PREPARING QR...", async () => {
-            stopPosPolling();
-            const mySeq = ++posSaleSeq;
-            const reqStartMs = Date.now();
-
-            const [initState, l1Baseline] = await Promise.all([
-                P.fetchStationJson(activePosStationUrl, `/station/v1/state/${encodeURIComponent(coldAddr)}`, 8500).catch(() => null),
-                C.snapshotColdAddressBaseline(coldAddr)
+        let snap;
+        let coldBaseline;
+        try {
+            if (makeBtn) makeBtn.disabled = true;
+            if (staticBtn) staticBtn.disabled = true;
+            if (activeBtn) activeBtn.textContent = "⏳ LOCKING BASELINE...";
+            [snap, coldBaseline] = await Promise.all([
+                P.fetchStationJson(activePosStationUrl, `/station/v1/state/${encodeURIComponent(posColdAddress)}`),
+                C.snapshotColdAddressBaseline(posColdAddress)
             ]);
-            if (mySeq !== posSaleSeq) return;
+        } catch (err) {
+            showPosNotice(`⚠️ Cannot generate a live Payment QR while unable to reach <strong>${esc(activePosStationUrl)}</strong> — check your network connection and try again.`);
+            return;
+        } finally {
+            if (makeBtn) makeBtn.disabled = false;
+            if (staticBtn) staticBtn.disabled = false;
+            if (activeBtn) activeBtn.textContent = defaultBtnLabel;
+        }
 
-            let allowLocalTaps = Boolean(posStationInfo.indexer_synced !== false);
-            const baselineTransferIds = new Set();
-            const seenTransferIds = new Set();
+        if (mySaleSeq !== posSaleSeq) return;
 
-            if (initState && typeof initState === "object") {
-                const posProof = await P.verifyPosStateProof({
-                    stationInfo: posStationInfo,
-                    urlBind: posUrlBinding,
-                    coldAddress: coldAddr,
-                    stateSnap: initState,
-                    requestStartedAtMs: reqStartMs,
-                    nonBlockingVaultRefresh: true
-                });
-                if (mySeq !== posSaleSeq) return;
-                posLatestProofStatus = posProof;
-                renderPosRegisterCard(coldAddr, posProof);
-                allowLocalTaps = posProof.allowCounterTap;
-
-                for (const tx of (initState.recent_transfers || [])) {
-                    if (tx && C.isHexStr(tx.transfer_id, 32)) {
-                        const tid = String(tx.transfer_id).toLowerCase();
-                        baselineTransferIds.add(tid);
-                        seenTransferIds.add(tid);
-                    }
-                }
-            } else if (posLatestProofStatus) {
-                allowLocalTaps = Boolean(posLatestProofStatus.allowCounterTap);
-            }
-
-            const sale = {
-                seq: mySeq,
-                startedAtUnix: Math.floor(Date.now() / 1000),
-                isStatic: Boolean(isStaticQr),
-                amountBig,
-                minTapBig: bounds.minTapBig,
-                memo: cleanMemo,
-                coldAddr,
-                stationUrl: activePosStationUrl,
-                stationInfo: posStationInfo,
-                urlBind: posUrlBinding,
-                stPkHex: posStationInfo.station_pubkey_hex,
-                allowLocalTaps,
-                qrFormat: "web",
-                rawNahUri: "",
-                webUri: "",
-                activePayload: "",
-                baselineTransferIds,
-                seenTransferIds,
-                verifiedSessionExitTids: new Set(),
-                verifiedSessionExitAmounts: new Set(),
-                l1Baseline,
-                watchedMempoolTxids: new Set(),
-                watchedMempoolMap: new Map(),
-                paidTxids: new Set(),
-                lastL1PollAtMs: Date.now(),
-                tapCount: 0,
-                totalCollectedBig: 0n,
-                paidEvents: [],
-                exactPaid: false
-            };
-            syncPosSaleQrPayload(sale, allowLocalTaps);
-            activePosSale = sale;
-
-            ensurePosStageControls();
-            const stageBox = P.byId("pos-qr-display-box");
-            const paidEl = P.byId("pos-paid-banner");
-            const memEl = P.byId("pos-mempool-banner");
-            const headEl = P.byId("pos-sale-headline");
-            const pollEl = P.byId("pos-poll-status");
-
-            if (paidEl) { paidEl.style.display = "none"; paidEl.innerHTML = ""; }
-            if (memEl) { memEl.style.display = "none"; memEl.innerHTML = ""; }
-            if (headEl) {
-                const memoPart = cleanMemo ? ` • ${cleanMemo}` : "";
-                headEl.textContent = isStaticQr
-                    ? `🪧 STATIC COUNTER QR (OPEN nah AMOUNT)${memoPart}`
-                    : `🧾 PAY ${C.formatNahInt(amountBig)}${memoPart}`;
-            }
-            if (pollEl) {
-                pollEl.textContent = allowLocalTaps
-                    ? "⏳ Listening for 0.1s Pocket taps & direct Bitcoin timechain payments..."
-                    : "⛓️ Local Pocket taps paused — listening for direct Bitcoin timechain payments to Cold Wallet...";
-            }
-            if (stageBox) stageBox.style.display = "block";
-
-            renderPosQrStage();
-            renderPosSessionTally(sale);
-            syncPosWakeLock().catch(() => {});
-            P.scrollElementIntoViewSmooth(stageBox);
-
-            posPollTimer = setInterval(pollPosCounterState, POS_TAP_POLL_MS);
-        }, restoreLbl);
-    }
-
-    // --- 5. DEEP-LINK PEEK (#nah:), STRICT-CSP EVENT DELEGATION & APP BOOTLOADER ---
-    async function inspectIncomingDeepLink(isInitialBoot = false) {
-        const C = core();
-        const P = pocket();
-        const rawHash = String(window.location.hash || "").trim();
-        const bareHash = rawHash.replace(/^#+/, "").trim();
-        const lowBare = bareHash.toLowerCase();
-
-        if (bareHash && HASH_TO_TAB[lowBare]) {
-            openTab(HASH_TO_TAB[lowBare], false);
+        if (snap && snap.is_cold_register === false) {
+            posStationInfo = null;
+            posReserveHealth = null;
+            posColdAddress = "";
+            showPosNotice("⚠️ This Station's Cold Wallet address was updated on the server — tap <strong>LOAD POS</strong> above to load the new register address.");
             return;
         }
 
-        let incomingPayload = "";
-        if (bareHash) {
-            incomingPayload = rawHash;
-        } else if (isInitialBoot && window.location.search) {
-            try {
-                const sp = new URLSearchParams(window.location.search);
-                for (const key of ["nah", "uri", "qr"]) {
-                    const val = String(sp.get(key) || "").trim();
-                    if (val) {
-                        incomingPayload = val;
+        const livePosProof = await P.verifyPosStateProof({
+            stationInfo: posStationInfo,
+            urlBind: posUrlBinding,
+            coldAddress: posColdAddress,
+            stateSnap: snap,
+            requestStartedAtMs: snapReqStartMs,
+            nonBlockingVaultRefresh: false
+        });
+        if (mySaleSeq !== posSaleSeq) return;
+        posReserveHealth = livePosProof.health;
+        if (!livePosProof.allowCounterTap) {
+            showPosNotice(`🚨 <strong>Reserve Safety Gate:</strong> ${esc(livePosProof.reason)} — restore 1-for-1 Vault backing before displaying a counter QR.`);
+            return;
+        }
+
+        const baselineIds = new Set();
+        (snap.recent_transfers || []).forEach((tx) => {
+            if (tx && tx.transfer_id) baselineIds.add(tx.transfer_id);
+        });
+        const serverFloorTs = Math.max(0, Number(snap.server_unix_time || 0) - 1);
+
+        await renderPosRecentReceipts(
+            (snap.recent_transfers || []).filter((tx) => tx && String(tx.recipient_address || "").toLowerCase() === posColdAddress),
+            posStationInfo.station_pubkey_hex,
+            activePosStationUrl,
+            posColdAddress
+        );
+
+        const rawUri = C.encodeNahPaymentUri({
+            recipientAddress: posColdAddress,
+            amountNah: isStaticMode ? 0n : amtBig,
+            stationUrl: activePosStationUrl,
+            memo
+        });
+        const webUri = C.encodeNahWebQrUrl(rawUri);
+
+        posActiveSale = {
+            saleSeq: mySaleSeq,
+            isStatic: Boolean(isStaticMode),
+            amountBig: amtBig,
+            memo,
+            rawUri,
+            webUri,
+            baselineIds,
+            coldBaseline,
+            watchedMempoolTxids: new Set(),
+            paidL1Txids: new Set(),
+            verifiedExitCounts: new Map(),
+            exitMatchCodesByAmt: new Map(),
+            matchCodeByTxid: new Map(),
+            serverFloorTs,
+            paid: false,
+            tapCount: 0,
+            mempoolSeenTxid: "",
+            pollCount: 0,
+            pollFailures: 0,
+            hadReserveAlert: false
+        };
+
+        const qrBox = byId("pos-qr-display-box");
+        const banner = byId("pos-paid-banner");
+        const memBanner = byId("pos-mempool-banner");
+        const head = byId("pos-sale-headline");
+        const pollSt = byId("pos-poll-status");
+
+        if (banner) { banner.style.display = "none"; banner.innerHTML = ""; }
+        if (memBanner) { memBanner.style.display = "none"; memBanner.innerHTML = ""; }
+        if (head) {
+            head.textContent = isStaticMode
+                ? (`🪧 STATIC COUNTER QR` + (memo ? ` • ${memo}` : ` • Buyer enters nah`))
+                : (`💎 ${C.formatNahInt(amtBig)}` + (memo ? ` • ${memo}` : ""));
+        }
+        renderActivePosQrPayload();
+        if (pollSt) {
+            pollSt.style.color = "#0b4594";
+            pollSt.innerHTML = renderPosWaitingStatusHtml(posActiveSale, posColdAddress);
+        }
+        if (qrBox) {
+            qrBox.style.display = "block";
+            P.scrollElementIntoViewSmooth(qrBox);
+        }
+
+        syncPosWakeLock().catch(() => {});
+        posPollTimer = setTimeout(() => pollPosCounterState(true), POS_POLL_MS);
+    }
+
+    function clearPosSale() {
+        posSaleSeq++;
+        stopPosPolling();
+        hidePosNotice();
+        posActiveSale = null;
+        releasePosWakeLock().catch(() => {});
+        const qrBox = byId("pos-qr-display-box");
+        const banner = byId("pos-paid-banner");
+        const memBanner = byId("pos-mempool-banner");
+        const amtInp = byId("pos-amount-input");
+        const memoInp = byId("pos-memo-input");
+        if (banner) { banner.style.display = "none"; banner.innerHTML = ""; }
+        if (memBanner) { memBanner.style.display = "none"; memBanner.innerHTML = ""; }
+        if (qrBox) qrBox.style.display = "none";
+        if (amtInp) amtInp.value = "";
+        if (memoInp) memoInp.value = "";
+    }
+
+    function onMerchantTabActivated() {
+        if (!window.NahPayCore || !window.NahPayPocket) return;
+        if (!posLoadedOnce && navigator.onLine !== false) {
+            loadMerchantPosStation(activePosStationUrl, false);
+        } else if (posActiveSale && !posPollTimer) {
+            pollPosCounterState(true);
+        }
+    }
+
+    // --- 3. DEEP-LINK & HASH ROUTE INSPECTOR, STRICT-CSP DELEGATION & BOOT ---
+    function bindTabNavigationSync() {
+        document.addEventListener("click", (e) => {
+            const targetEl = (e.target && e.target.nodeType === 1) ? e.target : (e.target && e.target.parentElement);
+            if (!targetEl || typeof targetEl.closest !== "function") return;
+            const tabTrigger = targetEl.closest("[data-open-tab]");
+            if (!tabTrigger) return;
+            e.preventDefault();
+            const targetTab = tabTrigger.getAttribute("data-open-tab");
+            if (!targetTab) return;
+            if (tabTrigger.classList.contains("tab-btn")) {
+                openPayTab(targetTab, true);
+            } else {
+                setTimeout(() => openPayTab(targetTab, true), 65);
+            }
+        });
+    }
+
+    function inspectIncomingRoute(allowQueryFallback = false) {
+        const C = core();
+        const P = pocket();
+        let rawCandidate = "";
+        let isExplicitPayment = false;
+
+        try {
+            const rawHash = String(window.location.hash || "");
+            if (rawHash.length > 1) {
+                const hashBody = rawHash.replace(/^#+/, "").trim();
+                const tabMatch = HASH_TO_TAB[hashBody.toLowerCase()];
+                if (tabMatch) {
+                    return { tabId: tabMatch, uri: "", error: "" };
+                }
+                if (PAYMENT_HASH_PREFIX_RE.test(hashBody)) {
+                    rawCandidate = C.unwrapNahPaymentInput(rawHash) || hashBody;
+                    isExplicitPayment = true;
+                }
+            }
+            if (!isExplicitPayment && allowQueryFallback) {
+                const sp = new URLSearchParams(window.location.search || "");
+                for (const key of ["uri", "qr", "nah"]) {
+                    if (sp.has(key)) {
+                        const val = String(sp.get(key) || "").trim();
+                        rawCandidate = C.unwrapNahPaymentInput(val) || val;
+                        isExplicitPayment = true;
                         break;
                     }
                 }
-            } catch (e) {}
+            }
+        } catch (e) {
+            return { tabId: "", uri: "", error: "" };
         }
 
-        if (!incomingPayload) return;
-
-        let dec;
+        if (!isExplicitPayment) return { tabId: "", uri: "", error: "" };
+        if (!rawCandidate) {
+            return { tabId: "", uri: "", error: "Payment link is empty — ask the sender for a valid bc1p... #nah: link." };
+        }
         try {
-            dec = C.decodeNahPaymentUri(incomingPayload, P.getActivePocketStationUrl(), true);
+            const dec = C.decodeNahPaymentUri(rawCandidate, P.getActivePocketStationUrl(), true);
+            return { tabId: "", uri: dec.nah_uri, error: "" };
         } catch (err) {
-            openTab("tab-pocket", false);
-            P.showPocketNotice("⚠️ " + P.esc((err && err.message) || "Invalid #nah: payment link in URL."), true, true);
-            return;
-        }
-
-        openTab("tab-pocket", false);
-        if (P.getUnlockedAccount() && C.isSessionUnlocked() && !P.isColdRegisterUnlocked()) {
-            P.clearAddressBarDeepLink();
-            await drawers().routeDecodedPaymentUri(dec.nah_uri, { fromDeepLink: true });
-        } else {
-            P.setPendingDeepLinkUri(dec.nah_uri);
-            P.renderPendingDeepLinkNotice(true);
+            return { tabId: "", uri: "", error: (err && err.message) || "Invalid #nah: payment link." };
         }
     }
 
-    function togglePasswordFields(fieldIds, toggleBtnId) {
+    function handleIncomingRoute(isInitialBoot = false) {
+        const route = inspectIncomingRoute(isInitialBoot);
+        const C = core();
         const P = pocket();
-        const btn = P.byId(toggleBtnId);
-        const els = fieldIds.map((id) => P.byId(id)).filter(Boolean);
-        if (!els.length) return;
-        const makeVisible = els[0].type === "password";
-        els.forEach((el) => { el.type = makeVisible ? "text" : "password"; });
-        if (btn) btn.textContent = makeVisible ? "HIDE" : "SHOW";
+        const D = drawers();
+
+        if (route.tabId) {
+            openPayTab(route.tabId, false);
+            return route;
+        }
+        if (route.error) {
+            P.setPendingDeepLinkUri("");
+            P.clearAddressBarDeepLink();
+            openPayTab("tab-pocket", false);
+            P.showPocketNotice(`⚠️ <strong>Invalid Zap / Payment Link:</strong> ${esc(route.error)}`, true);
+            return route;
+        }
+        if (!route.uri) return route;
+
+        openPayTab("tab-pocket", false);
+        if (P.getUnlockedAccount() && C.isSessionUnlocked()) {
+            if (P.isColdRegisterUnlocked()) {
+                P.setPendingDeepLinkUri(route.uri);
+                P.renderPendingDeepLinkNotice(true);
+                return route;
+            }
+            if (P.isPocketActionBusy()) {
+                P.setPendingDeepLinkUri(route.uri);
+                P.showPocketNotice("⏳ Queued payment link — opening automatically once your current transaction finishes...", false);
+                return route;
+            }
+            if (navigator.onLine === false || !P.getWalletStateSnap()) {
+                P.setPendingDeepLinkUri(route.uri);
+                P.renderPendingDeepLinkNotice(true);
+                if (navigator.onLine !== false) P.refreshPocketState(false).catch(() => {});
+                return route;
+            }
+            P.setPendingDeepLinkUri("");
+            P.clearAddressBarDeepLink();
+            P.hidePocketNotice();
+            D.routeDecodedUriOrSend(route.uri, true);
+        } else {
+            P.setPendingDeepLinkUri(route.uri);
+            P.renderPendingDeepLinkNotice(true);
+        }
+        return route;
     }
 
     function bindEvents() {
@@ -1084,392 +1177,344 @@
         const P = pocket();
         const D = drawers();
 
-        // Central strict-CSP click delegation for tabs, Station chips, peers & deep-link banners
-        document.addEventListener("click", (e) => {
-            const target = (e.target && e.target.nodeType === 1) ? e.target : (e.target && e.target.parentElement);
-            if (!target || typeof target.closest !== "function") return;
-
-            const tabBtn = target.closest("[data-open-tab]");
-            if (tabBtn) {
-                openTab(tabBtn.getAttribute("data-open-tab"), true);
-                return;
+        // Cross-module lifecycle events from NahPayPocket
+        window.addEventListener(P.EVT_TEARDOWN_DRAWERS, D.closePocketDrawer);
+        window.addEventListener(P.EVT_UNLOCK_DEEPLINK, (e) => {
+            if (e && e.detail && e.detail.uri) {
+                openPayTab("tab-pocket", false);
+                D.routeDecodedUriOrSend(e.detail.uri, true);
             }
-
-            const switchStBtn = target.closest("[data-switch-station]");
-            if (switchStBtn) {
-                const stUrl = switchStBtn.getAttribute("data-switch-station");
-                if (activeTabId !== "tab-pocket") openTab("tab-pocket", true);
-                P.connectPocketStation(stUrl, false, true);
-                return;
-            }
-
-            const removeShopBtn = target.closest("[data-remove-shop]");
-            if (removeShopBtn) {
-                P.removeSavedShop(removeShopBtn.getAttribute("data-remove-shop"));
-                return;
-            }
-
-            const switchPosBtn = target.closest("[data-switch-pos-station]");
-            if (switchPosBtn) {
-                connectPosStation(switchPosBtn.getAttribute("data-switch-pos-station"), true);
-                return;
-            }
-
-            const copyTextBtn = target.closest("[data-copy-text]");
-            if (copyTextBtn) {
-                P.copyTextWithFeedback(copyTextBtn.getAttribute("data-copy-text"), copyTextBtn, "✓ COPIED!");
-                return;
-            }
-
-            if (target.closest("[data-dismiss-deeplink]")) {
-                P.setPendingDeepLinkUri("");
-                P.clearAddressBarDeepLink();
-                P.hidePocketNotice();
-                return;
-            }
-
-            if (target.closest("[data-retry-deeplink]")) {
-                P.retryPendingDeepLinkNow();
-                return;
-            }
-
-            const zapPeerBtn = target.closest("[data-zap-addr]");
-            if (zapPeerBtn) {
-                D.routeDecodedPaymentUri(zapPeerBtn.getAttribute("data-zap-addr"));
-                return;
-            }
-
-            const labelPeerBtn = target.closest("[data-name-peer]");
-            if (labelPeerBtn) {
-                P.touchActivity();
-                const addr = String(labelPeerBtn.getAttribute("data-name-peer") || "").trim().toLowerCase();
-                const saved = P.findSavedPeer(addr);
-                const addrInp = P.byId("zap-peer-addr-input");
-                const nameInp = P.byId("zap-peer-name-input");
-                if (addrInp) {
-                    addrInp.value = addr;
-                    addrInp.dataset.stationUrl = (saved && saved.stationUrl) || "";
-                }
-                if (nameInp) {
-                    nameInp.value = (saved && saved.handle) || "";
-                    P.scrollElementIntoViewSmooth(nameInp);
-                    try { nameInp.focus(); } catch (err) {}
-                }
-                return;
-            }
-
-            const removePeerBtn = target.closest("[data-remove-peer]");
-            if (removePeerBtn) {
-                P.touchActivity();
-                P.removeSavedZapPeer(removePeerBtn.getAttribute("data-remove-peer"));
+        });
+        window.addEventListener(P.EVT_WITHDRAW_LOCK_CLEARED, () => {
+            const mode = D.getActiveDrawerMode();
+            if (mode === "withdraw" || mode === "send" || mode === "deposit") {
+                D.syncActiveDrawer(false);
             }
         });
 
-        // Throttled user-gesture session keep-alive
+        const DATA_ACTION_HANDLERS = [
+            ["[data-copy-text]", (el) => P.copyTextWithFeedback(el.getAttribute("data-copy-text") || "", el, "✓ COPIED!")],
+            ["[data-retry-deeplink]", () => {
+                P.touchActivity();
+                P.retryPendingDeepLinkNow();
+            }],
+            ["[data-dismiss-deeplink]", () => {
+                P.setPendingDeepLinkUri("");
+                P.clearAddressBarDeepLink();
+                P.hidePocketNotice();
+            }],
+            ["[data-remove-shop]", (el) => P.removeSavedShop(el.getAttribute("data-remove-shop"))],
+            ["[data-switch-station]", (el) => {
+                const url = el.getAttribute("data-switch-station");
+                if (url) {
+                    if (activeTabId !== "tab-pocket") openPayTab("tab-pocket", true);
+                    P.connectPocketStation(url, false, true);
+                }
+            }],
+            ["[data-switch-pos-station]", (el) => {
+                const posUrl = el.getAttribute("data-switch-pos-station");
+                if (posUrl) loadMerchantPosStation(posUrl, true);
+            }],
+            ["[data-open-deposit]", () => D.openDepositDrawer()],
+            ["[data-open-recv]", () => D.openReceiveQrDrawer()],
+            ["[data-zap-addr]", (el) => {
+                const zapTarget = el.getAttribute("data-zap-addr");
+                if (zapTarget && P.getUnlockedAccount()) D.routeDecodedUriOrSend(zapTarget, true);
+            }],
+            ["[data-name-peer]", (el) => {
+                const peerAddr = String(el.getAttribute("data-name-peer") || "").trim().toLowerCase();
+                const existingPeer = P.findSavedPeer(peerAddr);
+                const addrInp = byId("zap-peer-addr-input");
+                const nameInp = byId("zap-peer-name-input");
+                if (addrInp) {
+                    addrInp.value = peerAddr;
+                    addrInp.dataset.stationUrl = (existingPeer && existingPeer.stationUrl) || "";
+                    addrInp.dataset.stationBoundAddr = peerAddr;
+                }
+                if (nameInp) {
+                    nameInp.value = (existingPeer && existingPeer.handle) || "";
+                    P.scrollElementIntoViewSmooth(nameInp);
+                    nameInp.focus();
+                }
+            }],
+            ["[data-remove-peer]", (el) => P.removeSavedZapPeer(el.getAttribute("data-remove-peer"))]
+        ];
+
+        document.addEventListener("click", (e) => {
+            const targetEl = (e.target && e.target.nodeType === 1) ? e.target : (e.target && e.target.parentElement);
+            if (!targetEl || typeof targetEl.closest !== "function") return;
+            for (const [selector, handler] of DATA_ACTION_HANDLERS) {
+                const hit = targetEl.closest(selector);
+                if (hit) {
+                    if (hit.tagName !== "A") e.preventDefault();
+                    handler(hit);
+                    return;
+                }
+            }
+        });
+
+        // Throttled user-gesture keep-alive while interacting with Pocket tab
         ["pointerdown", "keydown"].forEach((evType) => {
             document.addEventListener(evType, () => {
+                if (activeTabId !== "tab-pocket") return;
                 const now = Date.now();
-                if ((now - lastGestureKeepAliveMs) > 4000) {
-                    lastGestureKeepAliveMs = now;
+                if ((now - lastGestureTouchMs) > 5000) {
+                    lastGestureTouchMs = now;
                     P.touchActivity();
                 }
             }, { passive: true });
         });
 
-        // Pocket Station bar
-        const pocketStInp = P.byId("pocket-station-input");
-        const pocketConnBtn = P.byId("btn-pocket-connect");
-        if (pocketConnBtn) pocketConnBtn.onclick = () => P.connectPocketStation(pocketStInp && pocketStInp.value, false, true);
-        P.bindEnterKey(pocketStInp, () => P.connectPocketStation(pocketStInp && pocketStInp.value, false, true));
+        window.addEventListener("hashchange", () => handleIncomingRoute(false));
 
-        // Pocket Entry, Password Unlock & Zero-Keyboard Seed Import
-        const openImpBtn = P.byId("btn-open-pocket-import");
-        const cancelImpBtn = P.byId("btn-cancel-pocket-import");
-        if (openImpBtn) openImpBtn.onclick = () => P.openImportScreen();
-        if (cancelImpBtn) cancelImpBtn.onclick = () => { P.clearImportPadState(); P.showPocketEntryOrUnlockScreen(); };
+        window.addEventListener("pageshow", (e) => {
+            if (e.persisted) {
+                if (P.getUnlockedAccount() && !C.isSessionUnlocked()) {
+                    P.lockPocketSession(true);
+                } else if (!P.getUnlockedAccount()) {
+                    P.clearSensitiveInputs();
+                }
+            }
+        });
 
-        const showUnlockPwdBtn = P.byId("btn-show-unlock-pwd");
-        const unlockBtn = P.byId("btn-pay-unlock");
-        const resetVaultBtn = P.byId("btn-pay-reset-vault");
-        if (showUnlockPwdBtn) showUnlockPwdBtn.onclick = () => togglePasswordFields(["pay-unlock-pwd"], "btn-show-unlock-pwd");
-        if (unlockBtn) unlockBtn.onclick = () => P.handleUnlockPocket();
-        if (resetVaultBtn) resetVaultBtn.onclick = () => P.wipePocketPrompt();
-        P.bindEnterKey("pay-unlock-pwd", () => P.handleUnlockPocket());
-
-        const undoWordBtn = P.byId("btn-pay-undo-word");
-        const clearWordsBtn = P.byId("btn-pay-clear-words");
-        const showImpPwdBtn = P.byId("btn-show-import-pwd");
-        const finalizeImpBtn = P.byId("btn-pay-finalize-import");
-        const impPwd1 = P.byId("pay-import-pwd1");
-        const impPwd2 = P.byId("pay-import-pwd2");
-
-        if (undoWordBtn) undoWordBtn.onclick = () => P.undoImportWord();
-        if (clearWordsBtn) clearWordsBtn.onclick = () => P.clearAllImportWords();
-        if (showImpPwdBtn) showImpPwdBtn.onclick = () => togglePasswordFields(["pay-import-pwd1", "pay-import-pwd2"], "btn-show-import-pwd");
-        if (impPwd1) {
-            impPwd1.onfocus = () => P.maskImportChips(); // Auto-hide seed chips when typing password
-            impPwd1.oninput = () => P.updatePasswordMeter();
-        }
-        if (impPwd2) {
-            impPwd2.onfocus = () => P.maskImportChips();
-            impPwd2.oninput = () => P.updatePasswordMeter();
-        }
-        if (finalizeImpBtn) finalizeImpBtn.onclick = () => P.handleFinalizeImport();
-        P.bindEnterKey(impPwd2, () => P.handleFinalizeImport());
-
-        // Unlocked Pocket controls & 4 main action buttons
-        const syncBtn = P.byId("btn-pocket-refresh");
-        const lockBtn = P.byId("btn-pocket-lock");
-        const wipeBtn = P.byId("btn-pocket-wipe");
-        const copyMyAddrBtn = P.byId("btn-pocket-copy-addr");
-        const porBadgeBtn = P.byId("pocket-por-badge");
-        const recvQrBtn = P.byId("btn-pocket-recv-qr");
-
-        if (syncBtn) {
-            syncBtn.onclick = () => {
-                P.touchActivity();
-                P.withButtonBusy(syncBtn, "SYNCING...", async () => {
-                    await P.refreshPocketState(true);
-                    await P.refreshZapBoard(false);
-                }, "↻ SYNC");
+        const bindCopyBox = (btnId, boxId, copiedMsg) => {
+            const btn = byId(btnId);
+            if (!btn) return;
+            btn.onclick = () => {
+                const box = byId(boxId);
+                if (box) P.copyTextWithFeedback(box.textContent || "", btn, copiedMsg);
             };
-        }
-        if (lockBtn) lockBtn.onclick = () => P.lockPocketSession(false);
-        if (wipeBtn) wipeBtn.onclick = () => P.wipePocketPrompt();
-        if (copyMyAddrBtn) {
-            copyMyAddrBtn.onclick = () => {
-                P.touchActivity();
-                const acct = P.getUnlockedAccount();
-                if (acct) P.copyTextWithFeedback(acct.address, copyMyAddrBtn, "✓ COPIED!");
-            };
-        }
-        if (porBadgeBtn) {
-            porBadgeBtn.onclick = () => {
-                P.touchActivity();
-                const porBox = P.byId("pocket-por-box");
-                if (porBox) porBox.style.display = porBox.style.display === "block" ? "none" : "block";
-            };
-        }
-        if (recvQrBtn) recvQrBtn.onclick = () => D.openReceiveDrawer();
+        };
+        bindCopyBox("btn-copy-llm-prompt", "llm-copilot-prompt", "✓ PROMPT COPIED!");
+        bindCopyBox("btn-copy-env-community", "env-preset-community", "✓ ZAP HUB PRESET COPIED!");
+        bindCopyBox("btn-copy-env-retail", "env-preset-retail", "✓ RETAIL PRESET COPIED!");
 
-        const actScanBtn = P.byId("btn-act-scan");
-        const actSendBtn = P.byId("btn-act-send");
-        const actDepBtn = P.byId("btn-act-deposit");
-        const actWdBtn = P.byId("btn-act-withdraw");
-        if (actScanBtn) actScanBtn.onclick = () => D.openScanDrawer();
-        if (actSendBtn) actSendBtn.onclick = () => D.openSendDrawer({});
-        if (actDepBtn) actDepBtn.onclick = () => D.openDepositDrawer();
-        if (actWdBtn) actWdBtn.onclick = () => D.openWithdrawDrawer({});
-
-        // Community Zap Hub
-        const checkInBtn = P.byId("btn-board-checkin");
-        const peerAddrInp = P.byId("zap-peer-addr-input");
-        const peerNameInp = P.byId("zap-peer-name-input");
-        const addPeerBtn = P.byId("btn-add-zap-peer");
-        const refreshBoardBtn = P.byId("btn-refresh-zap-board");
-
-        if (checkInBtn) {
-            checkInBtn.onclick = async () => {
-                const uri = await P.prepareBoardCheckInUri();
-                if (uri) await D.routeDecodedPaymentUri(uri);
-            };
+        const chipsBox = byId("pay-import-chips");
+        if (chipsBox) {
+            ["copy", "cut", "contextmenu"].forEach((evtName) => {
+                chipsBox.addEventListener(evtName, (ev) => ev.preventDefault());
+            });
         }
+
+        window.addEventListener("online", () => {
+            P.maskImportChips();
+            if (!P.getPocketStationInfo()) {
+                P.connectPocketStation(P.getActivePocketStationUrl(), true, false);
+            } else if (P.getUnlockedAccount() && !P.isPocketActionBusy()) {
+                P.refreshPocketState(false).then((ok) => {
+                    if (ok) D.syncActiveDrawer(false);
+                }).catch(() => {});
+            }
+            if (posActiveSale && !document.hidden && activeTabId === "tab-merchant") {
+                pollPosCounterState(true);
+            }
+        });
+
+        window.addEventListener("offline", () => {
+            if (posActiveSale && (posActiveSale.isStatic || !posActiveSale.paid)) {
+                renderPosConnectionWarning();
+            }
+        });
+
+        document.addEventListener("visibilitychange", () => {
+            if (document.hidden) {
+                D.stopCameraStream();
+                P.maskImportChips();
+                P.resetPasswordFields();
+                stopPosPolling();
+                releasePosWakeLock().catch(() => {});
+                return;
+            }
+            syncPosWakeLock().catch(() => {});
+            if (posActiveSale && activeTabId === "tab-merchant") {
+                pollPosCounterState(true);
+            }
+            if (activeTabId === "tab-pocket") {
+                maybeBackgroundSyncUnlockedPocket(AUTO_SYNC_THROTTLE_MS);
+            }
+        });
+
+        // Periodic watchdog for expired prepared withdrawal locks & background Pocket state sync
+        setInterval(() => {
+            if (document.hidden || navigator.onLine === false) return;
+            P.checkExpiredPreparedLock();
+            if (activeTabId === "tab-pocket") {
+                maybeBackgroundSyncUnlockedPocket(20000);
+            }
+        }, POCKET_BG_WATCHDOG_MS);
+
+        const togglePwd = (inpId, pairId, btnId) => {
+            const btn = byId(btnId);
+            if (!btn) return;
+            btn.onclick = () => {
+                const i1 = byId(inpId);
+                const i2 = pairId ? byId(pairId) : null;
+                if (!i1) return;
+                const next = i1.type === "password" ? "text" : "password";
+                i1.type = next;
+                if (i2) i2.type = next;
+                btn.textContent = next === "text" ? "HIDE" : "SHOW";
+            };
+        };
+        togglePwd("pay-unlock-pwd", null, "btn-show-unlock-pwd");
+        togglePwd("pay-import-pwd1", "pay-import-pwd2", "btn-show-import-pwd");
+
+        const bindClick = (id, fn) => { const el = byId(id); if (el) el.onclick = fn; };
+
+        bindClick("btn-pocket-connect", () => P.connectPocketStation((byId("pocket-station-input") || {}).value, false, true));
+        bindClick("btn-open-pocket-import", P.openImportScreen);
+        bindClick("btn-cancel-pocket-import", () => { P.clearImportPadState(); P.showPocketEntryOrUnlockScreen(); });
+        bindClick("btn-pay-undo-word", P.undoImportWord);
+        bindClick("btn-pay-clear-words", P.clearAllImportWords);
+        bindClick("btn-pay-finalize-import", P.handleFinalizeImport);
+        bindClick("btn-pay-unlock", P.handleUnlockPocket);
+        bindClick("btn-pay-reset-vault", P.wipePocketPrompt);
+
+        P.bindEnterKey("pocket-station-input", () => P.connectPocketStation((byId("pocket-station-input") || {}).value, false, true));
+        P.bindEnterKey("pos-station-input", () => loadMerchantPosStation((byId("pos-station-input") || {}).value, true));
+        P.bindEnterKey("pay-unlock-pwd", P.handleUnlockPocket);
+
+        const p1Inp = byId("pay-import-pwd1");
+        const p2Inp = byId("pay-import-pwd2");
+        if (p1Inp) {
+            p1Inp.onfocus = P.maskImportChips;
+            p1Inp.oninput = P.updatePasswordMeter;
+        }
+        if (p2Inp) {
+            p2Inp.onfocus = P.maskImportChips;
+            p2Inp.oninput = P.updatePasswordMeter;
+        }
+        P.bindEnterKey(p2Inp, P.handleFinalizeImport);
+
+        bindClick("btn-pocket-refresh", handleManualPocketSync);
+        bindClick("btn-pocket-lock", () => P.lockPocketSession(false));
+        bindClick("btn-pocket-wipe", P.wipePocketPrompt);
+        bindClick("btn-pocket-copy-addr", () => {
+            const acc = P.getUnlockedAccount();
+            if (acc) P.copyTextWithFeedback(acc.address, byId("btn-pocket-copy-addr"), "✓ COPIED");
+        });
+        bindClick("pocket-por-badge", () => {
+            const box = byId("pocket-por-box");
+            if (box) box.style.display = box.style.display === "block" ? "none" : "block";
+        });
+        bindClick("btn-pocket-recv-qr", D.openReceiveQrDrawer);
+        bindClick("btn-act-scan", D.openScanDrawer);
+        bindClick("btn-act-send", () => D.openSendDrawer("", false, false));
+        bindClick("btn-act-deposit", D.openDepositDrawer);
+        bindClick("btn-act-withdraw", () => D.openWithdrawDrawer("", "", "", "", false, false));
+
+        const peerAddrInp = byId("zap-peer-addr-input");
+        const peerNameInp = byId("zap-peer-name-input");
         if (peerAddrInp) {
             peerAddrInp.oninput = () => {
                 P.touchActivity();
-                const raw = String(peerAddrInp.value || "").trim();
-                const parsed = C.tryParseNahInput(raw, P.getActivePocketStationUrl(), false);
+                const parsed = C.tryParseNahInput(peerAddrInp.value, P.getActivePocketStationUrl(), false);
                 if (parsed.isUri && parsed.decoded) {
                     peerAddrInp.value = parsed.decoded.recipient_address;
                     peerAddrInp.dataset.stationUrl = parsed.decoded.station_url || "";
-                    if (parsed.decoded.memo && peerNameInp && !peerNameInp.value.trim()) {
-                        peerNameInp.value = parsed.decoded.memo;
+                    peerAddrInp.dataset.stationBoundAddr = parsed.decoded.recipient_address;
+                    if (peerNameInp && !peerNameInp.value.trim() && parsed.decoded.memo) {
+                        peerNameInp.value = C.truncateUtf8Str(parsed.decoded.memo, 28);
                     }
+                } else if (peerAddrInp.dataset.stationBoundAddr && peerAddrInp.value.trim().toLowerCase() !== peerAddrInp.dataset.stationBoundAddr) {
+                    peerAddrInp.dataset.stationUrl = "";
+                    peerAddrInp.dataset.stationBoundAddr = "";
                 }
             };
         }
-        if (addPeerBtn) addPeerBtn.onclick = () => P.handleAddZapPeerForm();
-        P.bindEnterKey(peerAddrInp, () => P.handleAddZapPeerForm());
-        P.bindEnterKey(peerNameInp, () => P.handleAddZapPeerForm());
-        if (refreshBoardBtn) {
-            refreshBoardBtn.onclick = () => {
-                P.touchActivity();
-                P.withButtonBusy(refreshBoardBtn, "...", () => P.refreshZapBoard(true), "↻ REFRESH");
-            };
-        }
+        bindClick("btn-add-zap-peer", P.handleAddZapPeerForm);
+        P.bindEnterKey("zap-peer-addr-input", P.handleAddZapPeerForm);
+        P.bindEnterKey("zap-peer-name-input", P.handleAddZapPeerForm);
+        bindClick("btn-refresh-zap-board", () => { P.touchActivity(); P.refreshZapBoard(true); });
+        bindClick("btn-board-checkin", D.handleBoardCheckIn);
 
-        // Tab 4: Keyless Merchant POS controls & 1-tap presets
-        const posStInp = P.byId("pos-station-input");
-        const posConnBtn = P.byId("btn-pos-connect");
-        const posAmtInp = P.byId("pos-amount-input");
-        const posMemoInp = P.byId("pos-memo-input");
-        const posMakeBtn = P.byId("btn-pos-make-qr");
-        const posStaticBtn = P.byId("btn-pos-static-qr");
-        const posClearBtn = P.byId("btn-pos-clear-qr");
-        const posWebBtn = P.byId("btn-pos-mode-web");
-        const posRawBtn = P.byId("btn-pos-mode-raw");
-        const posCopyBtn = P.byId("btn-pos-copy-uri");
-
-        if (posConnBtn) posConnBtn.onclick = () => connectPosStation(posStInp && posStInp.value, true);
-        P.bindEnterKey(posStInp, () => connectPosStation(posStInp && posStInp.value, true));
-        if (posAmtInp) posAmtInp.oninput = () => P.formatInputDigitsAsNah(posAmtInp);
-        P.bindEnterKey(posAmtInp, () => launchPosQrSession(false));
-        P.bindEnterKey(posMemoInp, () => launchPosQrSession(false));
-
-        if (posMakeBtn) posMakeBtn.onclick = () => launchPosQrSession(false);
-        if (posStaticBtn) posStaticBtn.onclick = () => launchPosQrSession(true);
-        if (posClearBtn) posClearBtn.onclick = () => clearPosSaleSession(true);
-
-        if (posWebBtn) {
-            posWebBtn.onclick = () => {
-                if (activePosSale) { activePosSale.qrFormat = "web"; renderPosQrStage(); }
-            };
-        }
-        if (posRawBtn) {
-            posRawBtn.onclick = () => {
-                if (activePosSale) { activePosSale.qrFormat = "raw"; renderPosQrStage(); }
-            };
-        }
-        if (posCopyBtn) {
-            posCopyBtn.onclick = () => {
-                if (activePosSale) P.copyTextWithFeedback(activePosSale.activePayload, posCopyBtn, "✓ LINK COPIED!");
-            };
-        }
-
-        [
-            ["btn-copy-llm-prompt", "llm-copilot-prompt", "✓ PROMPT COPIED!"],
-            ["btn-copy-env-community", "env-preset-community", "✓ PRESET COPIED!"],
-            ["btn-copy-env-retail", "env-preset-retail", "✓ PRESET COPIED!"]
-        ].forEach(([btnId, boxId, copiedLbl]) => {
-            const btn = P.byId(btnId);
-            const box = P.byId(boxId);
-            if (btn && box) {
-                btn.onclick = () => P.copyTextWithFeedback(box.textContent.trim(), btn, copiedLbl);
-            }
+        bindClick("btn-pos-connect", () => loadMerchantPosStation((byId("pos-station-input") || {}).value, true));
+        bindClick("btn-pos-make-qr", () => launchPosQrSession(false));
+        bindClick("btn-pos-static-qr", () => launchPosQrSession(true));
+        bindClick("btn-pos-clear-qr", clearPosSale);
+        bindClick("btn-pos-mode-web", () => { posQrFormat = "web"; renderActivePosQrPayload(); });
+        bindClick("btn-pos-mode-raw", () => { posQrFormat = "raw"; renderActivePosQrPayload(); });
+        bindClick("btn-pos-copy-uri", () => {
+            const payload = getActivePosQrPayload();
+            if (payload) P.copyTextWithFeedback(payload, byId("btn-pos-copy-uri"), "✓ QR LINK COPIED!");
         });
+        bindClick("btn-pos-print-qr", () => window.print());
 
-        // Visibility, network & hash lifecycle hooks
-        document.addEventListener("visibilitychange", () => {
-            if (document.hidden) {
-                applyShoulderSurfHygiene();
-                releasePosWakeLock().catch(() => {});
-            } else {
-                syncPosWakeLock().catch(() => {});
-                if (navigator.onLine) {
-                    if (activePosSale && !activePosSale.exactPaid) {
-                        pollPosCounterState().catch(() => {});
-                    }
-                    if (activeTabId === "tab-pocket" && P.getUnlockedAccount() && C.isSessionUnlocked() && !P.isPocketActionBusy()) {
-                        if ((Date.now() - P.getLastPocketSyncAt()) >= POCKET_BG_SYNC_INTERVAL_MS) {
-                            P.refreshPocketState(false).catch(() => {});
-                        }
-                    }
-                }
-            }
-        });
-
-        window.addEventListener("online", () => {
-            P.updateAirgapBar();
-            if (!P.getPocketStationInfo()) {
-                P.connectPocketStation(P.getActivePocketStationUrl(), true, false).catch(() => {});
-            }
-            if (activeTabId === "tab-merchant") {
-                if (!posStationInfo) connectPosStation(activePosStationUrl, false).catch(() => {});
-                if (activePosSale && !activePosSale.exactPaid) pollPosCounterState().catch(() => {});
-            }
-        });
-        window.addEventListener("offline", () => P.updateAirgapBar());
-        window.addEventListener("hashchange", () => {
-            if (!suppressNextHashChange) {
-                inspectIncomingDeepLink(false).catch(() => {});
-            }
-        });
-
-        // Periodic Pocket sync & prepared-lock expiry watchdog
-        setInterval(() => {
-            if (document.hidden || !navigator.onLine) return;
-            P.checkExpiredPreparedLock();
-            if (
-                activeTabId === "tab-pocket" &&
-                P.getUnlockedAccount() &&
-                C.isSessionUnlocked() &&
-                !P.isPocketActionBusy() &&
-                (Date.now() - P.getLastPocketSyncAt()) >= POCKET_BG_SYNC_INTERVAL_MS
-            ) {
-                P.refreshPocketState(false).catch(() => {});
-            }
-        }, POCKET_BG_TICK_MS);
+        const posAmt = byId("pos-amount-input");
+        D.bindNahAmountInput(posAmt, hidePosNotice, false);
+        const posMemo = byId("pos-memo-input");
+        if (posMemo) posMemo.oninput = hidePosNotice;
+        P.bindEnterKey(posAmt, () => launchPosQrSession(false));
+        P.bindEnterKey(posMemo, () => launchPosQrSession(false));
     }
 
-    async function bootApp() {
+    async function bootNahPayApp() {
+        // 1. Bind all 4 tab switches synchronously first so navigation works immediately
+        bindTabNavigationSync();
+
         const C = core();
         const P = pocket();
 
         P.initTactilePressEngine();
-        P.updateAirgapBar();
-        loadPosChimePreference();
+        activePosStationUrl = P.DEFAULT_STATION_URL;
 
-        await ensureDrawersModuleLoaded();
-        await C.runCoreSelfTest();
+        const savedPocketSt = P.readStorageStr(P.POCKET_STATION_KEY);
+        if (savedPocketSt) {
+            try { P.setActivePocketStationUrl(C.coerceStationInputUrl(savedPocketSt, true)); } catch (e) {}
+        }
+        const savedPosSt = P.readStorageStr(P.POS_STATION_KEY);
+        if (savedPosSt) {
+            try { activePosStationUrl = C.coerceStationInputUrl(savedPosSt, true); } catch (e) {}
+        }
 
-        drawers().initDrawersEvents();
         P.loadSavedShopsFromStorage();
         P.loadSavedZapPeersFromStorage();
 
-        // Restore saved Pocket Station URL (defaults to Genesis Station #1)
-        const storedPocketUrl = P.readStorageStr(P.POCKET_STATION_KEY);
-        let initPocketUrl = P.DEFAULT_STATION_URL;
-        if (storedPocketUrl) {
-            try { initPocketUrl = C.normalizeStationUrl(storedPocketUrl, true); } catch (e) {}
-        }
-        P.setActivePocketStationUrl(initPocketUrl);
-        const pocketStInp = P.byId("pocket-station-input");
-        if (pocketStInp) pocketStInp.value = initPocketUrl;
-        P.renderSavedShopsBar();
+        const pStInp = byId("pocket-station-input");
+        if (pStInp) pStInp.value = P.getActivePocketStationUrl();
+        const mStInp = byId("pos-station-input");
+        if (mStInp) mStInp.value = activePosStationUrl;
 
-        // Restore saved POS Station URL
-        const storedPosUrl = P.readStorageStr(P.POS_STATION_KEY);
-        activePosStationUrl = P.DEFAULT_STATION_URL;
-        if (storedPosUrl) {
-            try { activePosStationUrl = C.normalizeStationUrl(storedPosUrl, true); } catch (e) {}
-        }
-        const posStInp = P.byId("pos-station-input");
-        if (posStInp) posStInp.value = activePosStationUrl;
-
-        ensurePosStageControls();
+        // 2. Attach all UI listeners before awaiting WebCrypto self-tests
         bindEvents();
+        P.renderSavedShopsBar();
         P.showPocketEntryOrUnlockScreen();
 
-        // Pre-warm SHA-256 verified BIP-39 dictionary in parallel
-        C.ensureWordlistReady()
-            .then(() => P.updateAirgapBar())
-            .catch(() => P.updateAirgapBar());
+        try {
+            await C.runCoreSelfTest();
+        } catch (selfTestErr) {
+            openPayTab("tab-pocket", false);
+            P.showPocketNotice(`🚨 <strong>Cryptographic Self-Test Halted:</strong> ${esc((selfTestErr && selfTestErr.message) || "Open nah pay over HTTPS.")}`, true);
+            return;
+        }
 
-        await inspectIncomingDeepLink(true);
+        // 3. Route initial #why / #zaps / #pocket / #merchant hash, #nah: deep-link, or saved vault default
+        const route = handleIncomingRoute(true);
+        if (!route.tabId && !route.uri && !route.error && C.hasStoredVault()) {
+            openPayTab("tab-pocket", false);
+        }
 
-        if (navigator.onLine) {
-            P.connectPocketStation(initPocketUrl, true, false).catch(() => {});
-            if (activeTabId === "tab-merchant" && !posStationInfo) {
-                connectPosStation(activePosStationUrl, false).catch(() => {});
+        // 4. Connect Station (if booting straight into #merchant, let POS populate VAULT_L1_CACHE first)
+        if (navigator.onLine !== false) {
+            if (activeTabId === "tab-merchant") {
+                if (!posLoadedOnce) {
+                    loadMerchantPosStation(activePosStationUrl, false).finally(() => {
+                        if (!P.getPocketStationInfo()) {
+                            P.connectPocketStation(P.getActivePocketStationUrl(), true, false);
+                        }
+                    });
+                } else {
+                    P.connectPocketStation(P.getActivePocketStationUrl(), true, false);
+                }
+            } else {
+                P.connectPocketStation(P.getActivePocketStationUrl(), true, false);
             }
         }
     }
 
-    const onBootError = (err) => {
-        if (window.NahPayPocket) {
-            window.NahPayPocket.showPocketNotice(
-                "🚨 Startup cryptographic self-test failed: " + window.NahPayPocket.esc((err && err.message) || "Unknown error"),
-                true,
-                true
-            );
-        }
-    };
-
     if (document.readyState === "loading") {
-        document.addEventListener("DOMContentLoaded", () => {
-            bootApp().catch(onBootError);
-        });
+        document.addEventListener("DOMContentLoaded", bootNahPayApp, { once: true });
     } else {
-        bootApp().catch(onBootError);
+        bootNahPayApp();
     }
 })();
