@@ -13,7 +13,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600;700&family=IBM+Plex+Sans:wght@500;600;700&family=Orbitron:wght@800;900&display=swap">
-    <link rel="stylesheet" href="nah-pay.css?v=42">
+    <link rel="stylesheet" href="nah-pay.css?v=43">
 </head>
 <body>
     <div class="mainframe">
@@ -81,7 +81,7 @@
                             <span class="pill-badge pill-cyan">❄️ OFFLINE SAVINGS</span>
                             <div class="tier-title" style="color: #ffffff;">Paper Cold Wallet</div>
                             <p class="prose" style="font-size: 12.5px;">
-                                A shop's Station is built for small daily spending money, not life savings. Create a separate Paper Cold Wallet at <strong style="color: #f4a261;">nahkahmotors.com</strong> using a <strong>Private Safari tab + 5G</strong> (then <strong>Airplane Mode ON</strong>) and keep long-term wealth on paper.
+                                A shop's Station is built for small daily spending money, not life savings. Create a separate offline Paper Cold Wallet at <strong style="color: #f4a261;">nahkahmotors.com</strong> and keep long-term wealth on physical paper.
                             </p>
                         </div>
                         <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer" class="btn-dark" style="margin-top: 10px;">
@@ -354,7 +354,7 @@
                     </div>
 
                     <p class="prose" style="font-size: 12px; margin-top: 11px;">
-                        <strong>Simple Safety Rule:</strong> Every time you open your Pocket, your browser checks the Station's signed balance proof and verifies live on Bitcoin that the Vault holds enough <span class="inline-code">nah</span> to cover every Pocket 1-for-1. Because a Station's Hot Vault is run by that shop or community host, only keep small daily spending cash in a Pocket and store long-term savings offline on paper at <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer" style="color: #0b4594; font-weight: 700;" class="nowrap">nahkahmotors.com</a> (create your Pure Cold Wallet in a <strong>Private Safari tab + 5G</strong>, then turn <strong>Airplane Mode ON</strong>).
+                        <strong>Simple Safety Rule:</strong> Every time you open your Pocket, your browser checks the Station's signed balance proof and verifies live on Bitcoin that the Vault holds enough <span class="inline-code">nah</span> to cover every Pocket 1-for-1. Because a Station's Hot Vault is run by that shop or community host, only keep small daily spending cash in a Pocket and store long-term savings offline on paper at <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer" style="color: #0b4594; font-weight: 700;" class="nowrap">nahkahmotors.com ↗</a>.
                     </p>
 
                     <div class="notice-box" style="margin: 11px 0 0 0; font-size: 12px;">
@@ -408,7 +408,7 @@
                 <div class="card-cream">
                     <h2 class="section-heading">3. Paste Your <span class="inline-code">#nah:</span> Zap Link on Stacker News, Forums, or Bios</h2>
                     <p class="prose">
-                        Open <strong>🔐 POCKET</strong> in a <strong>normal Safari or browser tab</strong> (not a Private tab, so your password-locked Pocket stays saved on your device), unlock your Pocket, and tap <strong>📲 MY ZAP LINK &amp; QR</strong> to copy a direct link or a 1-tap Markdown zap button:
+                        Open <strong>🔐 POCKET</strong> in a <strong>normal browser tab</strong> (not a Private tab, so your password-locked Pocket stays saved on your device), unlock your Pocket, and tap <strong>📲 MY ZAP LINK &amp; QR</strong> to copy a direct link or a 1-tap Markdown zap button:
                     </p>
                     <div class="uri-banner">https://pay.nahkahmotors.com/#nah:bc1p...?station=https%3A%2F%2Fstation.nahkahmotors.com</div>
                     <p class="prose" style="font-size: 12.5px;">
@@ -481,18 +481,13 @@
         <div id="tab-pocket" class="tab-content">
             <div class="terminal-card">
 
-                <div id="pocket-airgap-bar" class="status-bar">
-                    <span id="pocket-net-indicator">📡 NETWORK: CHECKING...</span>
-                    <span id="pocket-dict-badge" style="color: #f4a261;">⏳ DICTIONARY: LOADING...</span>
-                </div>
-
                 <!-- SMALL POCKET CASH ONLY GUARDRAIL -->
-                <div class="notice-box" style="margin-top: 0;">
-                    💡 <strong>Small Daily Cash Only:</strong> Create a separate daily Cool Wallet at <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer" style="color: #0b4594; font-weight: 700;" class="nowrap">nahkahmotors.com ↗</a> (tap <strong>💎 NAH COLD / COOL WALLET</strong> &rarr; <strong>⚡ OPEN / SETUP COOL WALLET</strong>), then import its 12 words in a <strong>normal Safari / browser tab</strong> below. Keep life savings offline on paper in a <strong>Pure Cold Wallet</strong> (created in a <strong>Private Safari tab + 5G</strong> &rarr; <strong>Airplane Mode ON</strong>).
+                <div class="notice-box no-print" style="margin-top: 0;">
+                    💡 <strong>Small Daily Cash Only:</strong> Create a separate daily Cool Wallet at <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer" style="color: #0b4594; font-weight: 700;" class="nowrap">nahkahmotors.com ↗</a> (tap <strong>💎 NAH COLD / COOL WALLET</strong> &rarr; <strong>⚡ OPEN / SETUP COOL WALLET</strong>), then import its 12 words in a <strong>normal browser tab</strong> below. Keep long-term savings offline on paper in a separate <strong>Pure Cold Wallet</strong>.
                 </div>
 
                 <!-- CONNECTED STATION + SAVED STATIONS + 3-TILE TELEMETRY -->
-                <div class="station-bar">
+                <div class="station-bar no-print">
                     <div style="margin-bottom: 7px;">
                         <span class="sub-heading" style="margin: 0;">🏦 CONNECTED STATION</span>
                     </div>
@@ -523,7 +518,7 @@
                 </div>
 
                 <!-- TOP-VISIBLE ARRIVAL BANNER FOR #nah: ZAP LINKS & STATUS NOTICES -->
-                <div id="pocket-status-msg" class="notice-box" style="display: none;"></div>
+                <div id="pocket-status-msg" class="notice-box no-print" style="display: none;"></div>
 
                 <!-- BOOT PLACEHOLDER -->
                 <div id="pocket-boot-placeholder" class="card-cream" style="text-align: center;">
@@ -538,7 +533,7 @@
                     <div class="card-cream">
                         <div class="sub-heading">1. NEED A DAILY SPENDING &amp; ZAPPING WALLET?</div>
                         <p class="prose" style="font-size: 12.5px;">
-                            At <strong>nahkahmotors.com</strong>, tap <strong>💎 NAH COLD / COOL WALLET</strong> &rarr; <strong>⚡ OPEN / SETUP COOL WALLET</strong> to generate a separate 12-word (<span class="inline-code">bc1p</span>) spending wallet offline—or import an existing 12/24-word daily <span class="inline-code">bc1p</span> seed below (use a <strong>normal Safari / browser tab</strong>, not a Private tab, so your password-locked Pocket stays saved on this device).
+                            At <strong>nahkahmotors.com</strong>, tap <strong>💎 NAH COLD / COOL WALLET</strong> &rarr; <strong>⚡ OPEN / SETUP COOL WALLET</strong> to generate a separate 12-word (<span class="inline-code">bc1p</span>) spending wallet—or import an existing 12/24-word daily <span class="inline-code">bc1p</span> seed below (use a <strong>normal browser tab</strong>, not a Private tab, so your password-locked Pocket stays saved on this device).
                         </p>
                         <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer" class="btn-cream" style="margin-bottom: 10px;">
                             ⚡ SETUP COOL WALLET AT NAHKAHMOTORS.COM ↗
@@ -551,7 +546,7 @@
                                 <a href="https://unisat.io/market/v2/runes/NAH%E2%80%A2SOVEREIGN%E2%80%A2DIAMOND" target="_blank" rel="noopener noreferrer">UniSat ↗</a>
                             </span>
                         </div>
-                        <div class="sub-heading">2. IMPORT SEED WORDS (NO PHONE KEYBOARD)</div>
+                        <div class="sub-heading">2. IMPORT SEED WORDS (ZERO-KEYBOARD TOUCH PAD)</div>
                         <button type="button" id="btn-open-pocket-import" class="btn-orange">
                             🔑 IMPORT 12 / 24 SEED WORDS (bc1p)
                         </button>
@@ -581,7 +576,7 @@
                             <button type="button" id="btn-cancel-pocket-import" class="btn-cream btn-compact">⬅ BACK</button>
                         </div>
                         <p class="prose" style="font-size: 12px; margin-bottom: 9px;">
-                            ✈️ <strong>Offline Tip:</strong> Once <strong>DICTIONARY READY</strong> turns green above, you can turn Airplane Mode ON, tap your 12 seed words on the buttons below (your phone's keyboard stays closed), lock with a password, then reconnect.
+                            🛡️ Tap letters on the buttons below to select your 12 or 24 seed words (your phone's keyboard stays closed so seed words stay out of keyboard autocomplete logs), then lock with a password.
                         </p>
 
                         <div class="flex-between" style="margin-bottom: 6px;">
@@ -606,8 +601,8 @@
                         <label class="storage-choice-card">
                             <input type="radio" name="pay-storage-mode" id="pay-mode-save" value="save" checked>
                             <div>
-                                <strong style="color: #05224d;">🔒 My Personal Phone / Computer (Recommended — Normal Safari Tab):</strong><br>
-                                <span style="color: #475569;">Keeps your Pocket password-locked in this browser (auto-erases from this browser after 5 wrong password tries; avoid Private Safari tabs).</span>
+                                <strong style="color: #05224d;">🔒 My Personal Phone / Computer (Recommended — Normal Browser Tab):</strong><br>
+                                <span style="color: #475569;">Keeps your Pocket password-locked in this browser (auto-erases from this browser after 5 wrong password tries; avoid Private tabs).</span>
                             </div>
                         </label>
                         <label class="storage-choice-card" style="margin-bottom: 11px;">
@@ -626,7 +621,7 @@
 
                 <!-- SCREEN D: ACTIVE UNLOCKED POCKET DASHBOARD -->
                 <div id="pocket-vault-panel" style="display: none;">
-                    <div class="flex-between" style="margin-bottom: 8px;">
+                    <div class="flex-between no-print" style="margin-bottom: 8px;">
                         <span id="pocket-storage-badge" style="font-family:var(--font-mono); font-size: 10px; font-weight: 700; color: #059669;">🔒 SAVED PASSWORD-LOCKED POCKET</span>
                         <div style="display: flex; gap: 6px;">
                             <button type="button" id="btn-pocket-refresh" class="btn-cream btn-compact">↻ SYNC</button>
@@ -641,7 +636,7 @@
                     </div>
 
                     <!-- PURE-NAH BALANCE & 1-FOR-1 RESERVE PROOF -->
-                    <div class="pocket-hero-box">
+                    <div class="pocket-hero-box no-print">
                         <div style="font-family:var(--font-mono); font-size: 10px; font-weight: 700; color: #fada5e; letter-spacing: 0.85px; text-transform: uppercase;">
                             ⚡ POCKET BALANCE ON THIS STATION
                         </div>
@@ -661,7 +656,7 @@
                     </div>
 
                     <!-- 4 TACTILE POCKET ACTIONS -->
-                    <div class="action-grid-4">
+                    <div class="action-grid-4 no-print">
                         <button type="button" id="btn-act-scan" class="btn-orange">📷 SCAN QR</button>
                         <button type="button" id="btn-act-send" class="btn-dark">⚡ ZAP / PAY nah</button>
                         <button type="button" id="btn-act-deposit" class="btn-green">📥 TOP UP</button>
@@ -669,10 +664,10 @@
                     </div>
 
                     <div id="pocket-drawer-box" class="card-cream" style="display: none;"></div>
-                    <div id="pocket-pending-box" class="card-cream" style="display: none;"></div>
+                    <div id="pocket-pending-box" class="card-cream no-print" style="display: none;"></div>
 
                     <!-- COMMUNITY ZAP HUB: ZAP CIRCLE + ACTIVE STATION POCKETS -->
-                    <div class="card-cream">
+                    <div class="card-cream no-print">
                         <div class="flex-between" style="margin-bottom:8px;">
                             <span class="sub-heading" style="margin:0;">⚡ COMMUNITY ZAP HUB</span>
                             <button type="button" id="btn-board-checkin" class="zap-inline-btn" title="Send the minimum tap to this Station's register feed so members on this Station can discover and zap your bc1p address">
@@ -702,7 +697,7 @@
                         </div>
                     </div>
 
-                    <div class="card-cream">
+                    <div class="card-cream no-print">
                         <div class="sub-heading" style="margin-bottom: 6px;">🧾 VERIFIED PAYMENT RECEIPTS</div>
                         <div id="pocket-history-list" style="font-size: 12px; font-weight: 500; color: #475569;">
                             No Pocket transfers yet on this Station.
@@ -822,7 +817,7 @@
 
                 <div class="step-list" style="margin-bottom: 13px;">
                     <div class="step-item">
-                        <span class="step-num">1</span><strong>Offline Cold Wallet:</strong> Open <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer" style="color: #0b4594; font-weight: 700;" class="nowrap">nahkahmotors.com ↗</a> in a <strong>Private Safari tab + 5G</strong>, wait for <span class="inline-code">✓ AIRPLANE MODE READY</span>, turn <strong>Airplane Mode ON</strong> to create your Pure Cold Wallet (<span class="inline-code">bc1p...</span>), and keep the 12 seed words on paper.
+                        <span class="step-num">1</span><strong>Offline Cold Wallet:</strong> Create a separate Pure Cold Wallet (<span class="inline-code">bc1p...</span>) offline at <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer" style="color: #0b4594; font-weight: 700;" class="nowrap">nahkahmotors.com ↗</a> and keep the 12 seed words on physical paper.
                     </div>
                     <div class="step-item">
                         <span class="step-num">2</span><strong>Clone &amp; Run --setup:</strong> Clone <span class="inline-code code-wrap">github.com/geminibrc9999/nah-core</span>, run <span class="inline-code">nah_back_pocket.py --setup</span>, copy your 64-character <span class="inline-code">nah_station.key</span> offline once, and paste either tuning preset below if customizing zaps or fees.
@@ -837,7 +832,7 @@
                     <p class="prose" style="font-size: 12px;">
                         Paste this prompt into an AI coding assistant to audit the Python source or get guided step-by-step through setup:
                     </p>
-                    <div id="llm-copilot-prompt" class="llm-prompt-box">Read the nah-core repository at https://github.com/geminibrc9999/nah-core (README.md plus all 7 pure-stdlib Python files). First, summarize in plain English how 1-for-1 Proof-of-Reserves, keyless STATION_COLD_ADDRESS counter checkout, and Pocket-to-Pocket community zaps work. Then remind me to create my offline bc1p Cold Wallet at nahkahmotors.com using a Private Safari tab + 5G -> Airplane Mode ON, and ask me (1) whether I am setting up a Retail Counter Register or a 1-nah Community Zap Hub, and (2) whether I am using Path 1 (own Linux/Umbrel hardware with pruned Bitcoin Core) or Path 2 (Google Cloud e2-micro VM + Cloudflare Tunnel). Guide me one command at a time—including exact live tuning settings in nah_station.env—until `--doctor` prints READY FOR PAYMENTS.</div>
+                    <div id="llm-copilot-prompt" class="llm-prompt-box">Read the nah-core repository at https://github.com/geminibrc9999/nah-core (README.md plus all 7 pure-stdlib Python files). First, summarize in plain English how 1-for-1 Proof-of-Reserves, keyless STATION_COLD_ADDRESS counter checkout, and Pocket-to-Pocket community zaps work. Then remind me to create my separate offline bc1p Cold Wallet at nahkahmotors.com, and ask me (1) whether I am setting up a Retail Counter Register or a 1-nah Community Zap Hub, and (2) whether I am using Path 1 (own Linux/Umbrel hardware with pruned Bitcoin Core) or Path 2 (Google Cloud e2-micro VM + Cloudflare Tunnel). Guide me one command at a time—including exact live tuning settings in nah_station.env—until `--doctor` prints READY FOR PAYMENTS.</div>
                     <div class="cta-grid-2">
                         <button type="button" id="btn-copy-llm-prompt" class="btn-primary">
                             📋 COPY SETUP &amp; AUDIT PROMPT
@@ -978,7 +973,7 @@ COLD_SWEEP_MAX_FEERATE=5.0</div>
                 <h2 class="section-heading">📱 Tablet &amp; Phone Counter Setup</h2>
                 <div class="step-list">
                     <div class="step-item">
-                        <span class="step-num">POS 1</span><strong>Pin to Home Screen:</strong> Open <strong>pay.nahkahmotors.com</strong> on your shop tablet or phone, tap <strong>🏪 MERCHANT</strong>, and select <strong>Add to Home Screen</strong>.
+                        <span class="step-num">POS 1</span><strong>Pin to Home Screen:</strong> Open <strong>pay.nahkahmotors.com/#merchant</strong> on your shop tablet or phone and select <strong>Add to Home Screen</strong>.
                     </div>
                     <div class="step-item">
                         <span class="step-num">POS 2</span><strong>Check Your Cold Wallet Address:</strong> Paste your Station URL at the top of this tab and tap <strong>LOAD POS</strong>. Match the highlighted <strong>first 6 and last 6 characters</strong> of your Cold Wallet address against your paper backup.
@@ -1007,9 +1002,10 @@ COLD_SWEEP_MAX_FEERATE=5.0</div>
 
     </div>
 
-    <script data-cfasync="false" src="nah-pay-keys.js?v=42" defer></script>
-    <script data-cfasync="false" src="nah-pay-core.js?v=42" defer></script>
-    <script data-cfasync="false" src="nah-pay-pocket.js?v=42" defer></script>
-    <script data-cfasync="false" src="nah-pay-app.js?v=42" defer></script>
+    <script data-cfasync="false" src="nah-pay-keys.js?v=43" defer></script>
+    <script data-cfasync="false" src="nah-pay-core.js?v=43" defer></script>
+    <script data-cfasync="false" src="nah-pay-pocket.js?v=43" defer></script>
+    <script data-cfasync="false" src="nah-pay-drawers.js?v=43" defer></script>
+    <script data-cfasync="false" src="nah-pay-app.js?v=43" defer></script>
 </body>
 </html>
