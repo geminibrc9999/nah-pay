@@ -1,9 +1,9 @@
-// nah-pay-pocket.js (v5.2) — Layer 2: Station Transport, Unified PoR Gate, Seed Pad, Dashboard & Zap Hub
+// nah-pay-pocket.js (v5.3) — Layer 2: Station Transport, Unified PoR Gate, Seed Pad, Dashboard & Zap Hub
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "5.2";
+    const BUILD_ID = "5.3";
     const K = window.NahPayKeys;
     if (!K || typeof K.runSelfTest !== "function" || typeof K.assertBuildVersion !== "function") {
         throw new Error("Wallet modules (nah-pay-keys.js & nah-pay-core.js) must load before nah-pay-pocket.js.");
@@ -189,6 +189,16 @@
     }
 
     const canPersistPrivatePrefs = () => !(unlockedAccount && isStatelessSession);
+
+    function maybePersistVerifiedStation(storageKey, normUrl, urlBind, health) {
+        const verifiedOk = Boolean(
+            normUrl && (!urlBind || urlBind.ok) && health && health.proofsOk && !health.confirmedDeficit
+        );
+        if (verifiedOk && canPersistPrivatePrefs() && storageKey) {
+            writeStorageStr(storageKey, normUrl);
+        }
+        return verifiedOk;
+    }
 
     function copyTextWithFeedback(text, btnEl = null, copiedLabel = "✓ COPIED!") {
         const str = String(text ?? "");
@@ -1131,8 +1141,7 @@
                 pocketStationHealth = { ...bundle.health, vaultTimechain: bundle.vaultStatus };
                 lastStationInfoVerifiedAt = Date.now();
 
-                if (bundle.urlBind.ok && bundle.health.proofsOk && !bundle.health.confirmedDeficit) {
-                    if (canPersistPrivatePrefs()) writeStorageStr(POCKET_STATION_KEY, normUrl);
+                if (maybePersistVerifiedStation(POCKET_STATION_KEY, normUrl, bundle.urlBind, bundle.health)) {
                     rememberVerifiedShop(normUrl);
                 } else {
                     renderSavedShopsBar();
@@ -1937,7 +1946,8 @@
             ascFee.slice(0, 24).forEach((c) => pushHint(c.outpoint));
             ascFee.slice().reverse().slice(0, maxMulti).forEach((c) => pushHint(c.outpoint));
             ascFee.slice(24).forEach((c) => pushHint(c.outpoint));
-            rawNah.forEach((c) => pushHint(c.outpoint));
+            // Keep sat_hints non-empty when 0 separate plain-sat coins exist so Sovereign Nodes skip scantxoutset
+            if (orderedHints.length === 0 && rawNah.length > 0) pushHint(rawNah[0].outpoint);
 
             const stCoins = await fetchStationJson(
                 activePocketStationUrl,
@@ -2463,7 +2473,7 @@
         EVT_TEARDOWN_DRAWERS, EVT_UNLOCK_DEEPLINK, EVT_WITHDRAW_LOCK_CLEARED,
         byId, esc, renderQrModeStage,
         initTactilePressEngine, bindEnterKey, scrollElementIntoViewSmooth,
-        readStorageStr, writeStorageStr, canPersistPrivatePrefs, canPersistPosStation: canPersistPrivatePrefs,
+        readStorageStr, writeStorageStr, canPersistPrivatePrefs, maybePersistVerifiedStation,
         copyTextWithFeedback,
         formatInputDigitsAsNah, formatAddressHighlight, shortAddrText, shortAddress, formatLocalTime,
         formatFeeRatePlain, formatShopChipLabel, buildAcquireNahLinksHtml,
