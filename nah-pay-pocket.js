@@ -1,12 +1,14 @@
-// nah-pay-pocket.js (v5.1) — Layer 2: Station Transport, Unified PoR Gate, Seed Pad, Dashboard & Zap Hub
+// nah-pay-pocket.js (v5.2) — Layer 2: Station Transport, Unified PoR Gate, Seed Pad, Dashboard & Zap Hub
 
 (function () {
     "use strict";
 
+    const BUILD_ID = "5.2";
     const K = window.NahPayKeys;
-    if (!K || typeof K.runSelfTest !== "function") {
+    if (!K || typeof K.runSelfTest !== "function" || typeof K.assertBuildVersion !== "function") {
         throw new Error("Wallet modules (nah-pay-keys.js & nah-pay-core.js) must load before nah-pay-pocket.js.");
     }
+    K.assertBuildVersion(K, "nah-pay-keys.js / nah-pay-core.js");
 
     const DEFAULT_STATION_URL = "https://station.nahkahmotors.com";
     const POCKET_STATION_KEY = "nah_pay_pocket_station_url_v1";
@@ -687,6 +689,25 @@
         const norm = K.normalizeStationUrl(stationUrl || activePocketStationUrl, true);
         const rel = path.startsWith("/") ? path : `/${path}`;
         return await requestStationJson(`${norm}${rel}`, { method: "GET", headers: { "Accept": "application/json" } }, timeoutMs);
+    }
+
+    async function fetchStateAndFreshInfo({ stationUrl, address, curStationInfo, shouldRefreshInfo = false }) {
+        let [stSnap, freshInfo] = await Promise.all([
+            fetchStationJson(stationUrl, `/station/v1/state/${encodeURIComponent(address)}`, 10000),
+            shouldRefreshInfo ? fetchStationJson(stationUrl, "/station/v1/info", 10000).catch(() => null) : Promise.resolve(null)
+        ]);
+        const prevInfoLiab = K.nahBig(
+            (curStationInfo && curStationInfo.por_root && curStationInfo.por_root.por_total_liabilities_nah) ??
+            (curStationInfo && curStationInfo.pocket_liabilities_nahs)
+        );
+        const snapLiab = K.nahBig(stSnap && stSnap.por_proof && stSnap.por_proof.por_total_liabilities_nah);
+        if (!freshInfo && curStationInfo && snapLiab > prevInfoLiab) {
+            freshInfo = await fetchStationJson(stationUrl, "/station/v1/info", 10000).catch(() => null);
+        }
+        const validFreshInfo = (freshInfo && typeof freshInfo === "object" && freshInfo.vault_address && freshInfo.station_pubkey_hex)
+            ? freshInfo
+            : null;
+        return { stSnap, freshInfo: validFreshInfo };
     }
 
     // Read-only quotes use GET /station/v1/quote (zero CORS preflight; uses 360/min GET bucket instead of 180/min POST payment bucket)
@@ -1986,27 +2007,23 @@
         const myStUrl = activePocketStationUrl;
         const mySeq = ++pocketRefreshSeq;
         const reqStartMs = Date.now();
-        const shouldRefreshInfo = Boolean(isManual || (reqStartMs - lastStationInfoVerifiedAt) >= INFO_POR_REFRESH_TTL_MS);
+        const shouldRefreshInfo = Boolean(
+            isManual ||
+            pocketStationInfo.indexer_synced === false ||
+            (reqStartMs - lastStationInfoVerifiedAt) >= INFO_POR_REFRESH_TTL_MS
+        );
 
         try {
-            let [stSnap, freshInfo] = await Promise.all([
-                fetchStationJson(myStUrl, `/station/v1/state/${encodeURIComponent(myAddr)}`, 10000),
-                shouldRefreshInfo ? fetchStationJson(myStUrl, "/station/v1/info", 10000).catch(() => null) : Promise.resolve(null)
-            ]);
+            const { stSnap, freshInfo } = await fetchStateAndFreshInfo({
+                stationUrl: myStUrl,
+                address: myAddr,
+                curStationInfo: pocketStationInfo,
+                shouldRefreshInfo
+            });
             if (mySeq !== pocketRefreshSeq || !isUnlockedFor(myAddr) || myStUrl !== activePocketStationUrl) return false;
 
-            const prevInfoLiab = K.nahBig(
-                (pocketStationInfo.por_root && pocketStationInfo.por_root.por_total_liabilities_nah) ??
-                pocketStationInfo.pocket_liabilities_nahs
-            );
-            const snapLiab = K.nahBig(stSnap && stSnap.por_proof && stSnap.por_proof.por_total_liabilities_nah);
-            if (!freshInfo && snapLiab > prevInfoLiab) {
-                freshInfo = await fetchStationJson(myStUrl, "/station/v1/info", 10000).catch(() => null);
-                if (mySeq !== pocketRefreshSeq || !isUnlockedFor(myAddr) || myStUrl !== activePocketStationUrl) return false;
-            }
-
             let infoRootCheck = null;
-            if (freshInfo && typeof freshInfo === "object" && freshInfo.vault_address && freshInfo.station_pubkey_hex) {
+            if (freshInfo) {
                 if (hasStationIdentityChanged(pocketStationInfo, freshInfo)) {
                     walletProofStatus = { ok: false, equivocation: true, reason: "Station changed its signing key or Bitcoin timechain Vault address while your Pocket was open." };
                     pocketStationHealth = { proofsOk: false, equivocation: true, confirmedDeficit: false, explorerOfflineOnly: false, reserveHealthy: false, reason: walletProofStatus.reason };
@@ -2441,11 +2458,13 @@
     }
 
     window.NahPayPocket = Object.freeze({
+        BUILD_ID,
         DEFAULT_STATION_URL, POCKET_STATION_KEY, POS_STATION_KEY, HIGH_MINER_FEE_WARN_SATS,
         EVT_TEARDOWN_DRAWERS, EVT_UNLOCK_DEEPLINK, EVT_WITHDRAW_LOCK_CLEARED,
         byId, esc, renderQrModeStage,
         initTactilePressEngine, bindEnterKey, scrollElementIntoViewSmooth,
-        readStorageStr, writeStorageStr, canPersistPrivatePrefs, copyTextWithFeedback,
+        readStorageStr, writeStorageStr, canPersistPrivatePrefs, canPersistPosStation: canPersistPrivatePrefs,
+        copyTextWithFeedback,
         formatInputDigitsAsNah, formatAddressHighlight, shortAddrText, shortAddress, formatLocalTime,
         formatFeeRatePlain, formatShopChipLabel, buildAcquireNahLinksHtml,
         renderReceiptProofAnchorHtml, renderReceiptCodeAndProofHtml, renderVerifiedReceiptList,
@@ -2458,7 +2477,7 @@
         getPolicyBound, getEffectiveOpenFloor, getPocketZapFloorBounds,
         isSponsoredWithdrawReadyOnStation, isTimechainRailPreference, serverTsToLocalMs,
         buildSafeBoundSwitchBtn, describeStationStatus,
-        fetchStationJson, fetchStationQuote, postStationJson, postSignedPocketAction,
+        fetchStationJson, fetchStateAndFreshInfo, fetchStationQuote, postStationJson, postSignedPocketAction,
         fetchAndVerifyStationBundle, verifyPosStateProof, connectPocketStation, ensurePocketStationReady,
         touchActivity, resetPasswordFields, clearImportPadState, clearSensitiveInputs,
         showPocketEntryOrUnlockScreen, openImportScreen, maskImportChips, undoImportWord,
