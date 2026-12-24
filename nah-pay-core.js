@@ -1,4 +1,4 @@
-// nah-pay-core.js (v5.0) — Layer 1B: SegWit Wire, Runestones, Sparse Merkle-Sum PoR & Timechain Builders
+// nah-pay-core.js (v5.1) — Layer 1B: SegWit Wire, Runestones, Sparse Merkle-Sum PoR & Timechain Builders
 
 (function () {
     "use strict";
@@ -58,6 +58,7 @@
     const ADDR_CACHE_TTL_MS = 8000;
     const STATUS_CACHE_TTL_MS = 5000;
     const TIP_CACHE_TTL_MS = 6000;
+    const POS_TRACE_CACHE_TTL_MS = 10 * 60 * 1000;
     const TX_CACHE_MAX = 512;
 
     const MEMPOOL_TX_CACHE = new Map();
@@ -66,11 +67,15 @@
     const MEMPOOL_OUTSPEND_CACHE = new Map();
     const NAH_TX_CACHE = new Map();
     const NAH_ADDR_CACHE = new Map();
+    const POS_TX_TRACE_CACHE = new Map();
     const POR_SEQ_TRACKER = new Map();
     const POR_SEQ_MONO_TRACKER = new Map();
 
-    let cachedMempoolTip = { value: 0, fetchedAt: 0 };
-    let cachedNahIndexerTip = { value: 0, fetchedAt: 0 };
+    const TIP_CACHES = {
+        mempool: { value: 0, fetchedAt: 0 },
+        nah: { value: 0, fetchedAt: 0 }
+    };
+
     let emptyPorSubtreePromise = null;
     let spentSessionOutpoints = new Set();
 
@@ -112,9 +117,7 @@
         spentSessionOutpoints = new Set();
     }
 
-    function isSessionOutpointSpent(op) {
-        return spentSessionOutpoints.has(String(op ?? "").trim().toLowerCase());
-    }
+    const isSessionOutpointSpent = (op) => spentSessionOutpoints.has(String(op ?? "").trim().toLowerCase());
 
     function readIndexerHeightField(obj) {
         return Math.floor(Number(
@@ -166,29 +169,31 @@
         return null;
     }
 
-    async function fetchMempoolTipHeight(force = false) {
-        if (!force && cachedMempoolTip.value > 0 && (Date.now() - cachedMempoolTip.fetchedAt) < TIP_CACHE_TTL_MS) {
-            return cachedMempoolTip.value;
+    async function fetchCachedTipHeight(slotKey, force, loaderFn, errMsg) {
+        const slot = TIP_CACHES[slotKey];
+        if (!force && slot.value > 0 && (Date.now() - slot.fetchedAt) < TIP_CACHE_TTL_MS) {
+            return slot.value;
         }
-        const h = Number((await fetchTextWithTimeout(`${MEMPOOL_API_BASE}/blocks/tip/height`, {}, 9000)).trim());
-        if (!Number.isSafeInteger(h) || h < RUNE_BLOCK_NUM) {
-            throw new Error("Bitcoin timechain block height is temporarily unavailable.");
-        }
-        cachedMempoolTip = { value: h, fetchedAt: Date.now() };
+        const h = await loaderFn();
+        if (!Number.isSafeInteger(h) || h < RUNE_BLOCK_NUM) throw new Error(errMsg);
+        slot.value = h;
+        slot.fetchedAt = Date.now();
         return h;
     }
 
-    async function fetchNahIndexerTipHeight(force = false) {
-        if (!force && cachedNahIndexerTip.value > 0 && (Date.now() - cachedNahIndexerTip.fetchedAt) < TIP_CACHE_TTL_MS) {
-            return cachedNahIndexerTip.value;
-        }
-        const h = readIndexerHeightField(await fetchJsonWithTimeout(`${EXPLORER_API_BASE}/status`, {}, 9000));
-        if (!Number.isSafeInteger(h) || h < RUNE_BLOCK_NUM) {
-            throw new Error("nah-core block height is temporarily unavailable.");
-        }
-        cachedNahIndexerTip = { value: h, fetchedAt: Date.now() };
-        return h;
-    }
+    const fetchMempoolTipHeight = (force = false) => fetchCachedTipHeight(
+        "mempool",
+        force,
+        async () => Number((await fetchTextWithTimeout(`${MEMPOOL_API_BASE}/blocks/tip/height`, {}, 9000)).trim()),
+        "Bitcoin timechain block height is temporarily unavailable."
+    );
+
+    const fetchNahIndexerTipHeight = (force = false) => fetchCachedTipHeight(
+        "nah",
+        force,
+        async () => readIndexerHeightField(await fetchJsonWithTimeout(`${EXPLORER_API_BASE}/status`, {}, 9000)),
+        "nah-core block height is temporarily unavailable."
+    );
 
     async function resolveConsensusTipHeight() {
         const [tipHeight, statusNahTip] = await Promise.all([
@@ -456,9 +461,7 @@
         return { version, inputs, outputs, witnesses, locktime, baseTxBytes, fullTxBytes: buf };
     }
 
-    async function computeRawTxid(rawHex) {
-        return bytesToHex((await sha256d(parseRawBitcoinTx(rawHex).baseTxBytes)).reverse());
-    }
+    const computeRawTxid = async (rawHex) => bytesToHex((await sha256d(parseRawBitcoinTx(rawHex).baseTxBytes)).reverse());
 
     function decodeLeb128Stream(payload) {
         const vals = [];
@@ -1281,7 +1284,7 @@
         if (Math.abs(tipHeight - nahSyncedTip) > MAX_EXPLORER_TIP_DELTA_BLOCKS) {
             throw new Error(`nah-core indexer (${nahSyncedTip}) is out of sync with Bitcoin tip (${tipHeight}).`);
         }
-        cachedNahIndexerTip = { value: nahSyncedTip, fetchedAt: Date.now() };
+        TIP_CACHES.nah = { value: nahSyncedTip, fetchedAt: Date.now() };
         const effNahTip = Math.min(nahSyncedTip, tipHeight);
 
         const mpMap = new Map();
@@ -1381,7 +1384,6 @@
             }
         }
 
-        // Fail-closed burn guard: if nahData.utxos was paginated, prove post-946,855 fee coins carry 0 nahs before use
         if (paginatedFeeCandidates.length > 0) {
             paginatedFeeCandidates.sort((a, b) => {
                 const aVoutRank = a.vout > 0 ? 0 : 1;
@@ -1426,7 +1428,7 @@
         };
     }
 
-    async function verifyIndependentVaultTimechainNah(vaultAddress, requiredLiabilitiesBig) {
+    async function verifyIndependentVaultTimechainNah(vaultAddress, requiredLiabilitiesBig, stationSyncedTip = 0) {
         await ensureNumsColdAddress();
         const cleanV = String(vaultAddress ?? "").trim().toLowerCase();
         const reqBig = nahBig(requiredLiabilitiesBig ?? 0);
@@ -1456,7 +1458,8 @@
         const proven1to2Ops = new Set();
         const provenVaultTxids = new Map();
         const txInputsMemo = new Map();
-        let mempoolVaultNah = 0n;
+        let proven1to2UnspentNah = 0n;
+        let zeroConfVaultNah = 0n;
 
         const isProvenVaultOriginTx = async (txid, depthLeft = MAX_VAULT_MEMPOOL_DEPTH) => {
             const cleanTx = cleanHex64(txid);
@@ -1508,7 +1511,7 @@
         for (const c12 of ordered12) {
             if (!(await isProvenVaultOriginTx(c12.txid, MAX_VAULT_MEMPOOL_DEPTH))) continue;
             if (c12.unspentInMempool) {
-                mempoolVaultNah += c12.nah;
+                proven1to2UnspentNah += c12.nah;
                 proven1to2Ops.add(c12.outpoint);
             } else {
                 preloadedVaultOps.set(c12.outpoint, c12.nah);
@@ -1525,10 +1528,11 @@
             const tracer = createTxTracer(snap.effNahTip, cleanV, preloadedVaultOps, markNetError);
             for (const item of pendingVaultEntries) {
                 const tr = await tracer.traceTxOutputs(item.txid, MAX_VAULT_MEMPOOL_DEPTH);
-                mempoolVaultNah += tr.vaultBackedByVout.get(item.vout) ?? 0n;
+                zeroConfVaultNah += tr.vaultBackedByVout.get(item.vout) ?? 0n;
             }
         }
 
+        const mempoolVaultNah = proven1to2UnspentNah + zeroConfVaultNah;
         const confirmedVaultNah = snap.confirmedNahTotal;
         const totalBackedVaultNah = confirmedVaultNah + mempoolVaultNah;
         const coversLiabilities = totalBackedVaultNah >= reqBig;
@@ -1545,6 +1549,60 @@
                 coversLiabilities: false,
                 reason: "Bitcoin timechain explorer rate-limited while verifying active Vault change — signed reserve proof verified."
             };
+        }
+
+        // Guard against false deficit alarms when a Sovereign Node Station credits a 3-conf deposit 1-4 blocks before public explorers catch up
+        if (!coversLiabilities) {
+            const stTip = Math.floor(Number(stationSyncedTip || 0));
+            const tipLag = stTip - snap.effNahTip;
+            if (tipLag >= 1 && tipLag <= MAX_EXPLORER_TIP_DELTA_BLOCKS) {
+                const lagEligible12 = ordered12.filter(
+                    (c12) => !proven1to2Ops.has(c12.outpoint) &&
+                        !preloadedVaultOps.has(c12.outpoint) &&
+                        hasMinTimechainConfs(c12.blockHeight, stTip, RUNE_BLOCK_NUM)
+                );
+                if (lagEligible12.length > 0) {
+                    let lagUnspentNah = 0n;
+                    let hasSpentLagCoin = false;
+                    const lagUnspentOps = new Set();
+                    const lagPreloadedOps = new Map(preloadedVaultOps);
+
+                    for (const c12 of lagEligible12) {
+                        if (c12.unspentInMempool) {
+                            lagUnspentNah += c12.nah;
+                            lagUnspentOps.add(c12.outpoint);
+                        } else {
+                            lagPreloadedOps.set(c12.outpoint, c12.nah);
+                            hasSpentLagCoin = true;
+                        }
+                    }
+
+                    let lagZeroConfNah = zeroConfVaultNah;
+                    if (hasSpentLagCoin && pendingVaultEntries.length > 0) {
+                        lagZeroConfNah = 0n;
+                        const lagTracer = createTxTracer(snap.effNahTip, cleanV, lagPreloadedOps, markNetError);
+                        for (const item of pendingVaultEntries) {
+                            if (lagUnspentOps.has(item.outpoint)) continue;
+                            const tr = await lagTracer.traceTxOutputs(item.txid, MAX_VAULT_MEMPOOL_DEPTH);
+                            lagZeroConfNah += tr.vaultBackedByVout.get(item.vout) ?? 0n;
+                        }
+                    }
+
+                    if ((confirmedVaultNah + proven1to2UnspentNah + lagUnspentNah + lagZeroConfNah) >= reqBig) {
+                        return {
+                            ok: false,
+                            explorerOffline: true,
+                            tipHeight: snap.tipHeight,
+                            nahSyncedBlock: snap.nahSyncedTip,
+                            confirmedVaultNah,
+                            mempoolVaultNah,
+                            totalBackedVaultNah,
+                            coversLiabilities: false,
+                            reason: `Public timechain explorer (block ${snap.effNahTip}) is ${tipLag} block${tipLag === 1 ? "" : "s"} behind Station (block ${stTip}) while a mined Vault deposit finalizes — signed reserve proof verified.`
+                        };
+                    }
+                }
+            }
         }
 
         return {
@@ -2073,7 +2131,7 @@
             fetchMempoolAddressTxs(clean),
             fetchMempoolTipHeight()
         ]);
-        let startTipHeight = tipRes.status === "fulfilled" ? Number(tipRes.value || 0) : (cachedMempoolTip.value || 0);
+        let startTipHeight = tipRes.status === "fulfilled" ? Number(tipRes.value || 0) : (TIP_CACHES.mempool.value || 0);
 
         if (txsRes.status === "fulfilled") {
             for (const tx of txsRes.value) {
@@ -2112,7 +2170,7 @@
         try { txs = await fetchMempoolAddressTxs(cleanCold); } catch (e) { return null; }
 
         if (isBaselineObj && !baseline.ok) {
-            const tipHeight = cachedMempoolTip.value || (await fetchMempoolTipHeight().catch(() => 0));
+            const tipHeight = TIP_CACHES.mempool.value || (await fetchMempoolTipHeight().catch(() => 0));
             const anchorHeight = startTipHeight > 0 ? startTipHeight : (tipHeight > 1 ? (tipHeight - 1) : 0);
             for (const tx of txs) {
                 if (!tx || !tx.txid) continue;
@@ -2131,6 +2189,7 @@
 
         const candidates = [];
         let watchedJustConfirmed = false;
+        let hasConfirmedCand = false;
         for (const tx of txs) {
             if (!tx || !tx.txid) continue;
             const txid = String(tx.txid).toLowerCase();
@@ -2148,28 +2207,37 @@
                     coldVoutIndices.push(voIdx);
                 }
             }
-            if (coldVoutIndices.length > 0) candidates.push({ tx, txid, isConf, coldVoutIndices });
+            if (coldVoutIndices.length > 0) {
+                if (isConf) hasConfirmedCand = true;
+                candidates.push({ tx, txid, isConf, coldVoutIndices });
+            }
         }
         if (!candidates.length) return null;
 
         if (watchedJustConfirmed) NAH_ADDR_CACHE.delete(cleanCold);
 
-        const [effNahTip, coldNahData] = await Promise.all([
-            resolveConsensusTipHeight(),
-            fetchNahAddressCached(cleanCold)
-        ]);
-
         const coldIndexedNahByTx = new Map();
-        if (coldNahData && Array.isArray(coldNahData.utxos)) {
-            for (const rawNu of coldNahData.utxos) {
-                const p = parseNahIndexerUtxo(rawNu, cleanCold);
-                if (p && p.nah > 0n) {
-                    coldIndexedNahByTx.set(p.txid, (coldIndexedNahByTx.get(p.txid) || 0n) + p.nah);
+        if (hasConfirmedCand) {
+            const coldNahData = await fetchNahAddressCached(cleanCold);
+            if (coldNahData && Array.isArray(coldNahData.utxos)) {
+                for (const rawNu of coldNahData.utxos) {
+                    const p = parseNahIndexerUtxo(rawNu, cleanCold);
+                    if (p && p.nah > 0n) {
+                        coldIndexedNahByTx.set(p.txid, (coldIndexedNahByTx.get(p.txid) || 0n) + p.nah);
+                    }
                 }
             }
         }
 
-        const tracer = createTxTracer(effNahTip, cleanVault);
+        let lazyTracer = null;
+        const getTracer = async () => {
+            if (!lazyTracer) {
+                const effNahTip = await resolveConsensusTipHeight();
+                lazyTracer = createTxTracer(effNahTip, cleanVault);
+            }
+            return lazyTracer;
+        };
+
         const exactBig = BigInt(exactAmountNah || 0n);
         const minBig = BigInt(minAmountNah || 1n);
 
@@ -2186,13 +2254,24 @@
             }
 
             const indexedHit = isConf && coldIndexedNahByTx.has(txid);
+            const traceCacheKey = `${cleanCold}|${txid}`;
+            const cachedTrace = !indexedHit ? readTimedCache(POS_TX_TRACE_CACHE, traceCacheKey, POS_TRACE_CACHE_TTL_MS) : null;
+
             let coldOutNah = indexedHit ? coldIndexedNahByTx.get(txid) : 0n;
             let traceDefinitive = indexedHit;
             if (!indexedHit) {
-                const tr = await tracer.traceTxOutputs(txid, MAX_VAULT_MEMPOOL_DEPTH);
-                for (const voIdx of coldVoutIndices) coldOutNah += tr.alloc.get(voIdx) ?? 0n;
-                const hasPossibleColdVout = coldVoutIndices.some((voIdx) => tr.possibleVouts.has(voIdx));
-                traceDefinitive = Boolean(tr.exact || (!tr.isCenotaph && !hasPossibleColdVout));
+                if (cachedTrace) {
+                    coldOutNah = cachedTrace.coldOutNah;
+                    traceDefinitive = true;
+                } else {
+                    const tr = await (await getTracer()).traceTxOutputs(txid, MAX_VAULT_MEMPOOL_DEPTH);
+                    for (const voIdx of coldVoutIndices) coldOutNah += tr.alloc.get(voIdx) ?? 0n;
+                    const hasPossibleColdVout = coldVoutIndices.some((voIdx) => tr.possibleVouts.has(voIdx));
+                    traceDefinitive = Boolean(tr.exact || (!tr.isCenotaph && !hasPossibleColdVout));
+                    if (traceDefinitive) {
+                        writeTimedCache(POS_TX_TRACE_CACHE, traceCacheKey, { coldOutNah }, 128);
+                    }
+                }
             }
             if (coldOutNah <= 0n) {
                 if (traceDefinitive && isConf) baseSet.add(txid);
