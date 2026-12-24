@@ -1,14 +1,14 @@
 // ============================================================================
-// NAH-PAY-DRAWERS.JS (v4.8): LAYER 3A — POCKET DRAWERS A–E & SUBMISSION ENGINE
+// NAH-PAY-DRAWERS.JS (v4.9): LAYER 3A — POCKET DRAWERS A–E & SUBMISSION ENGINE
 // Design Philosophy: Pure Whole-Number nahs • Everyday English • 1-Way DAG
 // Sections:
 //   1. Shared Drawer Shell, Amount Chips, Quote Gates & Submission Engine
 //   2. Drawer A: Camera QR Scanner + Clipboard Paste
-//   3. Drawer B: Zap / Pay Pure nahs (Keep-Open MAX, 100,101 Chips & Lock Guard)
+//   3. Drawer B: Zap / Pay Pure nahs (Keep-Open MAX, 100,101 Chip & Lock Guard)
 //   4. Drawer C: My Forum Zap Link, Handle Markdown Button, Print & Receive QR
 //   5. Drawer D: Top Up Pocket From Bitcoin Timechain (Live Check + Retry)
 //   6. Drawer E: Withdraw To Bitcoin Timechain (sats / nahs + Unified Confirm)
-// Load Order: keys (1) -> pocket (2) -> drawers (3A) -> app (3B)
+// Load Order: keys (1A) -> core (1B) -> pocket (2) -> drawers (3A) -> app (3B)
 // ============================================================================
 
 (function () {
@@ -18,8 +18,8 @@
     const WITHDRAW_FEE_JUMP_CONFIRM_SATS = 600;
 
     function keys() {
-        if (!window.NahPayKeys) {
-            throw new Error("Wallet module (nah-pay-keys.js) has not finished loading — refresh the page.");
+        if (!window.NahPayKeys || typeof window.NahPayKeys.runSelfTest !== "function") {
+            throw new Error("Wallet modules (nah-pay-keys.js & nah-pay-core.js) have not finished loading — refresh the page.");
         }
         return window.NahPayKeys;
     }
@@ -85,6 +85,11 @@
 
     function setQuoteError(boxEl, plainMsg, trailingHtml = "") {
         setQuoteErrorHtml(boxEl, `⚠️ ${esc(plainMsg)}`, trailingHtml);
+    }
+
+    function formatPreparedLockHeadline(prefixLabel, amountNah, remSec, expiredSuffix = "clearing expired lock...") {
+        const remTxt = remSec > 0 ? `${remSec}s left` : expiredSuffix;
+        return `⏳ ${prefixLabel} (-${keys().formatNahInt(amountNah)} • ${remTxt})`;
     }
 
     function stopCameraStream() {
@@ -317,7 +322,7 @@
         return `
             ${baseErrHtml}
             <div class="card-dark" style="margin:8px 0 0 0; padding:10px 11px; font-size:11px;">
-                <div style="color:var(--champagne); font-weight:700; margin-bottom:6px;">
+                <div style="color:var(--gold-glint); font-weight:700; margin-bottom:6px;">
                     ${esc(titleText)}
                 </div>
                 <div style="${btnWrapStyle}">
@@ -366,11 +371,11 @@
 
     function renderTimechainBroadcastCard({ headline, detailHtml, txid }) {
         return `
-            <div class="card-dark" style="margin:0; border-color:var(--emerald);">
+            <div class="card-dark" style="margin:0; border-color:var(--diamond-cyan);">
                 <div style="color:var(--tone-dark-ok); font-weight:700; margin-bottom:4px;">${esc(headline)}</div>
                 <div style="font-size:11px; color:var(--tone-dark-body); word-break:break-all;">
                     ${detailHtml}<br>
-                    TxID: <a href="https://mempool.space/tx/${esc(txid)}" target="_blank" rel="noopener noreferrer" style="color:var(--zap-gold); text-decoration:underline;">${esc(txid)} ↗</a>
+                    TxID: <a href="https://mempool.space/tx/${esc(txid)}" target="_blank" rel="noopener noreferrer" style="color:var(--gold-glint); text-decoration:underline;">${esc(txid)} ↗</a>
                 </div>
             </div>
         `;
@@ -551,6 +556,14 @@
         }
     }
 
+    function tryRouteTimechainUriToWithdraw(dec, scrollToDrawer = false, fallbackAmtStr = "") {
+        const P = pocket();
+        if (!dec || !P.isTimechainRailPreference(dec.preferred_rail)) return null;
+        const amtStr = dec.amount_nah_big > 0n ? dec.amount_nah_big.toLocaleString("en-US") : String(fallbackAmtStr || "");
+        const destSt = (!dec.is_local_station && dec.station_url) ? dec.station_url : "";
+        return openWithdrawDrawer(dec.recipient_address, amtStr, destSt, dec.preferred_rail, true, scrollToDrawer);
+    }
+
     function routeDecodedUriOrSend(rawVal, scrollToDrawer = false) {
         const K = keys();
         const P = pocket();
@@ -558,10 +571,9 @@
         if (!val) return;
         try {
             const dec = K.decodeNahPaymentUri(val, P.getActivePocketStationUrl(), true);
-            if (P.isTimechainRailPreference(dec.preferred_rail)) {
-                const amtStr = dec.amount_nah_big > 0n ? dec.amount_nah_big.toLocaleString("en-US") : "";
-                const destSt = (!dec.is_local_station && dec.station_url) ? dec.station_url : "";
-                openWithdrawDrawer(dec.recipient_address, amtStr, destSt, dec.preferred_rail, true, scrollToDrawer).catch(() => {});
+            const wdPromise = tryRouteTimechainUriToWithdraw(dec, scrollToDrawer);
+            if (wdPromise) {
+                wdPromise.catch(() => {});
                 return;
             }
             openSendDrawer(dec.nah_uri, true, scrollToDrawer).catch(() => {});
@@ -609,7 +621,7 @@
 
         body.innerHTML = `
             ${hasDetector ? `
-                <div style="background:var(--obsidian); border:2.5px solid var(--ink-outline); border-radius:14px; overflow:hidden; margin-bottom:9px; position:relative; box-shadow:inset 0 0 0 1.5px var(--neon-cyan);">
+                <div style="background:var(--obsidian); border:2.5px solid var(--ink-outline); border-radius:14px; overflow:hidden; margin-bottom:9px; position:relative; box-shadow:inset 0 0 0 1.5px var(--diamond-cyan);">
                     <video id="scan-video-el" playsinline muted autoplay style="width:100%; max-height:250px; display:block; object-fit:cover;"></video>
                 </div>
                 <div id="scan-cam-status" style="font-size:11.5px; font-weight:700; color:var(--tone-ok); text-align:center; margin-bottom:9px;">
@@ -725,7 +737,7 @@
         }
     }
 
-    // --- 3. DRAWER B: ZAP / PAY PURE NAHS (KEEP-OPEN MAX, 100,101 CHIPS & LOCK GUARD) ---
+    // --- 3. DRAWER B: ZAP / PAY PURE NAHS (KEEP-OPEN MAX, 100,101 CHIP & LOCK GUARD) ---
     function computeQuickZapPresets(infoObj) {
         const K = keys();
         const P = pocket();
@@ -780,10 +792,9 @@
         if (prefillRaw) {
             try {
                 const dec = K.decodeNahPaymentUri(prefillRaw, activeStationUrl, true);
-                if (P.isTimechainRailPreference(dec.preferred_rail)) {
-                    const amtStr = dec.amount_nah_big > 0n ? dec.amount_nah_big.toLocaleString("en-US") : "";
-                    const destSt = (!dec.is_local_station && dec.station_url) ? dec.station_url : "";
-                    await openWithdrawDrawer(dec.recipient_address, amtStr, destSt, dec.preferred_rail, true, scrollToDrawer);
+                const wdPromise = tryRouteTimechainUriToWithdraw(dec, scrollToDrawer);
+                if (wdPromise) {
+                    await wdPromise;
                     return;
                 }
                 initAddr = dec.recipient_address;
@@ -894,7 +905,7 @@
             let lockOrCdHtml = "";
             if (cd.hasPreparedLock && cd.prepWithdrawal) {
                 lockOrCdHtml = `
-                    ⏳ <strong>Prepared Withdrawal Lock Active (-${K.formatNahInt(cd.prepWithdrawal.amount_nah)} • ${cd.prepExpiresInSec}s left):</strong>
+                    <strong>${esc(formatPreparedLockHeadline("Prepared Withdrawal Lock Active", cd.prepWithdrawal.amount_nah, cd.prepExpiresInSec))}:</strong>
                     Finish or cancel your prepared Bitcoin timechain withdrawal before sending a local zap.
                     <div style="margin-top:6px;">
                         <button type="button" id="btn-send-cancel-prep" class="zap-mini-btn" style="color:var(--tone-err); border-color:var(--tone-err-border);">✕ CANCEL PREPARED WITHDRAWAL LOCK</button>
@@ -990,12 +1001,16 @@
                     getMemoText: () => activeMemo
                 });
 
-                if (evalRes.parsed.isUri && evalRes.parsed.decoded && P.isTimechainRailPreference(evalRes.parsed.decoded.preferred_rail)) {
-                    const dec = evalRes.parsed.decoded;
-                    const amtStr = dec.amount_nah_big > 0n ? dec.amount_nah_big.toLocaleString("en-US") : (uriPrefilledAmt ? "" : amtInp.value);
-                    const destSt = (!dec.is_local_station && dec.station_url) ? dec.station_url : "";
-                    openWithdrawDrawer(dec.recipient_address, amtStr, destSt, dec.preferred_rail, true, true).catch(() => {});
-                    return;
+                if (evalRes.parsed.isUri && evalRes.parsed.decoded) {
+                    const wdPromise = tryRouteTimechainUriToWithdraw(
+                        evalRes.parsed.decoded,
+                        true,
+                        uriPrefilledAmt ? "" : amtInp.value
+                    );
+                    if (wdPromise) {
+                        wdPromise.catch(() => {});
+                        return;
+                    }
                 }
                 syncActivePresetChip();
             } catch (err) {
@@ -1114,7 +1129,7 @@
                     if (myQuoteSeq !== sendQuoteSeq || activeDrawerMode !== "send" || sendState.submitting || sendState.justSucceeded) return;
 
                     const qAmtBig = K.parseNonNegBigInt(q.amount_nah, K.MAX_NAH_SUPPLY) ?? amtBig;
-                    const feeBig = K.parseNonNegBigInt(q.operator_fee_nah ?? 0, K.MAX_NAH_SUPPLY) ?? 0n;
+                    const feeBig = K.nahBig(q.operator_fee_nah ?? 0);
                     const totBig = K.parseNonNegBigInt(q.total_debit_nah ?? (qAmtBig + feeBig), K.MAX_NAH_SUPPLY) ?? (qAmtBig + feeBig);
 
                     const curBal = P.resolveQuotedPocketBalance(q);
@@ -1125,9 +1140,9 @@
                     const boundsNow = P.getPocketZapFloorBounds(liveInfo);
                     const openFl = boundsNow.openFloorBig;
                     const liveMinTap = boundsNow.minTapBig;
-                    const maxPartialBig = K.parseNonNegBigInt(q.pocket_bounds && q.pocket_bounds.max_partial_send_nah, K.MAX_NAH_SUPPLY) ?? 0n;
-                    const maxSpendableBig = K.parseNonNegBigInt(q.pocket_bounds && q.pocket_bounds.max_spendable_send_nah, K.MAX_NAH_SUPPLY) ?? 0n;
-                    const fullSweepBig = K.parseNonNegBigInt(q.pocket_bounds && q.pocket_bounds.full_sweep_send_nah, K.MAX_NAH_SUPPLY) ?? 0n;
+                    const maxPartialBig = K.nahBig(q.pocket_bounds && q.pocket_bounds.max_partial_send_nah);
+                    const maxSpendableBig = K.nahBig(q.pocket_bounds && q.pocket_bounds.max_spendable_send_nah);
+                    const fullSweepBig = K.nahBig(q.pocket_bounds && q.pocket_bounds.full_sweep_send_nah);
 
                     latestQuote = {
                         raw: q,
@@ -1182,7 +1197,7 @@
                         warnLine = `<div style="color:var(--tone-ok); margin-top:4px;">✓ Keeps <strong>${K.formatNahInt(boundsNow.baseFloorBig)}</strong> open minimum in your Pocket.${renderSetAmountChipsRowHtml([{ amtBig: maxSpendableBig, suffixLabel: "FULL SWEEP TO 0", forceMini: true }])}</div>`;
                     } else if (
                         !q.direct_to_cold_register &&
-                        qAmtBig >= openFl &&
+                        qAmtBig === openFl &&
                         qAmtBig < boundsNow.minFirstZapReadyBig &&
                         boundsNow.minFirstZapReadyBig <= boundsNow.maxPayBig &&
                         (boundsNow.minFirstZapReadyBig <= maxPartialBig || boundsNow.minFirstZapReadyBig === fullSweepBig)
@@ -1246,8 +1261,8 @@
                 const liveSnap = P.getWalletStateSnap();
                 const boundsSrc = (liveSnap && liveSnap.pocket_bounds) || (latestQuote && latestQuote.raw && latestQuote.raw.pocket_bounds) || null;
                 const liveMinTap = P.getPolicyBound(P.getPocketStationInfo(), "min_transfer_nah", 1n);
-                const maxPartial = K.parseNonNegBigInt(boundsSrc && boundsSrc.max_partial_send_nah, K.MAX_NAH_SUPPLY) ?? 0n;
-                const maxSpendable = K.parseNonNegBigInt(boundsSrc && boundsSrc.max_spendable_send_nah, K.MAX_NAH_SUPPLY) ?? 0n;
+                const maxPartial = K.nahBig(boundsSrc && boundsSrc.max_partial_send_nah);
+                const maxSpendable = K.nahBig(boundsSrc && boundsSrc.max_spendable_send_nah);
 
                 if (maxSpendable > 0n) {
                     const curTypedBig = K.parseStrictNahAmount(amtInp.value);
@@ -1321,8 +1336,8 @@
                     const matchCode = K.formatReceiptMatchCode(tid);
                     const proofLink = P.renderReceiptProofAnchorHtml(ctx.stationUrl, tid, true);
                     return `
-                        <div class="card-dark" style="margin:0; border-color:var(--emerald); text-align:center;">
-                            <div style="color:var(--zap-gold); font-family:var(--font-mono); font-weight:700; font-size:15px; margin-bottom:5px;">
+                        <div class="card-dark" style="margin:0; border-color:var(--diamond-cyan); text-align:center;">
+                            <div style="color:var(--gold-orange); font-family:var(--font-mono); font-weight:700; font-size:15px; margin-bottom:5px;">
                                 ⚡ ZAPPED ${K.formatNahInt(amtBig)}
                             </div>
                             <div style="margin-bottom:6px;">
@@ -1345,7 +1360,7 @@
 
         triggerQuote(false);
 
-        if (scrollToDrawer) P.scrollElementIntoViewSmooth("pocket-drawer-box");
+        if (scrollToDrawer) P.scrollElementIntoViewSmooth("pocket-drawer-box", "start");
         if (isFinePointerDesktop() && K.isValidP2trAddress(initAddr) && !initAmt && !initRemoteStation && amtInp) {
             setTimeout(() => {
                 if (activeDrawerMode === "send") {
@@ -1703,7 +1718,7 @@
                     const liveSnap = P.getWalletStateSnap();
                     curBal = P.getPocketBalanceBig(liveSnap);
                     pendingDepSum = ((liveSnap && liveSnap.pending_deposits) || []).reduce(
-                        (sum, d) => sum + (K.parseNonNegBigInt(d && d.amount_nah, K.MAX_NAH_SUPPLY) ?? 0n),
+                        (sum, d) => sum + K.nahBig(d && d.amount_nah),
                         0n
                     );
                 };
@@ -1759,16 +1774,16 @@
                     const totAvailNah = sumAvailNah();
                     const availCapNow = calcAvailCap();
                     const batchCapLine = availNahCoins.length > maxPktsPerTx
-                        ? `<div style="color:var(--champagne);">• Max Per Single Top-Up (${maxPktsPerTx} largest coins): <strong>${K.formatNahInt(sumBatchableNah())}</strong></div>`
+                        ? `<div style="color:var(--gold-glint);">• Max Per Single Top-Up (${maxPktsPerTx} largest coins): <strong>${K.formatNahInt(sumBatchableNah())}</strong></div>`
                         : "";
                     const pocketCapChangeLine = (availCapNow > 0n && totAvailNah > availCapNow)
                         ? `<div style="color:var(--tone-dark-ok);">• Extra nahs above Pocket limit (${K.formatNahInt(getMaxPocketCap())}) stay safely in your bc1p wallet as Bitcoin timechain change.</div>`
                         : "";
                     let confLineHtml = "";
                     if (incomingConfNah > 0n) {
-                        confLineHtml = `<div style="color:var(--champagne);">• Incoming Bitcoin Timechain <strong>nahs</strong> (under 3 blocks): <strong>${K.formatNahInt(incomingConfNah)}</strong> confirming</div>`;
+                        confLineHtml = `<div style="color:var(--gold-glint);">• Incoming Bitcoin Timechain <strong>nahs</strong> (under 3 blocks): <strong>${K.formatNahInt(incomingConfNah)}</strong> confirming</div>`;
                     } else if (confCoins.length > 0) {
-                        confLineHtml = `<div style="color:var(--champagne);">• Confirming (under 3 blocks): ${confCoins.length} coin(s)</div>`;
+                        confLineHtml = `<div style="color:var(--gold-glint);">• Confirming (under 3 blocks): ${confCoins.length} coin(s)</div>`;
                     }
                     const lockedNahHtml = lockedCnt > 0
                         ? `<div style="color:var(--tone-dark-err);">• Temporarily Station-Locked nahs (15m): ${lockedCnt} coin(s) (${K.formatNahInt(lockedTot)})</div>`
@@ -1780,7 +1795,7 @@
                         <div>• Confirmed Bitcoin Timechain <strong>nahs</strong> (3+ blocks): <strong style="color:var(--tone-dark-cyan);">${K.formatNahInt(totAvailNah)}</strong> (${availNahCoins.length} coins)</div>
                         ${batchCapLine}
                         ${pocketCapChangeLine}
-                        <div>• Plain sats Fee Balance (3+ blocks): <strong style="color:var(--zap-gold);">${K.formatSatsInt(sumAvailSats())}</strong> (${availDepFeeCoins.length} coins)</div>
+                        <div>• Plain sats Fee Balance (3+ blocks): <strong style="color:var(--gold-orange);">${K.formatSatsInt(sumAvailSats())}</strong> (${availDepFeeCoins.length} coins)</div>
                         ${confLineHtml}
                         ${lockedNahHtml}
                         ${lockedFeeHtml}
@@ -2098,9 +2113,9 @@
     // --- 6. DRAWER E: WITHDRAW TO BITCOIN TIMECHAIN (sats / nahs + UNIFIED CONFIRM) ---
     function resolveSponsoredWithdrawFeeBig(sq, amtBig) {
         const K = keys();
-        const maxWdBig = K.parseNonNegBigInt(sq && sq.max_withdraw_nah, K.MAX_NAH_SUPPLY) ?? 0n;
-        const maxWdFeeBig = K.parseNonNegBigInt(sq && sq.max_withdraw_fee_nah, K.MAX_NAH_SUPPLY) ?? 0n;
-        const sponsFeeBig = K.parseNonNegBigInt(sq && sq.sponsored_fee_nah, K.MAX_NAH_SUPPLY) ?? 0n;
+        const maxWdBig = K.nahBig(sq && sq.max_withdraw_nah);
+        const maxWdFeeBig = K.nahBig(sq && sq.max_withdraw_fee_nah);
+        const sponsFeeBig = K.nahBig(sq && sq.sponsored_fee_nah);
         return (amtBig === maxWdBig && maxWdFeeBig > 0n) ? maxWdFeeBig : sponsFeeBig;
     }
 
@@ -2120,7 +2135,7 @@
         if (!body) return;
 
         const stInfo = P.getPocketStationInfo();
-        const sponsConfigured = (K.parseNonNegBigInt(stInfo.fee_schedule && stInfo.fee_schedule.sponsored_nah_per_ksat, K.MAX_NAH_SUPPLY) ?? 0n) > 0n;
+        const sponsConfigured = K.nahBig(stInfo.fee_schedule && stInfo.fee_schedule.sponsored_nah_per_ksat) > 0n;
         const sponsReadyInit = P.isSponsoredWithdrawReadyOnStation(stInfo);
         const snapBalInit = P.getPocketBalanceBig();
         const minWdBig = P.getPolicyBound(stInfo, "min_l1_withdraw_nah", 1n);
@@ -2298,7 +2313,6 @@
                 const lockAmt = prepW ? prepW.amount_nah : retryableSignedWd.amtBig;
                 const localRemSec = retryableSignedWd ? Math.max(0, Math.ceil((retryableSignedWd.expiresAtMs - Date.now()) / 1000)) : 0;
                 const effRemSec = prepW ? cd.prepExpiresInSec : localRemSec;
-                const expTxt = effRemSec > 0 ? ` (${effRemSec}s left)` : " (clearing expired lock...)";
                 const hasRetryReady = Boolean(retryableSignedWd && retryableSignedWd.signedConf.withdrawal_id === lockWid && effRemSec > 0);
                 const subNote = hasRetryReady
                     ? "Your fee-coin signature is ready below — tap 📡 RETRY CONFIRMING WITHDRAWAL below to finish sending, or cancel this lock."
@@ -2308,7 +2322,7 @@
                     inflightBox,
                     `
                         <div style="font-weight:700; margin-bottom:5px;">
-                            ⏳ Unfinished Prepared Withdrawal Lock (-${K.formatNahInt(lockAmt)}${esc(expTxt)})
+                            ${esc(formatPreparedLockHeadline("Unfinished Prepared Withdrawal Lock", lockAmt, effRemSec))}
                         </div>
                         <div style="margin-bottom:8px; color:var(--tone-err);">${esc(subNote)}</div>
                         <button type="button" id="btn-wd-drawer-cancel-prep" class="btn-coral" style="padding:7px 11px; font-size:12px;">
@@ -2503,8 +2517,8 @@
                         const totDebit = amtBig + feeNah;
                         const debitCheck = P.checkPocketDebitFeasibility(curBal, totDebit, liveInfo, "total deducted");
                         const approxKeepOpen = curBal > (debitCheck.minFloorBig + feeNah) ? (curBal - debitCheck.minFloorBig - feeNah) : 0n;
-                        const maxWdBig = K.parseNonNegBigInt(sq.max_withdraw_nah, K.MAX_NAH_SUPPLY) ?? 0n;
-                        const maxWdFeeBig = K.parseNonNegBigInt(sq.max_withdraw_fee_nah, K.MAX_NAH_SUPPLY) ?? 0n;
+                        const maxWdBig = K.nahBig(sq.max_withdraw_nah);
+                        const maxWdFeeBig = K.nahBig(sq.max_withdraw_fee_nah);
                         const sponsSweepLbl = (maxWdBig > 0n && (maxWdBig + maxWdFeeBig) === curBal) ? "FULL SWEEP" : "MAX WITHDRAWABLE";
 
                         activeQuote = {
@@ -2616,9 +2630,7 @@
 
         byId("btn-wd-max").onclick = async () => {
             if (!(await prepareMaxButtonAction(wdState, resetWdBanner, true))) return;
-            const curBal = P.getPocketBalanceBig() || (
-                K.parseNonNegBigInt(activeQuote && activeQuote.pocket_bounds && activeQuote.pocket_bounds.pocket_nahs, K.MAX_NAH_SUPPLY) ?? 0n
-            );
+            const curBal = P.getPocketBalanceBig() || K.nahBig(activeQuote && activeQuote.pocket_bounds && activeQuote.pocket_bounds.pocket_nahs);
             if (curBal <= 0n) {
                 execBtn.disabled = true;
                 setQuoteError(qBox, "Your Pocket balance on this Station is currently 0 nahs.");
@@ -2636,7 +2648,7 @@
                         sender_address: myAddr
                     });
                     const sq = q.sponsored_withdraw || {};
-                    const mx = K.parseNonNegBigInt(sq.max_withdraw_nah, K.MAX_NAH_SUPPLY) ?? 0n;
+                    const mx = K.nahBig(sq.max_withdraw_nah);
                     const liveMinWd = P.getPolicyBound(P.getPocketStationInfo(), "min_l1_withdraw_nah", 1n);
                     if (mx > 0n) {
                         applyMaxWithdrawFill(mx, "your maximum withdrawable Pocket balance", destRaw, isThirdParty);
@@ -2649,7 +2661,7 @@
                         setQuoteErrorHtml(qBox, "⚠️ nahs-paid withdrawals are temporarily paused on this Station — tap <strong>⛓️ PAY FEE IN sats</strong> above to withdraw.");
                     } else {
                         execBtn.disabled = true;
-                        const minFeeBig = K.parseNonNegBigInt(sq.sponsored_fee_nah, K.MAX_NAH_SUPPLY) ?? 0n;
+                        const minFeeBig = K.nahBig(sq.sponsored_fee_nah);
                         const reqTxt = minFeeBig > 0n ? `${K.formatNahInt(liveMinWd)} + ${K.formatNahInt(minFeeBig)} fee` : K.formatNahInt(liveMinWd);
                         setQuoteErrorHtml(qBox, `⚠️ Balance (${K.formatNahInt(curBal)}) is below the nahs-paid withdrawal minimum (${reqTxt}) — tap <strong>⛓️ PAY FEE IN sats</strong> above to withdraw your full balance.`);
                     }
@@ -2698,7 +2710,7 @@
                     w && !prevWdIds.has(w.withdrawal_id) && Boolean(w.is_sponsored) &&
                     w.status !== "EVICTED_REVERTED" &&
                     String(w.recipient_address || "").trim().toLowerCase() === cleanR &&
-                    (K.parseNonNegBigInt(w.amount_nah, K.MAX_NAH_SUPPLY) === amtBig)
+                    (K.nahBig(w.amount_nah) === amtBig)
                 );
                 if (hitSpons && hitSpons.txid) return hitSpons.txid;
             }
@@ -2951,7 +2963,7 @@
         renderWdInflightStatus();
         refreshWdQuote(false);
 
-        if (scrollToDrawer) P.scrollElementIntoViewSmooth("pocket-drawer-box");
+        if (scrollToDrawer) P.scrollElementIntoViewSmooth("pocket-drawer-box", "start");
     }
 
     const drawersApi = {
