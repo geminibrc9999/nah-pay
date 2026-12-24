@@ -1,5 +1,5 @@
 // ============================================================================
-// NAH-PAY-KEYS.JS (v4.7): LAYER 1 — CRYPTOGRAPHY, VAULT, RUNESTONES & TIMECHAIN
+// NAH-PAY-KEYS.JS (v4.8): LAYER 1 — CRYPTOGRAPHY, VAULT, RUNESTONES & TIMECHAIN
 // Design Philosophy: Pure Whole-Number nahs • Zero-String RAM • Strict 1-Way DAG
 // Load Order: keys (1) -> pocket (2) -> drawers (3A) -> app (3B)
 // ============================================================================
@@ -33,6 +33,7 @@
     const MIN_RELAY_FEERATE_SAT_VB = 0.1;
     const MAX_FEERATE_SAT_VB = 500;
     const MIN_TIMECHAIN_CONFIRMATIONS = 3;
+    const MAX_EXPLORER_TIP_DELTA_BLOCKS = 4;
     const MAX_DEPOSIT_PACKETS_PER_TX = 12;
     const MAX_USER_SAT_INPUTS_PER_WITHDRAW = 4;
     const HTTP_CEREMONY_TIMEOUT_MS = 25000;
@@ -288,6 +289,12 @@
     function formatReceiptMatchCode(transferId) {
         const clean = String(transferId ?? "").trim().toUpperCase();
         return /^[0-9A-F]{12,64}$/.test(clean) ? `#${clean.slice(0, 3)}-${clean.slice(3, 6)}` : "#------";
+    }
+
+    function hasMinTimechainConfs(bh, effTip, minBlock = 1) {
+        const b = Math.floor(Number(bh || 0));
+        const t = Math.floor(Number(effTip || 0));
+        return Boolean(Number.isInteger(b) && b >= Number(minBlock) && t >= Number(minBlock) && b <= t && (t - b + 1) >= MIN_TIMECHAIN_CONFIRMATIONS);
     }
 
     function parseOutpointFields(item) {
@@ -1184,24 +1191,6 @@
         return (tipHeight > 0 && statusNahTip > 0) ? Math.min(tipHeight, statusNahTip) : (statusNahTip || tipHeight);
     }
 
-    function extractEffectiveNahSyncedTip(nahData, fallbackStatusTip = 0) {
-        const minBlock = Number(NAH_RUNE_BLOCK);
-        const direct = readIndexerHeightField(nahData) || Math.floor(Number(fallbackStatusTip || 0));
-        if (Number.isSafeInteger(direct) && direct >= minBlock) {
-            if (direct > cachedNahIndexerTip.value) cachedNahIndexerTip = { value: direct, fetchedAt: Date.now() };
-            return direct;
-        }
-        if (nahData && Array.isArray(nahData.history)) {
-            let maxHist = 0;
-            for (const item of nahData.history) {
-                const hh = Math.floor(Number((item && item.height) || 0));
-                if (hh > maxHist) maxHist = hh;
-            }
-            if (Number.isSafeInteger(maxHist) && maxHist >= minBlock) return maxHist;
-        }
-        return 0;
-    }
-
     async function fetchMempoolTx(txid) {
         const clean = cleanHex64(txid);
         return clean
@@ -1464,14 +1453,14 @@
     function evaluatePasswordStrength(pwd) {
         const s = String(pwd ?? "").normalize("NFC");
         if (s.length > 128) {
-            return { valid: false, score: 1, label: "Too Long (Max 128 chars)", color: "#be123c", hint: "Password cannot exceed 128 characters." };
+            return { valid: false, score: 1, label: "Too Long (Max 128 chars)", tone: "err", hint: "Password cannot exceed 128 characters." };
         }
         const spaceWarn = (s.length > 0 && s !== s.trim()) ? " ⚠️ Starts or ends with a space!" : "";
         if (s.length < 8) {
-            return { valid: false, score: 1, label: "Too Short (Min 8 chars)", color: "#be123c", hint: "Use at least 8 characters to protect your Pocket." + spaceWarn };
+            return { valid: false, score: 1, label: "Too Short (Min 8 chars)", tone: "err", hint: "Use at least 8 characters to protect your Pocket." + spaceWarn };
         }
         if (/^(.)\1+$/.test(s) || /^(01234567|12345678|123456789|87654321|password|qwertyui|bitcoin1)/i.test(s)) {
-            return { valid: false, score: 1, label: "Too Common / Unsafe", color: "#be123c", hint: "Avoid simple sequences or repeated characters." + spaceWarn };
+            return { valid: false, score: 1, label: "Too Common / Unsafe", tone: "err", hint: "Avoid simple sequences or repeated characters." + spaceWarn };
         }
         let variety = 0;
         if (/[a-z]/.test(s)) variety++;
@@ -1479,9 +1468,9 @@
         if (/[0-9]/.test(s)) variety++;
         if (/[^a-zA-Z0-9]/.test(s)) variety++;
         if (s.length >= 12 && variety >= 3) {
-            return { valid: true, score: 3, label: "🛡️ Strong Pocket Password", color: "#059669", hint: "Password-locked on this device." + spaceWarn };
+            return { valid: true, score: 3, label: "🛡️ Strong Pocket Password", tone: "ok", hint: "Password-locked on this device." + spaceWarn };
         }
-        return { valid: true, score: 2, label: "✓ Good Password", color: "#b45309", hint: "Valid password (12+ chars with numbers/symbols is even stronger)." + spaceWarn };
+        return { valid: true, score: 2, label: "✓ Good Password", tone: "warn", hint: "Valid password (12+ chars with numbers/symbols is even stronger)." + spaceWarn };
     }
 
     async function deriveVaultAesKey(pwdBytes, salt, iterations, usages) {
@@ -2560,11 +2549,6 @@
         const parsedTxMemo = new Map();
         let fetchBudget = MAX_DEPOSIT_ANCESTOR_FETCHES;
 
-        const isHeight3Conf = (bh) => Boolean(
-            Number.isInteger(bh) && bh >= runeBlockNum && effNahTip >= runeBlockNum &&
-            bh <= effNahTip && (effNahTip - bh + 1) >= MIN_TIMECHAIN_CONFIRMATIONS
-        );
-
         const getParsedTx = async (txid) => {
             if (parsedTxMemo.has(txid)) return parsedTxMemo.get(txid);
             if (fetchBudget <= 0) {
@@ -2627,7 +2611,7 @@
             if (childNahTx && !childNahTx.notFound) {
                 const pSt = await fetchMempoolTxStatus(pTxid);
                 const pBh = (pSt && pSt.confirmed) ? Math.floor(Number(pSt.block_height || 0)) : 0;
-                if (isHeight3Conf(pBh)) {
+                if (hasMinTimechainConfs(pBh, effNahTip, runeBlockNum)) {
                     const viaChild = await resolveInputFromIndexedChildTx(childTxid, pTxid, pVout, childParsed, childNahTx);
                     if (viaChild) return { nah: viaChild.nah, ok: true, vaultBackedNah: viaChild.vaultBackedNah };
                 }
@@ -2730,7 +2714,7 @@
                 return { nah: 0n, ok: true, vaultBackedNah: 0n, confirmed3: true, blockHeight: nahHeight };
             }
 
-            if (nahTx && !nahTx.notFound && isHeight3Conf(nahHeight) && Array.isArray(nahTx.outputs)) {
+            if (nahTx && !nahTx.notFound && hasMinTimechainConfs(nahHeight, effNahTip, runeBlockNum) && Array.isArray(nahTx.outputs)) {
                 const hit = matchNahIndexerTxOutput(nahTx.outputs, vo);
                 if (hit) {
                     if (hit.is_op_return) return { nah: 0n, ok: true, vaultBackedNah: 0n, confirmed3: true, blockHeight: nahHeight };
@@ -2747,7 +2731,7 @@
                 return { nah: 0n, ok: true, vaultBackedNah: 0n, confirmed3: true, blockHeight: stBh };
             }
 
-            if (isHeight3Conf(stBh) && (!nahTx || nahTx.notFound)) {
+            if (hasMinTimechainConfs(stBh, effNahTip, runeBlockNum) && (!nahTx || nahTx.notFound)) {
                 const parsed3 = await getParsedTx(clean);
                 if (parsed3) {
                     if (vo >= parsed3.outputs.length || parsed3.outputs[vo].scriptPubKey[0] === 0x6a) {
@@ -2781,7 +2765,7 @@
                                 }
                             }
 
-                            const ownerSyncedTip = extractEffectiveNahSyncedTip(ownerNahData, effNahTip) || effNahTip;
+                            const ownerSyncedTip = readIndexerHeightField(ownerNahData) || effNahTip;
                             const authoritativeList = stBh <= ownerSyncedTip && !isPaginatedExplorerEnvelope(ownerNahData, ownerNahData.utxos.length);
                             const spTxid = cleanHex64(outspend.txid);
                             const spConf = Boolean(outspend.spent && outspend.status && outspend.status.confirmed);
@@ -2825,17 +2809,13 @@
 
     async function fetchDualSourceAddressSnapshot(address) {
         const cleanA = String(address ?? "").trim().toLowerCase();
+        const runeBlockNum = Number(NAH_RUNE_BLOCK);
 
-        const mpUtxosPromise = fetchJsonWithTimeout(`${MEMPOOL_API_BASE}/address/${encodeURIComponent(cleanA)}/utxo`, {}, 10000);
-        const tipHeightPromise = fetchMempoolTipHeight();
-        mpUtxosPromise.catch(() => {});
-        tipHeightPromise.catch(() => {});
-
-        const statusNahTip = await fetchNahIndexerTipHeight().catch(() => 0);
-        const [nahData, mpUtxos, tipHeight] = await Promise.all([
+        const [nahData, statusObj, mpUtxos, tipHeight] = await Promise.all([
             fetchJsonWithTimeout(`${EXPLORER_API_BASE}/address/${encodeURIComponent(cleanA)}`, {}, 10000),
-            mpUtxosPromise,
-            tipHeightPromise
+            fetchJsonWithTimeout(`${EXPLORER_API_BASE}/status`, {}, 9000).catch(() => null),
+            fetchJsonWithTimeout(`${MEMPOOL_API_BASE}/address/${encodeURIComponent(cleanA)}/utxo`, {}, 10000),
+            fetchMempoolTipHeight()
         ]);
 
         if (!nahData || !Array.isArray(nahData.utxos) || !Array.isArray(mpUtxos) || !tipHeight) {
@@ -2843,12 +2823,20 @@
         }
         writeTimedCache(NAH_ADDR_CACHE, cleanA, nahData, 128);
 
-        const nahSyncedTip = extractEffectiveNahSyncedTip(nahData, statusNahTip);
-        if (nahSyncedTip < Number(NAH_RUNE_BLOCK)) {
+        const statusTip = readIndexerHeightField(statusObj);
+        const addrTip = readIndexerHeightField(nahData);
+        const nahSyncedTip = (statusTip >= runeBlockNum && addrTip >= runeBlockNum)
+            ? Math.min(statusTip, addrTip)
+            : (statusTip || addrTip);
+
+        if (nahSyncedTip < runeBlockNum) {
             throw new Error("nah-core block height could not be verified — retry in a few seconds.");
         }
+        if (Math.abs(tipHeight - nahSyncedTip) > MAX_EXPLORER_TIP_DELTA_BLOCKS) {
+            throw new Error(`nah-core indexer (${nahSyncedTip}) is out of sync with Bitcoin tip (${tipHeight}).`);
+        }
+        cachedNahIndexerTip = { value: nahSyncedTip, fetchedAt: Date.now() };
         const effNahTip = Math.min(nahSyncedTip, tipHeight);
-        const runeBlockNum = Number(NAH_RUNE_BLOCK);
 
         const mpMap = new Map();
         const confirmingCoins = [];
@@ -2858,7 +2846,7 @@
             const rawConf = Boolean(mu.status && mu.status.confirmed);
             const bh = Math.floor(Number((mu.status && mu.status.block_height) || 0));
             const valBig = parseNonNegBigInt(mu.value ?? 0, MAX_SATS_SUPPLY) ?? 0n;
-            const conf3 = Boolean(rawConf && bh >= 1 && bh <= effNahTip && (effNahTip - bh + 1) >= MIN_TIMECHAIN_CONFIRMATIONS);
+            const conf3 = rawConf && hasMinTimechainConfs(bh, effNahTip, 1);
             mpMap.set(opInfo.outpoint, { ...opInfo, confirmed: conf3, rawConfirmed: rawConf, blockHeight: bh, sats: valBig });
             if (!conf3 && !isSessionOutpointSpent(opInfo.outpoint)) {
                 confirmingCoins.push({
@@ -2883,7 +2871,7 @@
             allIndexedNahOutpoints.add(p.outpoint);
             if (isSessionOutpointSpent(p.outpoint)) continue;
             const mpEntry = mpMap.get(p.outpoint);
-            const idx3Conf = p.blockHeight >= runeBlockNum && p.blockHeight <= effNahTip && (effNahTip - p.blockHeight + 1) >= MIN_TIMECHAIN_CONFIRMATIONS;
+            const idx3Conf = hasMinTimechainConfs(p.blockHeight, effNahTip, runeBlockNum);
             if ((mpEntry && mpEntry.confirmed) || (!mpEntry && idx3Conf)) {
                 indexed3ConfNahByOp.set(p.outpoint, p.nah);
             }
@@ -2992,21 +2980,58 @@
             };
         }
 
+        const runeBlockNum = Number(NAH_RUNE_BLOCK);
         const preloadedVaultOps = new Map(snap.indexed3ConfNahByOp);
         const proven1to2Ops = new Set();
-        const txHasVaultInMemo = new Map();
+        const provenVaultTxids = new Map();
+        const txInputsMemo = new Map();
         let mempoolVaultNah = 0n;
 
-        // 1-2 conf Vault change PoW-indexed by nah_core is Vault-originated when signed by >=1 Vault input (customer deposits forbid Vault inputs)
-        for (const c12 of snap.indexed1to2ConfCoins) {
-            let hasVaultIn = txHasVaultInMemo.get(c12.txid);
-            if (hasVaultIn === undefined) {
-                const mpTx = await fetchMempoolTx(c12.txid);
+        const isProvenVaultOriginTx = async (txid, depthLeft = MAX_VAULT_MEMPOOL_DEPTH) => {
+            const cleanTx = cleanHex64(txid);
+            if (!cleanTx) return false;
+            if (provenVaultTxids.has(cleanTx)) return provenVaultTxids.get(cleanTx);
+            if (depthLeft <= 0) return false;
+
+            let vaultInputRefs = txInputsMemo.get(cleanTx);
+            if (!vaultInputRefs) {
+                const mpTx = await fetchMempoolTx(cleanTx);
                 const vins = (mpTx && Array.isArray(mpTx.vin)) ? mpTx.vin : [];
-                hasVaultIn = vins.some((vin) => String((vin && vin.prevout && vin.prevout.scriptpubkey_address) || "").toLowerCase() === cleanV);
-                txHasVaultInMemo.set(c12.txid, hasVaultIn);
+                vaultInputRefs = [];
+                for (const vin of vins) {
+                    const pAddr = String((vin && vin.prevout && vin.prevout.scriptpubkey_address) || "").toLowerCase();
+                    if (pAddr === cleanV) {
+                        const opInfo = parseOutpointFields(vin);
+                        vaultInputRefs.push(opInfo ? opInfo.outpoint : "");
+                    }
+                }
+                txInputsMemo.set(cleanTx, vaultInputRefs);
             }
-            if (!hasVaultIn) continue;
+            if (!vaultInputRefs.length) {
+                provenVaultTxids.set(cleanTx, false);
+                return false;
+            }
+
+            for (const pOp of vaultInputRefs) {
+                if (!pOp || snap.indexed3ConfNahByOp.has(pOp)) continue;
+                const [pTx, pVoStr] = pOp.split(":");
+                const pSt = await fetchMempoolTxStatus(pTx);
+                const pBh = (pSt && pSt.confirmed) ? Math.floor(Number(pSt.block_height || 0)) : 0;
+                if (hasMinTimechainConfs(pBh, snap.effNahTip, runeBlockNum)) continue;
+                if (!(await isProvenVaultOriginTx(pTx, depthLeft - 1))) {
+                    return false;
+                }
+                const pVo = Number(pVoStr);
+                if (Number.isInteger(pVo) && pVo >= 0) proven1to2Ops.add(pOp);
+            }
+            provenVaultTxids.set(cleanTx, true);
+            return true;
+        };
+
+        // Process 1-2 conf Vault outputs oldest-block-first so uncredited customer deposits cannot wash-back a deficit
+        const ordered12 = snap.indexed1to2ConfCoins.slice().sort((a, b) => (a.blockHeight || 0) - (b.blockHeight || 0));
+        for (const c12 of ordered12) {
+            if (!(await isProvenVaultOriginTx(c12.txid, MAX_VAULT_MEMPOOL_DEPTH))) continue;
             if (c12.unspentInMempool) {
                 mempoolVaultNah += c12.nah;
                 proven1to2Ops.add(c12.outpoint);
@@ -3665,15 +3690,25 @@
                 else if (!customerCounterparty) customerCounterparty = prevAddr;
             }
 
-            let coldOutNah = isConf ? (coldIndexedNahByTx.get(txid) || 0n) : 0n;
-            if (coldOutNah === 0n) {
+            const indexedHit = isConf && coldIndexedNahByTx.has(txid);
+            let coldOutNah = indexedHit ? coldIndexedNahByTx.get(txid) : 0n;
+            let traceDefinitive = indexedHit;
+            if (!indexedHit) {
                 const tr = await tracer.traceTxOutputs(txid, MAX_VAULT_MEMPOOL_DEPTH);
                 for (const voIdx of coldVoutIndices) coldOutNah += tr.alloc.get(voIdx) ?? 0n;
+                const hasPossibleColdVout = coldVoutIndices.some((voIdx) => tr.possibleVouts.has(voIdx));
+                traceDefinitive = Boolean(tr.exact || (!tr.isCenotaph && !hasPossibleColdVout));
             }
-            if (coldOutNah <= 0n) continue;
+            if (coldOutNah <= 0n) {
+                if (traceDefinitive && isConf) baseSet.add(txid);
+                continue;
+            }
 
             const matches = exactBig > 0n ? (coldOutNah === exactBig) : (coldOutNah >= minBig);
-            if (!matches || (fromVault && !exitAmtSet.has(coldOutNah.toString()))) continue;
+            if (!matches || (fromVault && !exitAmtSet.has(coldOutNah.toString()))) {
+                if (traceDefinitive && isConf) baseSet.add(txid);
+                continue;
+            }
 
             return {
                 txid,
@@ -3700,6 +3735,8 @@
                 throw new Error("Unit formatter self-test failed.");
             }
             if (
+                !hasMinTimechainConfs(950000, 950002, 946855) ||
+                hasMinTimechainConfs(950001, 950002, 946855) ||
                 !isPaginatedExplorerEnvelope({ total: 50 }, 25) ||
                 isPaginatedExplorerEnvelope({ utxos: [] }, 0) ||
                 !isRestrictedNonPublicHost("::ffff:7f00:1", false) ||
@@ -3709,7 +3746,7 @@
                 isRestrictedNonPublicHost("2606:4700:4700::1111", false) ||
                 coerceStationInputUrl("[::1]:8090", true) !== "http://[::1]:8090"
             ) {
-                throw new Error("IPv6/SSRF & pagination guard self-test failed.");
+                throw new Error("IPv6/SSRF, conf & pagination guard self-test failed.");
             }
 
             const vecBytes = utf8Bytes("abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about");
@@ -3723,13 +3760,13 @@
                 const safeUri = encodeNahPaymentUri({
                     recipientAddress: account.address,
                     stationUrl: "https://station.nahkahmotors.com",
-                    memo: "SN (v4.7)"
+                    memo: "SN (v4.8)"
                 });
                 const decMd = decodeNahPaymentUri(`[⚡ Zap [100k] nahs](https://pay.nahkahmotors.com/#${safeUri})`, "https://station.nahkahmotors.com", true);
-                if (safeUri.includes("(") || safeUri.includes(")") || decMd.memo !== "SN (v4.7)") {
+                if (safeUri.includes("(") || safeUri.includes(")") || decMd.memo !== "SN (v4.8)") {
                     throw new Error("Markdown-safe URI codec self-test failed.");
                 }
-                const testDigest = await sha256(utf8Bytes("nah_pay_v47_selftest"));
+                const testDigest = await sha256(utf8Bytes("nah_pay_v48_selftest"));
                 const sig64 = await signSchnorrBip340(testDigest, tweakedPriv32);
                 if (!(await verifySchnorrHex(bytesToHex(sig64), testDigest, account.outputPubkeyHex))) {
                     throw new Error("BIP-340 Schnorr signature self-test failed.");
@@ -3789,10 +3826,10 @@
     const keysApi = {
         MAX_NAH_SUPPLY, MAX_SATS_SUPPLY, MIN_RELAY_FEERATE_SAT_VB, MAX_FEERATE_SAT_VB,
         MAX_DEPOSIT_PACKETS_PER_TX, MAX_USER_SAT_INPUTS_PER_WITHDRAW, HTTP_CEREMONY_TIMEOUT_MS,
-        putBoundedLru, escapeHtml, utf8Bytes, truncateUtf8Str, isHexStr, cleanHex64,
+        putBoundedLru, escapeHtml, utf8Bytes, truncateUtf8Str, isHexStr,
         cmpBigAsc, cmpBigDesc, parseNonNegBigInt, parseStrictNahAmount, computeOperatorFeeNah,
         toJsonSafeInt, formatNahInt, formatSatsInt, formatReceiptMatchCode,
-        decodeP2trAddress, isValidP2trAddress, getForbiddenRecipientReason, explainInvalidRecipientAddress,
+        isValidP2trAddress, getForbiddenRecipientReason, explainInvalidRecipientAddress,
         normalizeStationUrl, normalizeOptionalStationUrl, coerceStationInputUrl, isLoopbackStationUrl, inspectStationUrlBinding,
         encodeNahPaymentUri, encodeNahWebQrUrl, unwrapNahPaymentInput, decodeNahPaymentUri, tryParseNahInput,
         markSessionOutpointsSpent, clearSessionOutpointsSpent,
@@ -3800,8 +3837,7 @@
         ensureWordlistReady, isWordlistReady, matchBip39WordsByPrefix, getValidNextBip39Letters,
         validateMnemonic, evaluatePasswordStrength, hasStoredVault, isSessionUnlocked, refreshSessionTimeout,
         lockSessionRamKey, wipeStoredVaultAndSession, importAndEncryptTaprootWallet, unlockStoredTaprootWallet,
-        buildSignedStationAuth,
-        parseRawBitcoinTx, encodeNahRunestoneSpk, allocateRunestoneNahOutputs, isOpenRunestoneOutpoint,
+        buildSignedStationAuth, isOpenRunestoneOutpoint,
         verifyPaymentReceipt, verifyPorRootDetailed, verifyPorLeafProofDetailed,
         fetchCrossVerifiedTimechainCoins, verifyIndependentVaultTimechainNah,
         synthesizeReserveHealth, selectFeeCoinsForWithdrawal, verifyAndSignPreparedWithdrawal,
