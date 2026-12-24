@@ -1,4 +1,4 @@
-<!-- index.html (v5.3) — 4-Tab nah pay Shell (Why nah pay, Zaps, Pocket & Keyless Shop Register) -->
+<!-- index.html (v5.4) — 4-Tab nah pay Shell (Why nah pay, Zaps, Pocket & Keyless Shop Register) -->
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -14,7 +14,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anton&family=IBM+Plex+Mono:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
-    <link rel="stylesheet" href="nah-pay.css?v=53">
+    <link rel="stylesheet" href="nah-pay.css?v=54">
 </head>
 <body>
     <div class="mainframe">
@@ -130,7 +130,7 @@
                     <div class="env-spec-stack mt-0 mb-2">
                         <div class="env-spec-item">
                             <div class="env-spec-top">
-                                <strong class="mono fs-sm txt-ink">COLD sat • HOT nah</strong>
+                                <strong class="box-title">COLD sat • HOT nah</strong>
                             </div>
                             <p class="env-spec-desc">
                                 Sub-second counter registers require a live server key (<span class="inline-code">nah_station.key</span>). Keeping <span class="inline-code">sats</span> offline on paper while using <span class="inline-code">nahs</span> online avoids pooling large <span class="inline-code">sats</span> balances on cafe or forum servers—each Station only keeps a small <span class="inline-code">~50,000–100,000 sats</span> fee float online to pay Bitcoin miners.
@@ -139,7 +139,7 @@
 
                         <div class="env-spec-item">
                             <div class="env-spec-top">
-                                <strong class="mono fs-sm txt-ink">NO OFF-CHAIN MILLISATS</strong>
+                                <strong class="box-title">NO OFF-CHAIN MILLISATS</strong>
                             </div>
                             <p class="env-spec-desc">
                                 On the Bitcoin timechain, <span class="inline-code">1 sat</span> cannot be divided, and off-chain Lightning <span class="inline-code">millisats</span> round away when channels close. With <span class="inline-code">85.3 trillion</span> whole-number <span class="inline-code">nahs</span> (roughly <span class="inline-code">1,000–1,000,000 nahs</span> per <span class="inline-code">sat</span> at early market rates), single-upvote zaps, per-request API metering, and multi-way creator splits clear in exact integers and withdraw 1-for-1 onto the Bitcoin timechain.
@@ -148,7 +148,7 @@
 
                         <div class="env-spec-item">
                             <div class="env-spec-top">
-                                <strong class="mono fs-sm txt-ink">RESERVE vs. FEE SPLIT</strong>
+                                <strong class="box-title">RESERVE vs. FEE SPLIT</strong>
                             </div>
                             <p class="env-spec-desc">
                                 In a <span class="inline-code">sats</span>-only pooled vault, customer balances and Bitcoin timechain miner fees draw from the same <span class="inline-code">sats</span> pool during <span class="inline-code">100+ sat/vB</span> fee surges. Separating <span class="inline-code">nahs</span> (1-for-1 customer reserves) from <span class="inline-code">sats</span> (Bitcoin timechain miner fees) keeps 1-for-1 reserve proofs exact across mempool fee swings.
@@ -157,7 +157,7 @@
 
                         <div class="env-spec-item">
                             <div class="env-spec-top">
-                                <strong class="mono fs-sm txt-ink">MINER FEE ALIGNMENT</strong>
+                                <strong class="box-title">MINER FEE ALIGNMENT</strong>
                             </div>
                             <p class="env-spec-desc">
                                 Holders naturally save scarce <span class="inline-code">sats</span> rather than spending them on coffee or comment tips. Pairing cold <span class="inline-code">sats</span> with daily spending <span class="inline-code">nahs</span> keeps everyday velocity on the Bitcoin timechain—paying miners in <span class="inline-code">sats</span> on top-ups, Vault splits, cross-shop payouts, and Cold sweeps instead of pushing retail traffic to altcoins or fiat stablecoins.
@@ -339,8 +339,11 @@
                 </div>
 
                 <div class="card-cream safety-section-card">
+                    <div class="mb-2">
+                        <strong class="box-title">Simple Safety Rule:</strong>
+                    </div>
                     <p class="prose fs-md">
-                        <strong>Simple Safety Rule:</strong> Every time you open your Pocket, your browser checks the Station's signed balance proof and verifies live on the Bitcoin timechain that the Vault holds enough <span class="inline-code">nahs</span> to cover every Pocket 1-for-1. Because a Station's Hot Vault is run by that shop or community host, only keep small daily spending cash in a Pocket and keep long-term wealth offline on paper at <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer" class="txt-blue fw-700 nowrap">nahkahmotors.com ↗</a>.
+                        Every time you open your Pocket, your browser checks the Station's signed balance proof and verifies live on the Bitcoin timechain that the Vault holds enough <span class="inline-code">nahs</span> to cover every Pocket 1-for-1. Because a Station's Hot Vault is run by that shop or community host, only keep small daily spending cash in a Pocket and keep long-term wealth offline on paper at <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer" class="txt-blue fw-700 nowrap">nahkahmotors.com ↗</a>.
                     </p>
 
                     <div class="notice-box mt-3 mb-0 fs-sm">
@@ -819,7 +822,7 @@
                 <div class="env-spec-stack mb-3">
                     <div class="env-spec-item">
                         <div class="env-spec-top">
-                            <span class="inline-code code-wrap">MIN_POCKET_BALANCE_NAH</span>
+                            <span class="box-title code-wrap">MIN_POCKET_BALANCE_NAH</span>
                             <span class="env-val-badges">Default: <strong>100000</strong> &rarr; Zap Hub: <span class="env-val-hub">1</span></span>
                         </div>
                         <p class="env-spec-desc">
@@ -829,7 +832,7 @@
 
                     <div class="env-spec-item">
                         <div class="env-spec-top">
-                            <span class="inline-code code-wrap">MIN_TRANSFER_NAH</span>
+                            <span class="box-title code-wrap">MIN_TRANSFER_NAH</span>
                             <span class="env-val-badges">Default: <strong>100</strong> &rarr; Zap Hub: <span class="env-val-hub">1</span></span>
                         </div>
                         <p class="env-spec-desc">
@@ -839,7 +842,7 @@
 
                     <div class="env-spec-item">
                         <div class="env-spec-top">
-                            <span class="inline-code code-wrap">SEND_FEE_PPM</span>
+                            <span class="box-title code-wrap">SEND_FEE_PPM</span>
                             <span class="env-val-badges">Default: <strong>1</strong> &rarr; Zap Hub: <span class="env-val-hub">0</span></span>
                         </div>
                         <p class="env-spec-desc">
@@ -849,7 +852,7 @@
 
                     <div class="env-spec-item">
                         <div class="env-spec-top">
-                            <span class="inline-code code-wrap">POCKET_MICRO_TX_LIMIT_PER_MIN</span>
+                            <span class="box-title code-wrap">POCKET_MICRO_TX_LIMIT_PER_MIN</span>
                             <span class="env-val-badges">Default: <strong>20</strong> &rarr; Zap Hub: <span class="env-val-hub">600</span></span>
                         </div>
                         <p class="env-spec-desc">
@@ -859,7 +862,7 @@
 
                     <div class="env-spec-item">
                         <div class="env-spec-top">
-                            <span class="inline-code code-wrap">WALLET_TX_LIMIT_PER_MIN</span>
+                            <span class="box-title code-wrap">WALLET_TX_LIMIT_PER_MIN</span>
                             <span class="env-val-badges">Default: <strong>60</strong> &rarr; Zap Hub: <span class="env-val-hub">1200</span></span>
                         </div>
                         <p class="env-spec-desc">
@@ -869,7 +872,7 @@
 
                     <div class="env-spec-item">
                         <div class="env-spec-top">
-                            <span class="inline-code code-wrap">MAX_ACTIVE_POCKETS</span>
+                            <span class="box-title code-wrap">MAX_ACTIVE_POCKETS</span>
                             <span class="env-val-badges">Default: <strong>100000</strong> &rarr; Zap Hub: <span class="env-val-hub">500000</span></span>
                         </div>
                         <p class="env-spec-desc">
@@ -879,7 +882,7 @@
 
                     <div class="env-spec-item">
                         <div class="env-spec-top">
-                            <span class="inline-code code-wrap">MIN_L1_WITHDRAW_NAH</span> &amp; <span class="inline-code code-wrap">L1_EXIT_FEE_SATS</span>
+                            <span class="box-title code-wrap">MIN_L1_WITHDRAW_NAH &amp; L1_EXIT_FEE_SATS</span>
                             <span class="env-val-badges">Default: <strong>100000</strong> / <strong>330</strong></span>
                         </div>
                         <p class="env-spec-desc">
@@ -889,7 +892,7 @@
 
                     <div class="env-spec-item">
                         <div class="env-spec-top">
-                            <span class="inline-code code-wrap">SPONSORED_NAH_PER_KSAT</span>
+                            <span class="box-title code-wrap">SPONSORED_NAH_PER_KSAT</span>
                             <span class="env-val-badges">Default: <strong>0 (off)</strong> &rarr; Optional</span>
                         </div>
                         <p class="env-spec-desc">
@@ -964,10 +967,10 @@ COLD_SWEEP_MAX_FEERATE=5.0</div>
 
     </div>
 
-    <script data-cfasync="false" src="nah-pay-keys.js?v=53" defer></script>
-    <script data-cfasync="false" src="nah-pay-core.js?v=53" defer></script>
-    <script data-cfasync="false" src="nah-pay-pocket.js?v=53" defer></script>
-    <script data-cfasync="false" src="nah-pay-drawers.js?v=53" defer></script>
-    <script data-cfasync="false" src="nah-pay-app.js?v=53" defer></script>
+    <script data-cfasync="false" src="nah-pay-keys.js?v=54" defer></script>
+    <script data-cfasync="false" src="nah-pay-core.js?v=54" defer></script>
+    <script data-cfasync="false" src="nah-pay-pocket.js?v=54" defer></script>
+    <script data-cfasync="false" src="nah-pay-drawers.js?v=54" defer></script>
+    <script data-cfasync="false" src="nah-pay-app.js?v=54" defer></script>
 </body>
 </html>
