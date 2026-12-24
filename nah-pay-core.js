@@ -1,9 +1,9 @@
-// nah-pay-core.js (v5.3) — Layer 1B: SegWit Wire, Runestones, Sparse Merkle-Sum PoR & Timechain Builders
+// nah-pay-core.js (v5.4) — Layer 1B: SegWit Wire, Runestones, Sparse Merkle-Sum PoR & Timechain Builders
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "5.3";
+    const BUILD_ID = "5.4";
     const baseKeysApi = window.NahPayKeys;
     const L1 = window.__NahPayL1;
     if (!baseKeysApi || !L1) {
@@ -95,6 +95,17 @@
         porSeq,
         reason
     });
+
+    function normalizeFeeCoin(c) {
+        const opInfo = parseOutpointFields(c);
+        if (!opInfo) return null;
+        return {
+            ...opInfo,
+            sats: parseNonNegBigInt(c.sats ?? c.sats_value ?? c.value ?? 0, MAX_SATS_SUPPLY) ?? 0n,
+            blockHeight: Math.floor(Number(c.blockHeight ?? c.block_height ?? 0)),
+            confirmed: c.confirmed !== false
+        };
+    }
 
     // --- 2. SESSION OUTPOINT TRACKER & DUAL-EXPLORER CACHED CLIENTS ---
     function normalizeExplorerAddress(addr) {
@@ -1431,7 +1442,7 @@
                 const pSt = await fetchMempoolTxStatus(pTx, markNetError);
                 if (!pSt) return false;
                 const pBh = pSt.confirmed ? Math.floor(Number(pSt.block_height || 0)) : 0;
-                if (hasMinTimechainConfs(pBh, snap.effNahTip, RUNE_BLOCK_NUM)) continue;
+                if (hasMinTimechainConfs(pBh, snap.effNahTip, 1)) continue;
                 if (!(await isProvenVaultOriginTx(pTx, depthLeft - 1))) return false;
                 proven1to2Ops.add(pOp);
             }
@@ -1460,15 +1471,9 @@
         for (const [op, mpEntry] of snap.mpMap.entries()) {
             if (!mpEntry.confirmed || isSessionOutpointSpent(op) || snap.allIndexedNahOutpoints.has(op)) continue;
             if (mpEntry.sats < MIN_USER_SAT_UTXO) continue;
-            const entry = {
-                outpoint: op,
-                txid: mpEntry.txid,
-                vout: mpEntry.vout,
-                sats: mpEntry.sats,
-                blockHeight: mpEntry.blockHeight,
-                confirmed: true
-            };
-            if (!snap.nahPaginated || (mpEntry.blockHeight > 0 && mpEntry.blockHeight < RUNE_BLOCK_NUM)) {
+            const entry = normalizeFeeCoin({ ...mpEntry, outpoint: op });
+            if (!entry) continue;
+            if (!snap.nahPaginated || (entry.blockHeight > 0 && entry.blockHeight < RUNE_BLOCK_NUM)) {
                 feeCoins.push(entry);
             } else {
                 paginatedFeeCandidates.push(entry);
@@ -1478,7 +1483,7 @@
         if (paginatedFeeCandidates.length > 0) {
             paginatedFeeCandidates.sort((a, b) => {
                 const aVoutRank = a.vout > 0 ? 0 : 1;
-                const bVoutRank = b.vout > 0 ? 1 : 1;
+                const bVoutRank = b.vout > 0 ? 0 : 1;
                 return aVoutRank !== bVoutRank ? (aVoutRank - bVoutRank) : cmpBigDesc(a.sats, b.sats);
             });
             const feeTracer = createTxTracer(snap.effNahTip);
@@ -1549,6 +1554,39 @@
             snap, cleanV, markNetError
         );
 
+        let extraPaginatedVaultNah = 0n;
+        let hasUnprobedPaginatedVault = false;
+        if (snap.nahPaginated && (snap.confirmedNahTotal + proven1to2UnspentNah) < reqBig) {
+            const unindexedConfVault = [];
+            for (const [op, mpEntry] of snap.mpMap.entries()) {
+                if (
+                    mpEntry.confirmed &&
+                    mpEntry.blockHeight >= RUNE_BLOCK_NUM &&
+                    !snap.allIndexedNahOutpoints.has(op) &&
+                    !isSessionOutpointSpent(op)
+                ) {
+                    unindexedConfVault.push(mpEntry);
+                }
+            }
+            if (unindexedConfVault.length > MAX_PAGINATED_FEE_PROBES) {
+                hasUnprobedPaginatedVault = true;
+            }
+            if (unindexedConfVault.length > 0) {
+                const pageTracer = createTxTracer(snap.effNahTip, cleanV, preloadedVaultOps, markNetError);
+                for (const cand of unindexedConfVault.slice(0, MAX_PAGINATED_FEE_PROBES)) {
+                    const tr = await pageTracer.traceOutpointNah(cand.txid, cand.vout, MAX_VAULT_MEMPOOL_DEPTH);
+                    if (tr.ok) {
+                        if (tr.nah > 0n) {
+                            extraPaginatedVaultNah += tr.nah;
+                            preloadedVaultOps.set(cand.outpoint, tr.nah);
+                        }
+                    } else {
+                        hasUnprobedPaginatedVault = true;
+                    }
+                }
+            }
+        }
+
         let zeroConfVaultNah = 0n;
         const pendingVaultEntries = [];
         for (const [op, mpEntry] of snap.mpMap.entries()) {
@@ -1565,11 +1603,14 @@
         }
 
         const mempoolVaultNah = proven1to2UnspentNah + zeroConfVaultNah;
-        const confirmedVaultNah = snap.confirmedNahTotal;
+        const confirmedVaultNah = snap.confirmedNahTotal + extraPaginatedVaultNah;
         const totalBackedVaultNah = confirmedVaultNah + mempoolVaultNah;
         const coversLiabilities = totalBackedVaultNah >= reqBig;
 
-        if (!coversLiabilities && networkIncomplete) {
+        if (!coversLiabilities && (networkIncomplete || hasUnprobedPaginatedVault)) {
+            const offReason = hasUnprobedPaginatedVault
+                ? "Public nah explorer paginated a large Vault coin list — signed 1-for-1 reserve proof verified."
+                : "Bitcoin timechain explorer rate-limited while verifying active Vault change — signed reserve proof verified.";
             return {
                 ok: false,
                 explorerOffline: true,
@@ -1579,7 +1620,7 @@
                 mempoolVaultNah,
                 totalBackedVaultNah,
                 coversLiabilities: false,
-                reason: "Bitcoin timechain explorer rate-limited while verifying active Vault change — signed reserve proof verified."
+                reason: offReason
             };
         }
 
@@ -1696,13 +1737,8 @@
 
     function buildFeeCoinCandidates(btcFeeCoins, includeEmpty = false) {
         const asc = (btcFeeCoins || [])
-            .filter((c) => !isSessionOutpointSpent(c.outpoint) && (parseNonNegBigInt(c.sats, MAX_SATS_SUPPLY) ?? 0n) >= MIN_USER_SAT_UTXO)
-            .map((c) => ({
-                outpoint: String(c.outpoint).toLowerCase(),
-                txid: String(c.txid).toLowerCase(),
-                vout: Number(c.vout),
-                sats: parseNonNegBigInt(c.sats, MAX_SATS_SUPPLY) ?? 0n
-            }))
+            .map(normalizeFeeCoin)
+            .filter((c) => c && !isSessionOutpointSpent(c.outpoint) && c.sats >= MIN_USER_SAT_UTXO)
             .sort((a, b) => cmpBigAsc(a.sats, b.sats));
 
         const desc = asc.slice().reverse();
@@ -2085,7 +2121,7 @@
                     }
                     res = {
                         pickedFee: feeSelection,
-                        outputs,
+                        outputs: outsNoBtc,
                         feeSats: effFee,
                         paidSats: effFee,
                         vsize: vbNo,
@@ -2360,6 +2396,29 @@
             POR_SEQ_MONO_TRACKER.delete(`${account.outputPubkeyHex}|${account.address}|`);
             if (!r1.ok || !r2.ok) {
                 throw new Error("Empty-tree PoR sequence tracker self-test failed.");
+            }
+
+            const depNoBtcChg = planPocketDepositTx({
+                userAddress: account.address,
+                vaultAddress: getNumsColdAddress(),
+                amountNah: 200000n,
+                nahCoins: [{ outpoint: `${"11".repeat(32)}:1`, txid: "11".repeat(32), vout: 1, nah: 200000n, sats: 546n }],
+                btcFeeCoins: [],
+                feerateSatVb: 1.0
+            });
+            const depWithBtcChg = planPocketDepositTx({
+                userAddress: account.address,
+                vaultAddress: getNumsColdAddress(),
+                amountNah: 100000n,
+                nahCoins: [{ outpoint: `${"11".repeat(32)}:1`, txid: "11".repeat(32), vout: 1, nah: 250000n, sats: 546n }],
+                btcFeeCoins: [{ outpoint: `${"22".repeat(32)}:0`, txid: "22".repeat(32), vout: 0, sats: 10000n }],
+                feerateSatVb: 2.0
+            });
+            if (
+                !depNoBtcChg.ok || depNoBtcChg.outputs.length !== 2 || depNoBtcChg.feeSats !== 216n ||
+                !depWithBtcChg.ok || depWithBtcChg.outputs.length !== 4 || depWithBtcChg.changeNah !== 150000n
+            ) {
+                throw new Error("Deposit transaction planner self-test failed.");
             }
 
             const pickClean = selectFeeCoinsForWithdrawal({
