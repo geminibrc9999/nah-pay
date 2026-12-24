@@ -1,8 +1,9 @@
-// nah-pay-app.js (v5.1) — Layer 3B: 4-Tab Router, Multi-Tab Zap Handoff, Keyless Shop Register & Bootloader
+// nah-pay-app.js (v5.2) — Layer 3B: 4-Tab Router, Multi-Tab Zap Handoff, Keyless Shop Register & Bootloader
 
 (function () {
     "use strict";
 
+    const BUILD_ID = "5.2";
     const POS_POLL_MS = 2200;
     const POS_IDLE_POLL_MS = 5500;
     const POS_INFO_REFRESH_TTL_MS = 45000;
@@ -53,7 +54,14 @@
     let D = window.NahPayDrawers || null;
 
     const byId = (id) => document.getElementById(id);
-    const esc = (v) => (K ? K.escapeHtml(v) : String(v ?? "").replace(/[&<>"']/g, ""));
+    const esc = (v) => (K && typeof K.escapeHtml === "function"
+        ? K.escapeHtml(v)
+        : String(v ?? "")
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;")
+            .replace(/'/g, "&#39;"));
 
     let activeTabId = "tab-intro";
     let bootCompleted = false;
@@ -393,6 +401,25 @@
         );
     }
 
+    function applyFreshPosStationInfo(freshInfo, stationUrl, expectedColdAddr) {
+        if (!freshInfo) return true;
+        if (P.hasStationIdentityChanged(posStationInfo, freshInfo)) {
+            resetPosOnIdentityChange(
+                `<span class="txt-purple fw-700">🚨 Station signing key or Vault address changed — tap LOAD REGISTER above to verify.</span>`,
+                "🚨 <strong>Security Alert:</strong> This Station's signing key or Hot Vault address changed — tap <strong>LOAD REGISTER</strong> above and re-check your Cold Wallet address before ringing up sales."
+            );
+            return false;
+        }
+        if (P.getStationColdAddress(freshInfo) !== expectedColdAddr) {
+            resetPosOnColdAddressChange();
+            return false;
+        }
+        posStationInfo = freshInfo;
+        posUrlBinding = K.inspectStationUrlBinding(stationUrl, freshInfo.public_url);
+        lastPosInfoFetchedAt = Date.now();
+        return true;
+    }
+
     function primePosAudioContext() {
         try {
             const Ctx = window.AudioContext || window.webkitAudioContext;
@@ -603,38 +630,15 @@
                 : POS_INFO_REFRESH_TTL_MS;
             const shouldRefreshPosInfo = (pollReqStartMs - lastPosInfoFetchedAt) >= infoRefreshTtl;
 
-            let [st, freshInfo] = await Promise.all([
-                P.fetchStationJson(pollUrl, `/station/v1/state/${encodeURIComponent(pollCold)}`),
-                shouldRefreshPosInfo ? P.fetchStationJson(pollUrl, "/station/v1/info", 10000).catch(() => null) : Promise.resolve(null)
-            ]);
+            const { stSnap: st, freshInfo } = await P.fetchStateAndFreshInfo({
+                stationUrl: pollUrl,
+                address: pollCold,
+                curStationInfo: posStationInfo,
+                shouldRefreshInfo: shouldRefreshPosInfo
+            });
             if (pollUrl !== activePosStationUrl || pollCold !== posColdAddress || !posStationInfo) return;
 
-            const prevPosLiab = K.nahBig(
-                (posStationInfo.por_root && posStationInfo.por_root.por_total_liabilities_nah) ??
-                posStationInfo.pocket_liabilities_nahs
-            );
-            const snapPosLiab = K.nahBig(st && st.por_proof && st.por_proof.por_total_liabilities_nah);
-            if (!freshInfo && snapPosLiab > prevPosLiab) {
-                freshInfo = await P.fetchStationJson(pollUrl, "/station/v1/info", 10000).catch(() => null);
-                if (pollUrl !== activePosStationUrl || pollCold !== posColdAddress || !posStationInfo) return;
-            }
-
-            if (freshInfo && typeof freshInfo === "object" && freshInfo.vault_address && freshInfo.station_pubkey_hex) {
-                if (P.hasStationIdentityChanged(posStationInfo, freshInfo)) {
-                    resetPosOnIdentityChange(
-                        `<span class="txt-purple fw-700">🚨 Station signing key or Vault address changed — tap LOAD REGISTER above to verify.</span>`,
-                        "🚨 <strong>Security Alert:</strong> This Station's signing key or Hot Vault address changed — tap <strong>LOAD REGISTER</strong> above and re-check your Cold Wallet address before ringing up sales."
-                    );
-                    return;
-                }
-                if (P.getStationColdAddress(freshInfo) !== pollCold) {
-                    resetPosOnColdAddressChange();
-                    return;
-                }
-                posStationInfo = freshInfo;
-                posUrlBinding = K.inspectStationUrlBinding(pollUrl, freshInfo.public_url);
-                lastPosInfoFetchedAt = Date.now();
-            }
+            if (!applyFreshPosStationInfo(freshInfo, pollUrl, pollCold)) return;
 
             if (st && st.is_cold_register === false) {
                 resetPosOnColdAddressChange();
@@ -949,19 +953,30 @@
         const mySaleSeq = ++posSaleSeq;
         const memo = K.truncateUtf8Str(String((memoInp && memoInp.value) || "").trim(), 60);
         const snapReqStartMs = Date.now();
+        const launchUrl = activePosStationUrl;
+        const launchCold = posColdAddress;
 
         let snap;
+        let freshInfo = null;
         let coldBaseline;
         try {
             if (makeBtn) makeBtn.disabled = true;
             if (staticBtn) staticBtn.disabled = true;
             if (activeBtn) activeBtn.textContent = "⏳ STARTING REGISTER QR...";
-            [snap, coldBaseline] = await Promise.all([
-                P.fetchStationJson(activePosStationUrl, `/station/v1/state/${encodeURIComponent(posColdAddress)}`),
-                K.snapshotColdAddressBaseline(posColdAddress)
+            const [stateBundle, baselineRes] = await Promise.all([
+                P.fetchStateAndFreshInfo({
+                    stationUrl: launchUrl,
+                    address: launchCold,
+                    curStationInfo: posStationInfo,
+                    shouldRefreshInfo: false
+                }),
+                K.snapshotColdAddressBaseline(launchCold)
             ]);
+            snap = stateBundle.stSnap;
+            freshInfo = stateBundle.freshInfo;
+            coldBaseline = baselineRes;
         } catch (err) {
-            showPosNotice(`⚠️ Cannot create a live Payment QR while unable to reach <strong>${esc(activePosStationUrl)}</strong> — check your internet connection and try again.`);
+            showPosNotice(`⚠️ Cannot create a live Payment QR while unable to reach <strong>${esc(launchUrl)}</strong> — check your internet connection and try again.`);
             return;
         } finally {
             if (makeBtn) makeBtn.disabled = false;
@@ -969,7 +984,8 @@
             if (activeBtn) activeBtn.textContent = defaultBtnLabel;
         }
 
-        if (mySaleSeq !== posSaleSeq) return;
+        if (mySaleSeq !== posSaleSeq || launchUrl !== activePosStationUrl || launchCold !== posColdAddress) return;
+        if (!applyFreshPosStationInfo(freshInfo, launchUrl, launchCold)) return;
 
         if (snap && snap.is_cold_register === false) {
             resetPosOnColdAddressChange();
@@ -1091,6 +1107,12 @@
         document.addEventListener("click", (e) => {
             const targetEl = (e.target && e.target.nodeType === 1) ? e.target : (e.target && e.target.parentElement);
             if (!targetEl || typeof targetEl.closest !== "function") return;
+            const reloadBtn = targetEl.closest("[data-reload-page]");
+            if (reloadBtn) {
+                e.preventDefault();
+                window.location.reload();
+                return;
+            }
             const tabTrigger = targetEl.closest("[data-open-tab]");
             if (!tabTrigger) return;
             e.preventDefault();
@@ -1443,20 +1465,47 @@
         P.bindEnterKey(posMemo, () => launchPosQrSession(false));
     }
 
+    function renderBuildMismatchFallback(detailMsg) {
+        const hashKey = String(window.location.hash || "").replace(/^#+/, "").trim().toLowerCase();
+        const initialTab = HASH_TO_TAB[hashKey] || "tab-pocket";
+        openPayTab(initialTab, false);
+
+        const bannerHtml = `
+            <div>🔄 <strong>App Update Ready (v${esc(BUILD_ID)}):</strong> ${esc(detailMsg)}</div>
+            <button type="button" data-reload-page="1" class="btn-primary mt-2">
+                ↻ RELOAD LATEST VERSION (v${esc(BUILD_ID)})
+            </button>
+        `;
+        ["pocket-status-msg", "pos-status-msg"].forEach((id) => {
+            const el = byId(id);
+            if (el) {
+                el.classList.add("notice-error");
+                el.style.display = "block";
+                el.innerHTML = bannerHtml;
+            }
+        });
+        const bootCard = byId("pocket-boot-placeholder");
+        if (bootCard) bootCard.style.display = "none";
+        const regCard = byId("pos-register-card");
+        if (regCard) {
+            regCard.innerHTML = `<span class="txt-purple fw-700">🔄 Tap RELOAD LATEST VERSION below to finish updating all nah pay v${esc(BUILD_ID)} scripts.</span>`;
+        }
+    }
+
     async function bootNahPayApp() {
         bindTabNavigationSync();
 
         K = window.NahPayKeys || null;
         P = window.NahPayPocket || null;
         D = window.NahPayDrawers || null;
-        if (!K || typeof K.runSelfTest !== "function" || !P || !D) {
-            openPayTab("tab-pocket", false);
-            const msgEl = byId("pocket-status-msg");
-            if (msgEl) {
-                msgEl.classList.add("notice-error");
-                msgEl.style.display = "block";
-                msgEl.textContent = "🚨 Required nah pay wallet modules failed to load — check index.html script tags and refresh.";
-            }
+        if (
+            !K || typeof K.runSelfTest !== "function" || K.BUILD_ID !== BUILD_ID ||
+            !P || P.BUILD_ID !== BUILD_ID ||
+            !D || D.BUILD_ID !== BUILD_ID
+        ) {
+            renderBuildMismatchFallback(
+                `Your browser loaded a mix of cached and updated script files — tap below (or hard-refresh with Cmd+Shift+R / Ctrl+F5) to load nah pay v${BUILD_ID} cleanly.`
+            );
             return;
         }
 
