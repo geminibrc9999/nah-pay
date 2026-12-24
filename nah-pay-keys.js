@@ -1,4 +1,4 @@
-// nah-pay-keys.js (v5.0) — Layer 1A: Secp256k1, BIP-340 Schnorr, Bech32m, URIs, QR SVG & BIP-86 AES-GCM Vault
+// nah-pay-keys.js (v5.1) — Layer 1A: Secp256k1, BIP-340 Schnorr, Bech32m, URIs, QR SVG & BIP-86 AES-GCM Vault
 
 (function () {
     "use strict";
@@ -103,9 +103,7 @@
             .replace(/'/g, "&#39;");
     }
 
-    function utf8Bytes(str) {
-        return TEXT_ENC.encode(String(str ?? ""));
-    }
+    const utf8Bytes = (str) => TEXT_ENC.encode(String(str ?? ""));
 
     function truncateUtf8Str(val, maxChars = 60) {
         const cleaned = Array.from(String(val ?? ""))
@@ -127,9 +125,7 @@
         return /^[0-9a-f]+$/i.test(s);
     }
 
-    function isEvenHexStr(val) {
-        return typeof val === "string" && val.trim().length > 0 && (val.trim().length % 2 === 0) && isHexStr(val);
-    }
+    const isEvenHexStr = (val) => typeof val === "string" && val.trim().length > 0 && (val.trim().length % 2 === 0) && isHexStr(val);
 
     function cleanHex64(val) {
         const s = String(val ?? "").trim().toLowerCase();
@@ -170,13 +166,8 @@
         }
     }
 
-    function bytesToBigInt(bytes) {
-        return (!bytes || bytes.length === 0) ? 0n : BigInt("0x" + bytesToHex(bytes));
-    }
-
-    function bigIntTo32Bytes(num) {
-        return hexToBytes(mod(BigInt(num), 1n << 256n).toString(16).padStart(64, "0"));
-    }
+    const bytesToBigInt = (bytes) => ((!bytes || bytes.length === 0) ? 0n : BigInt("0x" + bytesToHex(bytes)));
+    const bigIntTo32Bytes = (num) => hexToBytes(mod(BigInt(num), 1n << 256n).toString(16).padStart(64, "0"));
 
     function uint64BigEndianBytes(valBig) {
         const v = BigInt(valBig);
@@ -192,9 +183,7 @@
         return ba < bb ? -1 : (ba > bb ? 1 : 0);
     }
 
-    function cmpBigDesc(a, b) {
-        return cmpBigAsc(b, a);
-    }
+    const cmpBigDesc = (a, b) => cmpBigAsc(b, a);
 
     function parseNonNegBigInt(val, maxBig = null) {
         if (val === null || val === undefined || typeof val === "boolean") return null;
@@ -215,13 +204,8 @@
         return out;
     }
 
-    function nahBig(val) {
-        return parseNonNegBigInt(val, MAX_NAH_SUPPLY) ?? 0n;
-    }
-
-    function readNahFieldBig(obj) {
-        return (obj && typeof obj === "object") ? nahBig(obj.nah ?? obj.nah_amount ?? obj.amount ?? 0) : 0n;
-    }
+    const nahBig = (val) => parseNonNegBigInt(val, MAX_NAH_SUPPLY) ?? 0n;
+    const readNahFieldBig = (obj) => ((obj && typeof obj === "object") ? nahBig(obj.nah ?? obj.nah_amount ?? obj.amount ?? 0) : 0n);
 
     function parseStrictNahAmount(rawInput) {
         if (typeof rawInput === "bigint") {
@@ -386,9 +370,7 @@
         return acc;
     }
 
-    function pointMul(scalar, affinePt = [GX, GY]) {
-        return affinePt ? toAffine(jacMul(scalar, affinePt[0], affinePt[1])) : null;
-    }
+    const pointMul = (scalar, affinePt = [GX, GY]) => (affinePt ? toAffine(jacMul(scalar, affinePt[0], affinePt[1])) : null);
 
     function pointAdd(a1, a2) {
         if (!a1) return a2;
@@ -425,9 +407,7 @@
         return new Uint8Array(await cipherApi.subtle.digest("SHA-256", bytes));
     }
 
-    async function sha256d(bytes) {
-        return await sha256(await sha256(bytes));
-    }
+    const sha256d = async (bytes) => await sha256(await sha256(bytes));
 
     async function hmacSha512(keyBytes, dataBytes) {
         assertCipherApiReady();
@@ -451,9 +431,8 @@
         return `nah_${action}_${PROTOCOL_TAG_V}|${body}`;
     }
 
-    async function taggedProtocolDigest(domainTag, action, ...parts) {
-        return await taggedHash(domainTag, utf8Bytes(formatProtocolTranscript(action, ...parts)));
-    }
+    const taggedProtocolDigest = async (domainTag, action, ...parts) =>
+        await taggedHash(domainTag, utf8Bytes(formatProtocolTranscript(action, ...parts)));
 
     async function schnorrVerify(msg32, pubkey32, sig64) {
         if (
@@ -594,9 +573,7 @@
         return valid ? pk32 : null;
     }
 
-    function isValidP2trAddress(addr) {
-        return decodeP2trAddress(addr) !== null;
-    }
+    const isValidP2trAddress = (addr) => decodeP2trAddress(addr) !== null;
 
     function addressToP2trSpk(addr) {
         const pk32 = decodeP2trAddress(addr);
@@ -621,9 +598,7 @@
         throw new Error("Could not derive default placeholder address.");
     }
 
-    function getNumsColdAddress() {
-        return cachedNumsColdAddress;
-    }
+    const getNumsColdAddress = () => cachedNumsColdAddress;
 
     function getForbiddenRecipientReason(addr, stationInfo = null) {
         const clean = String(addr ?? "").trim().toLowerCase();
@@ -730,7 +705,8 @@
     function classifyHostIp(rawHost) {
         const h = String(rawHost ?? "").trim().replace(/^\[|\]$/g, "").toLowerCase();
         if (!h) return "empty";
-        if (h === "localhost" || h.endsWith(".localhost")) return "loopback";
+        if (h === "localhost") return "loopback";
+        if (h.endsWith(".localhost")) return "restricted";
         const v4 = parseIpv4Octets(h);
         if (v4) return classifyIpv4Octets(v4);
         if (!h.includes(":")) return "domain";
@@ -755,9 +731,7 @@
         return "public";
     }
 
-    function isLoopbackHost(rawHost) {
-        return classifyHostIp(rawHost) === "loopback";
-    }
+    const isLoopbackHost = (rawHost) => classifyHostIp(rawHost) === "loopback";
 
     function isRestrictedNonPublicHost(rawHost, allowLoopback = false) {
         const kind = classifyHostIp(rawHost);
@@ -823,6 +797,15 @@
 
     function isLoopbackStationUrl(rawUrl) {
         try { return isLoopbackHost(new URL(String(rawUrl ?? "").trim()).hostname); } catch (e) { return false; }
+    }
+
+    function canSwitchToStationUrl(targetUrl, currentUrl = "") {
+        try {
+            const normTarget = normalizeStationUrl(targetUrl, true);
+            return !isLoopbackStationUrl(normTarget) || isLoopbackStationUrl(currentUrl);
+        } catch (e) {
+            return false;
+        }
     }
 
     function inspectStationUrlBinding(connectedUrl, reportedPublicUrl) {
@@ -931,18 +914,16 @@
         return s.trim();
     }
 
-    function makeBareAddressDecodedUri(cleanAddr) {
-        return {
-            recipient_address: cleanAddr,
-            amount_nah: 0,
-            amount_nah_big: 0n,
-            station_url: "",
-            preferred_rail: "",
-            memo: "",
-            is_local_station: true,
-            nah_uri: `nah:${cleanAddr}`
-        };
-    }
+    const makeBareAddressDecodedUri = (cleanAddr) => ({
+        recipient_address: cleanAddr,
+        amount_nah: 0,
+        amount_nah_big: 0n,
+        station_url: "",
+        preferred_rail: "",
+        memo: "",
+        is_local_station: true,
+        nah_uri: `nah:${cleanAddr}`
+    });
 
     function decodeNahPaymentUri(rawInput, localStationUrl = "", allowLoopbackHttp = true) {
         if (extractEmbeddedBech32Set(rawInput).size > 1) {
@@ -1306,7 +1287,7 @@
         const v7Uri = encodeNahPaymentUri({
             recipientAddress: "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr",
             stationUrl: "https://station.nahkahmotors.com",
-            memo: "SN (v5.0)"
+            memo: "SN (v5.1)"
         });
         if (buildQrMatrix(`https://pay.nahkahmotors.com/#${v7Uri}`).length < 45) {
             throw new Error("QR Version 7+ matrix self-test failed.");
@@ -1342,24 +1323,19 @@
         return res;
     }
 
-    async function fetchJsonWithTimeout(url, opts = {}, timeoutMs = 10000) {
-        return await (await fetchOkResponse(url, opts, timeoutMs)).json();
-    }
-
-    async function fetchTextWithTimeout(url, opts = {}, timeoutMs = 10000) {
-        return await (await fetchOkResponse(url, opts, timeoutMs)).text();
-    }
+    const fetchJsonWithTimeout = async (url, opts = {}, timeoutMs = 10000) => await (await fetchOkResponse(url, opts, timeoutMs)).json();
+    const fetchTextWithTimeout = async (url, opts = {}, timeoutMs = 10000) => await (await fetchOkResponse(url, opts, timeoutMs)).text();
 
     let WORDLIST = null;
+    let WORDLIST_INDEX = null;
     let wordlistPromise = null;
     const WORDLIST_MIRRORS = [
         "https://raw.githubusercontent.com/bitcoin/bips/master/bip-0039/english.txt",
         "https://cdn.jsdelivr.net/gh/bitcoin/bips@master/bip-0039/english.txt"
     ];
 
-    function isWordlistReady() {
-        return Array.isArray(WORDLIST) && WORDLIST.length === 2048;
-    }
+    const isWordlistReady = () => Array.isArray(WORDLIST) && WORDLIST.length === 2048;
+    const isValidBip39Word = (word) => Boolean(WORDLIST_INDEX && WORDLIST_INDEX.has(String(word ?? "").trim().toLowerCase()));
 
     async function ensureWordlistReady() {
         if (isWordlistReady()) return WORDLIST;
@@ -1371,7 +1347,11 @@
                     const txt = await fetchTextWithTimeout(url, {}, 8000);
                     const norm = txt.replace(/\r\n/g, "\n").trim() + "\n";
                     if (bytesToHex(await sha256(utf8Bytes(norm))) === OFFICIAL_BIP39_SHA256) {
-                        WORDLIST = Object.freeze(norm.trim().split("\n"));
+                        const list = Object.freeze(norm.trim().split("\n"));
+                        const idxMap = new Map();
+                        for (let i = 0; i < list.length; i++) idxMap.set(list[i], i);
+                        WORDLIST = list;
+                        WORDLIST_INDEX = idxMap;
                         return WORDLIST;
                     }
                 } catch (e) {}
@@ -1415,13 +1395,13 @@
     }
 
     async function validateMnemonic(wordsOrPhrase) {
-        const words = await ensureWordlistReady();
+        await ensureWordlistReady();
         const list = sanitizeSeedWords(wordsOrPhrase);
         if (list.length !== 12 && list.length !== 24) return false;
         let bits = "";
         for (const w of list) {
-            const idx = words.indexOf(w);
-            if (idx === -1) return false;
+            const idx = WORDLIST_INDEX.get(w);
+            if (idx === undefined) return false;
             bits += idx.toString(2).padStart(11, "0");
         }
         const entBits = (list.length * 11 * 32) / 33;
@@ -1872,9 +1852,12 @@
             !isRestrictedNonPublicHost("::ffff:7f00:1", false) ||
             !isRestrictedNonPublicHost("64:ff9b::a9fe:a9fe", false) ||
             !isRestrictedNonPublicHost("2002:0a00:0001::1", false) ||
-            !isLoopbackHost("shop.localhost") ||
+            !isRestrictedNonPublicHost("shop.localhost", true) ||
+            !isLoopbackHost("localhost") ||
             isRestrictedNonPublicHost("2606:4700:4700::1111", false) ||
-            coerceStationInputUrl("[::1]:8090", true) !== "http://[::1]:8090"
+            coerceStationInputUrl("[::1]:8090", true) !== "http://[::1]:8090" ||
+            canSwitchToStationUrl("http://127.0.0.1:8090", "https://station.nahkahmotors.com") ||
+            !canSwitchToStationUrl("https://station.nahkahmotors.com", "https://station.nahkahmotors.com")
         ) {
             throw new Error("IPv6/SSRF & confirmation guard self-test failed.");
         }
@@ -1890,14 +1873,14 @@
             const safeUri = encodeNahPaymentUri({
                 recipientAddress: account.address,
                 stationUrl: "https://station.nahkahmotors.com",
-                memo: "SN (v5.0)"
+                memo: "SN (v5.1)"
             });
             const decProse = decodeNahPaymentUri(
                 `Zap me on Stacker News: [⚡ Zap [100k] nahs](https://pay.nahkahmotors.com/#${safeUri}).`,
                 "https://station.nahkahmotors.com",
                 true
             );
-            if (safeUri.includes("(") || safeUri.includes(")") || decProse.memo !== "SN (v5.0)" || decProse.station_url !== "https://station.nahkahmotors.com") {
+            if (safeUri.includes("(") || safeUri.includes(")") || decProse.memo !== "SN (v5.1)" || decProse.station_url !== "https://station.nahkahmotors.com") {
                 throw new Error("Embedded Markdown URI codec self-test failed.");
             }
             let multiRejected = false;
@@ -1910,7 +1893,7 @@
                 throw new Error("Multi-address ambiguity guard self-test failed.");
             }
 
-            const testDigest = await sha256(utf8Bytes("nah_pay_v50_selftest"));
+            const testDigest = await sha256(utf8Bytes("nah_pay_v51_selftest"));
             const sig64 = await signSchnorrBip340(testDigest, tweakedPriv32);
             if (!(await verifySchnorrHex(bytesToHex(sig64), testDigest, account.outputPubkeyHex))) {
                 throw new Error("BIP-340 Schnorr signature self-test failed.");
@@ -1928,11 +1911,12 @@
         cmpBigAsc, cmpBigDesc, parseNonNegBigInt, nahBig, parseStrictNahAmount, computeOperatorFeeNah,
         toJsonSafeInt, formatNahInt, formatSatsInt, formatReceiptMatchCode,
         isValidP2trAddress, getForbiddenRecipientReason, explainInvalidRecipientAddress,
-        normalizeStationUrl, normalizeOptionalStationUrl, coerceStationInputUrl, isLoopbackStationUrl, inspectStationUrlBinding,
+        normalizeStationUrl, normalizeOptionalStationUrl, coerceStationInputUrl,
+        isLoopbackStationUrl, canSwitchToStationUrl, inspectStationUrlBinding,
         encodeNahPaymentUri, encodeNahWebQrUrl, unwrapNahPaymentInput, decodeNahPaymentUri, tryParseNahInput,
-        buildQrSvgHtml, runQrSelfTest, requestRawWithTimeout,
-        ensureWordlistReady, isWordlistReady, matchBip39WordsByPrefix, getValidNextBip39Letters,
-        validateMnemonic, evaluatePasswordStrength, hasStoredVault, isSessionUnlocked, refreshSessionTimeout,
+        buildQrSvgHtml, requestRawWithTimeout,
+        ensureWordlistReady, isWordlistReady, isValidBip39Word, matchBip39WordsByPrefix, getValidNextBip39Letters,
+        sanitizeSeedWords, validateMnemonic, evaluatePasswordStrength, hasStoredVault, isSessionUnlocked, refreshSessionTimeout,
         lockSessionRamKey, wipeStoredVaultAndSession, importAndEncryptTaprootWallet, unlockStoredTaprootWallet,
         buildSignedStationAuth
     });
