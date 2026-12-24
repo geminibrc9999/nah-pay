@@ -1,4 +1,4 @@
-// nah-pay-app.js (v5.0) — Layer 3B: 4-Tab Router, Multi-Tab Zap Handoff, Keyless Shop Register & Bootloader
+// nah-pay-app.js (v5.1) — Layer 3B: 4-Tab Router, Multi-Tab Zap Handoff, Keyless Shop Register & Bootloader
 
 (function () {
     "use strict";
@@ -48,29 +48,12 @@
         "tab-merchant": "tab-merchant"
     });
 
-    const keys = () => {
-        if (!window.NahPayKeys || typeof window.NahPayKeys.runSelfTest !== "function") {
-            throw new Error("Wallet modules (nah-pay-keys.js & nah-pay-core.js) have not finished loading — check index.html script tags and refresh.");
-        }
-        return window.NahPayKeys;
-    };
+    let K = window.NahPayKeys || null;
+    let P = window.NahPayPocket || null;
+    let D = window.NahPayDrawers || null;
 
-    const pocket = () => {
-        if (!window.NahPayPocket) {
-            throw new Error("Pocket module (nah-pay-pocket.js) has not finished loading — refresh the page.");
-        }
-        return window.NahPayPocket;
-    };
-
-    const drawers = () => {
-        if (!window.NahPayDrawers) {
-            throw new Error("Pocket drawers module (nah-pay-drawers.js) has not finished loading — refresh the page.");
-        }
-        return window.NahPayDrawers;
-    };
-
-    const byId = (id) => (window.NahPayPocket ? window.NahPayPocket.byId(id) : document.getElementById(id));
-    const esc = (v) => (window.NahPayPocket ? window.NahPayPocket.esc(v) : String(v ?? "").replace(/[&<>"']/g, ""));
+    const byId = (id) => document.getElementById(id);
+    const esc = (v) => (K ? K.escapeHtml(v) : String(v ?? "").replace(/[&<>"']/g, ""));
 
     let activeTabId = "tab-intro";
     let bootCompleted = false;
@@ -113,10 +96,7 @@
 
         zapHandoffChannel.onmessage = (ev) => {
             const msg = ev && ev.data;
-            if (!msg || typeof msg !== "object" || msg.senderTabId === TAB_INSTANCE_ID) return;
-            const K = keys();
-            const P = pocket();
-            const D = drawers();
+            if (!msg || typeof msg !== "object" || msg.senderTabId === TAB_INSTANCE_ID || !bootCompleted) return;
 
             if (msg.type === "ZAP_ACK") {
                 if (msg.targetTabId === TAB_INSTANCE_ID && msg.reqId && msg.reqId === lastZapHandoffReqId) {
@@ -125,7 +105,7 @@
                 return;
             }
 
-            if (msg.type === "ZAP_URI" && typeof msg.uri === "string" && bootCompleted) {
+            if (msg.type === "ZAP_URI" && typeof msg.uri === "string") {
                 const bgExpired = document.hidden && appHiddenAtMs > 0 && (Date.now() - appHiddenAtMs) > POCKET_BG_LOCK_THRESHOLD_MS;
                 if (bgExpired || !P.getUnlockedAccount() || !K.isSessionUnlocked() || P.isColdRegisterUnlocked()) {
                     return;
@@ -208,10 +188,7 @@
     }
 
     function maybeBackgroundSyncUnlockedPocket(throttleMs = AUTO_SYNC_THROTTLE_MS) {
-        if (!window.NahPayKeys || typeof window.NahPayKeys.runSelfTest !== "function" || !window.NahPayPocket || !window.NahPayDrawers) return;
-        const K = keys();
-        const P = pocket();
-        const D = drawers();
+        if (!bootCompleted || !K || !P || !D) return;
         if (
             navigator.onLine === false ||
             !P.getUnlockedAccount() ||
@@ -227,8 +204,6 @@
     }
 
     async function handleManualPocketSync() {
-        const P = pocket();
-        const D = drawers();
         P.touchActivity();
         await P.withButtonBusy("btn-pocket-refresh", "↻ SYNCING...", async () => {
             const ok = await P.refreshPocketState(true);
@@ -251,9 +226,6 @@
                 btn.setAttribute("aria-selected", isTarget ? "true" : "false");
             }
         }
-
-        const P = window.NahPayPocket || null;
-        const D = window.NahPayDrawers || null;
 
         if (updateUrlHash && (!P || !P.getPendingDeepLinkUri())) {
             const desiredHash = TAB_TO_HASH[tabId] || "";
@@ -303,8 +275,8 @@
     }
 
     const nextPosPollDelay = () => (!posActiveSale ? 0 : (isPosSaleAwaitingTaps() ? POS_POLL_MS : POS_IDLE_POLL_MS));
-    const showPosNotice = (htmlMsg, isError = true) => pocket().setNoticeBox("pos-status-msg", htmlMsg, isError, "always");
-    const hidePosNotice = () => pocket().setNoticeBox("pos-status-msg", "");
+    const showPosNotice = (htmlMsg, isError = true) => P.setNoticeBox("pos-status-msg", htmlMsg, isError, "always");
+    const hidePosNotice = () => P.setNoticeBox("pos-status-msg", "");
 
     function setPosPollStatus(toneClass, content, isHtml = false) {
         const pollSt = byId("pos-poll-status");
@@ -373,8 +345,6 @@
         const card = byId("pos-register-card");
         const amtInp = byId("pos-amount-input");
         if (!card || !posStationInfo || !posColdAddress) return;
-        const K = keys();
-        const P = pocket();
 
         const minTr = P.getPolicyBound(posStationInfo, "min_transfer_nah", 1n);
         const feePpm = Number((posStationInfo.fee_schedule && posStationInfo.fee_schedule.send_fee_ppm) ?? 1);
@@ -460,7 +430,7 @@
         singlePaidStatusText,
         clearStaticMempool = false
     }) {
-        const amtStr = keys().formatNahInt(amountBig);
+        const amtStr = K.formatNahInt(amountBig);
         sale.tapCount = (sale.tapCount || 0) + 1;
         playPosSuccessTone();
 
@@ -502,7 +472,7 @@
 
     function renderActivePosQrPayload() {
         if (!posActiveSale) return;
-        pocket().renderQrModeStage({
+        P.renderQrModeStage({
             format: posQrFormat,
             webBtn: byId("btn-pos-mode-web"),
             rawBtn: byId("btn-pos-mode-raw"),
@@ -517,8 +487,6 @@
     }
 
     async function loadMerchantPosStation(rawUrl, forceVaultRefresh = false) {
-        const K = keys();
-        const P = pocket();
         const card = byId("pos-register-card");
         const inp = byId("pos-station-input");
         const loadBtn = byId("btn-pos-connect");
@@ -567,7 +535,7 @@
             posColdAddress = coldAddr;
             lastPosInfoFetchedAt = Date.now();
             posLoadedOnce = true;
-            if (P.canPersistPosStation() && bundle.urlBind.ok && health.proofsOk && !health.confirmedDeficit) {
+            if (P.canPersistPrivatePrefs() && bundle.urlBind.ok && health.proofsOk && !health.confirmedDeficit) {
                 P.writeStorageStr(P.POS_STATION_KEY, normUrl);
             }
 
@@ -588,7 +556,6 @@
     }
 
     async function renderPosRecentReceipts(incomingList, stationPubkeyHex, stationUrl = activePosStationUrl, coldAddr = posColdAddress) {
-        const P = pocket();
         const myRenderSeq = ++posRecentRenderSeq;
         await P.renderVerifiedReceiptList({
             containerEl: byId("pos-recent-list"),
@@ -622,8 +589,6 @@
             return;
         }
 
-        const K = keys();
-        const P = pocket();
         const pollUrl = activePosStationUrl;
         const pollCold = posColdAddress;
         const saleSnap = posActiveSale;
@@ -638,11 +603,21 @@
                 : POS_INFO_REFRESH_TTL_MS;
             const shouldRefreshPosInfo = (pollReqStartMs - lastPosInfoFetchedAt) >= infoRefreshTtl;
 
-            const [st, freshInfo] = await Promise.all([
+            let [st, freshInfo] = await Promise.all([
                 P.fetchStationJson(pollUrl, `/station/v1/state/${encodeURIComponent(pollCold)}`),
                 shouldRefreshPosInfo ? P.fetchStationJson(pollUrl, "/station/v1/info", 10000).catch(() => null) : Promise.resolve(null)
             ]);
             if (pollUrl !== activePosStationUrl || pollCold !== posColdAddress || !posStationInfo) return;
+
+            const prevPosLiab = K.nahBig(
+                (posStationInfo.por_root && posStationInfo.por_root.por_total_liabilities_nah) ??
+                posStationInfo.pocket_liabilities_nahs
+            );
+            const snapPosLiab = K.nahBig(st && st.por_proof && st.por_proof.por_total_liabilities_nah);
+            if (!freshInfo && snapPosLiab > prevPosLiab) {
+                freshInfo = await P.fetchStationJson(pollUrl, "/station/v1/info", 10000).catch(() => null);
+                if (pollUrl !== activePosStationUrl || pollCold !== posColdAddress || !posStationInfo) return;
+            }
 
             if (freshInfo && typeof freshInfo === "object" && freshInfo.vault_address && freshInfo.station_pubkey_hex) {
                 if (P.hasStationIdentityChanged(posStationInfo, freshInfo)) {
@@ -908,8 +883,6 @@
     }
 
     async function launchPosQrSession(isStaticMode = false) {
-        const K = keys();
-        const P = pocket();
         const makeBtn = byId("btn-pos-make-qr");
         const staticBtn = byId("btn-pos-static-qr");
         const activeBtn = isStaticMode ? staticBtn : makeBtn;
@@ -1105,7 +1078,7 @@
     }
 
     function onMerchantTabActivated() {
-        if (!window.NahPayKeys || typeof window.NahPayKeys.runSelfTest !== "function" || !window.NahPayPocket) return;
+        if (!bootCompleted || !K || !P) return;
         if (!posLoadedOnce && navigator.onLine !== false) {
             loadMerchantPosStation(activePosStationUrl, false);
         } else if (posActiveSale && !posPollTimer) {
@@ -1132,8 +1105,6 @@
     }
 
     function inspectIncomingRoute(allowQueryFallback = false) {
-        const K = keys();
-        const P = pocket();
         let rawCandidate = "";
         let isExplicitPayment = false;
 
@@ -1177,8 +1148,6 @@
 
     function handleIncomingRoute(isInitialBoot = false) {
         const route = inspectIncomingRoute(isInitialBoot);
-        const K = keys();
-        const P = pocket();
 
         if (route.tabId) {
             openPayTab(route.tabId, false);
@@ -1216,10 +1185,6 @@
     }
 
     function bindEvents() {
-        const K = keys();
-        const P = pocket();
-        const D = drawers();
-
         window.addEventListener(P.EVT_TEARDOWN_DRAWERS, D.closePocketDrawer);
         window.addEventListener(P.EVT_UNLOCK_DEEPLINK, (e) => {
             if (e && e.detail && e.detail.uri) {
@@ -1310,7 +1275,7 @@
             }, { passive: true });
         });
 
-        window.addEventListener("hashchange", () => handleIncomingRoute(false));
+        window.addEventListener("hashchange", () => { if (bootCompleted) handleIncomingRoute(false); });
 
         window.addEventListener("pageshow", (e) => {
             if (e.persisted) {
@@ -1327,6 +1292,7 @@
         }
 
         window.addEventListener("online", () => {
+            if (!bootCompleted) return;
             P.maskImportChips();
             if (!P.getPocketStationInfo()) {
                 if (activeTabId === "tab-pocket" || P.getUnlockedAccount()) {
@@ -1357,13 +1323,14 @@
                 return;
             }
             appHiddenAtMs = 0;
+            if (!bootCompleted) return;
             syncPosWakeLock().catch(() => {});
             if (posActiveSale && activeTabId === "tab-merchant") pollPosCounterState(true);
             if (activeTabId === "tab-pocket") maybeBackgroundSyncUnlockedPocket(AUTO_SYNC_THROTTLE_MS);
         });
 
         setInterval(() => {
-            if (document.hidden || navigator.onLine === false) return;
+            if (!bootCompleted || document.hidden || navigator.onLine === false) return;
             P.checkExpiredPreparedLock();
             if (activeTabId === "tab-pocket") maybeBackgroundSyncUnlockedPocket(20000);
         }, POCKET_BG_WATCHDOG_MS);
@@ -1479,20 +1446,16 @@
     async function bootNahPayApp() {
         bindTabNavigationSync();
 
-        let K;
-        let P;
-        try {
-            K = keys();
-            P = pocket();
-            drawers();
-        } catch (loadErr) {
-            bootCompleted = true;
+        K = window.NahPayKeys || null;
+        P = window.NahPayPocket || null;
+        D = window.NahPayDrawers || null;
+        if (!K || typeof K.runSelfTest !== "function" || !P || !D) {
             openPayTab("tab-pocket", false);
             const msgEl = byId("pocket-status-msg");
             if (msgEl) {
                 msgEl.classList.add("notice-error");
                 msgEl.style.display = "block";
-                msgEl.textContent = `🚨 ${(loadErr && loadErr.message) || "Required nah pay script failed to load."}`;
+                msgEl.textContent = "🚨 Required nah pay wallet modules failed to load — check index.html script tags and refresh.";
             }
             return;
         }
@@ -1524,19 +1487,18 @@
         try {
             await K.runSelfTest();
         } catch (selfTestErr) {
-            bootCompleted = true;
             openPayTab("tab-pocket", false);
             P.showPocketNotice(`🚨 <strong>Cryptographic Self-Test Halted:</strong> ${esc((selfTestErr && selfTestErr.message) || "Open nah pay over HTTPS.")}`, true);
             return;
         }
 
+        bootCompleted = true;
         initZapHandoffChannel();
         const route = handleIncomingRoute(true);
         if (!route.tabId && !route.uri && !route.error && K.hasStoredVault()) {
             openPayTab("tab-pocket", false);
         }
 
-        bootCompleted = true;
         if (navigator.onLine !== false) {
             if (activeTabId === "tab-merchant") {
                 if (!posLoadedOnce) loadMerchantPosStation(activePosStationUrl, false);
