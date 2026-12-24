@@ -1,15 +1,15 @@
-// nah-pay-app.js (v5.3) — Layer 3B: 4-Tab Router, Multi-Tab Zap Handoff, Keyless Shop Register & Bootloader
+// nah-pay-app.js (v5.4) — Layer 3B: 4-Tab Router, Multi-Tab Zap Handoff, Keyless Shop Register & Bootloader
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "5.3";
+    const BUILD_ID = "5.4";
     const POS_POLL_MS = 2200;
     const POS_IDLE_POLL_MS = 5500;
-    const POS_INFO_REFRESH_TTL_MS = 45000;
     const POS_UNSYNCED_INFO_REFRESH_MS = 10000;
     const POS_L1_POLL_STRIDE = 5;
     const POS_MAX_TIMECHAIN_HITS_PER_POLL = 3;
+    const POS_STATIC_BANNER_MAX_TAPS = 3;
     const AUTO_SYNC_THROTTLE_MS = 10000;
     const POCKET_BG_WATCHDOG_MS = 6000;
     const POCKET_BG_LOCK_THRESHOLD_MS = 3 * 60 * 1000;
@@ -92,7 +92,48 @@
 
     const isPosSaleAwaitingTaps = (sale = posActiveSale) => Boolean(sale && (sale.isStatic || !sale.paid));
 
-    // --- 1. TOP-LEVEL 4-TAB ROUTER, MULTI-TAB ZAP HANDOFF & COUNTER WAKELOCK ---
+    // --- 1. TOP-LEVEL 4-TAB ROUTER, UNIFIED ZAP INGESTION & COUNTER WAKELOCK ---
+    function broadcastLockedTabZapUri(nahUri) {
+        if (!zapHandoffChannel || !nahUri) return;
+        lastZapHandoffReqId = `${TAB_INSTANCE_ID}:${Date.now()}`;
+        try {
+            zapHandoffChannel.postMessage({
+                type: "ZAP_URI",
+                senderTabId: TAB_INSTANCE_ID,
+                reqId: lastZapHandoffReqId,
+                uri: String(nahUri)
+            });
+        } catch (e) {}
+    }
+
+    function ingestIncomingPaymentUri(nahUri, { isInitialBoot = false, fromBroadcast = false } = {}) {
+        if (!nahUri) return;
+        if (activeTabId !== "tab-pocket") openPayTab("tab-pocket", false);
+
+        const canAutoRoute = D.canAutoRouteIncomingZap();
+        const isBusy = P.isPocketActionBusy();
+        const hasBlockingRetryCard = !isBusy && !canAutoRoute;
+        const hasLocalUnlockedPersonalSession = Boolean(
+            P.getUnlockedAccount() && K.isSessionUnlocked() && !P.isColdRegisterUnlocked()
+        );
+
+        P.setPendingDeepLinkUri(nahUri, hasBlockingRetryCard);
+        if (!fromBroadcast && !hasLocalUnlockedPersonalSession) {
+            broadcastLockedTabZapUri(nahUri);
+        }
+        if (navigator.onLine !== false && canAutoRoute && P.maybeConsumePendingDeepLink(true)) {
+            return;
+        }
+        if (hasLocalUnlockedPersonalSession && isBusy) {
+            P.showPocketNotice("⏳ Queued payment link — opening automatically once your current payment finishes...", false);
+            return;
+        }
+        P.renderPendingDeepLinkNotice(!isInitialBoot);
+        if (hasLocalUnlockedPersonalSession && !P.getWalletStateSnap() && navigator.onLine !== false) {
+            P.refreshPocketState(false).catch(() => {});
+        }
+    }
+
     function initZapHandoffChannel() {
         if (zapHandoffChannel || typeof window.BroadcastChannel !== "function") return;
         try {
@@ -125,20 +166,7 @@
                     return;
                 }
 
-                if (activeTabId !== "tab-pocket") openPayTab("tab-pocket", false);
-
-                const canAutoRoute = D.canAutoRouteIncomingZap();
-                const hasBlockingRetryCard = !P.isPocketActionBusy() && !canAutoRoute;
-                if (canAutoRoute && P.getWalletStateSnap()) {
-                    P.hidePocketNotice();
-                    D.routeDecodedUriOrSend(dec.nah_uri, true);
-                } else {
-                    P.setPendingDeepLinkUri(dec.nah_uri, hasBlockingRetryCard);
-                    P.renderPendingDeepLinkNotice(true);
-                    if (!P.getWalletStateSnap() && navigator.onLine !== false) {
-                        P.refreshPocketState(false).catch(() => {});
-                    }
-                }
+                ingestIncomingPaymentUri(dec.nah_uri, { isInitialBoot: false, fromBroadcast: true });
 
                 try {
                     zapHandoffChannel.postMessage({
@@ -150,19 +178,6 @@
                 } catch (e) {}
             }
         };
-    }
-
-    function broadcastLockedTabZapUri(nahUri) {
-        if (!zapHandoffChannel || !nahUri) return;
-        lastZapHandoffReqId = `${TAB_INSTANCE_ID}:${Date.now()}`;
-        try {
-            zapHandoffChannel.postMessage({
-                type: "ZAP_URI",
-                senderTabId: TAB_INSTANCE_ID,
-                reqId: lastZapHandoffReqId,
-                uri: String(nahUri)
-            });
-        } catch (e) {}
     }
 
     async function releasePosWakeLock() {
@@ -213,6 +228,7 @@
     }
 
     async function handleManualPocketSync() {
+        if (P.isPocketActionBusy()) return;
         P.touchActivity();
         await P.withButtonBusy("btn-pocket-refresh", "↻ SYNCING...", async () => {
             const ok = await P.refreshPocketState(true);
@@ -300,9 +316,11 @@
             ? `<div class="mb-1"><span class="match-code-chip">RECEIPT CODE ${esc(matchCode)}</span></div>`
             : "";
         return `
-            <div class="mono tier-title mb-1">${esc(headline)}</div>
-            ${codeHtml}
-            <div class="fs-xs">${detailHtml}</div>
+            <div class="pos-tap-item">
+                <div class="mono tier-title mb-1">${esc(headline)}</div>
+                ${codeHtml}
+                <div class="fs-xs">${detailHtml}</div>
+            </div>
         `;
     }
 
@@ -470,13 +488,19 @@
                 sale.mempoolSeenTxid = "";
                 if (memBanner) memBanner.style.display = "none";
             }
+            const tapItemHtml = renderPosPaidBannerHtml({
+                headline: `✅ TAP #${sale.tapCount}: +${amtStr} ${verb}${headlineSuffix}!`,
+                matchCode,
+                detailHtml
+            });
+            if (!Array.isArray(sale.recentStaticTapHtmls)) sale.recentStaticTapHtmls = [];
+            sale.recentStaticTapHtmls.unshift(tapItemHtml);
+            if (sale.recentStaticTapHtmls.length > POS_STATIC_BANNER_MAX_TAPS) {
+                sale.recentStaticTapHtmls.length = POS_STATIC_BANNER_MAX_TAPS;
+            }
             if (banner) {
                 banner.style.display = "block";
-                banner.innerHTML = renderPosPaidBannerHtml({
-                    headline: `✅ TAP #${sale.tapCount}: +${amtStr} ${verb}${headlineSuffix}!`,
-                    matchCode,
-                    detailHtml
-                });
+                banner.innerHTML = sale.recentStaticTapHtmls.join("");
             }
             setPosPollStatus("txt-blue", "🟢 Static Counter QR live — ready for next tap...");
             return;
@@ -624,10 +648,13 @@
 
         try {
             const pollReqStartMs = Date.now();
-            const infoRefreshTtl = (posStationInfo.indexer_synced === false)
-                ? POS_UNSYNCED_INFO_REFRESH_MS
-                : POS_INFO_REFRESH_TTL_MS;
-            const shouldRefreshPosInfo = (pollReqStartMs - lastPosInfoFetchedAt) >= infoRefreshTtl;
+            const shouldRefreshPosInfo = P.shouldRefreshStationInfo(
+                posStationInfo,
+                lastPosInfoFetchedAt,
+                false,
+                POS_UNSYNCED_INFO_REFRESH_MS,
+                pollReqStartMs
+            );
 
             const { stSnap: st, freshInfo } = await P.fetchStateAndFreshInfo({
                 stationUrl: pollUrl,
@@ -1042,6 +1069,7 @@
             verifiedExitCounts: new Map(),
             exitMatchCodesByAmt: new Map(),
             matchCodeByTxid: new Map(),
+            recentStaticTapHtmls: [],
             serverFloorTs,
             paid: false,
             tapCount: 0,
@@ -1181,28 +1209,8 @@
             P.showPocketNotice(`⚠️ <strong>Invalid Zap / Payment Link:</strong> ${esc(route.error)}`, true);
             return route;
         }
-        if (!route.uri) return route;
-
-        openPayTab("tab-pocket", false);
-        const canAutoRoute = D.canAutoRouteIncomingZap();
-        const hasBlockingRetryCard = !P.isPocketActionBusy() && !canAutoRoute;
-        P.setPendingDeepLinkUri(route.uri, hasBlockingRetryCard);
-        const hasLocalUnlockedPersonalSession = Boolean(
-            P.getUnlockedAccount() && K.isSessionUnlocked() && !P.isColdRegisterUnlocked()
-        );
-        if (!hasLocalUnlockedPersonalSession) {
-            broadcastLockedTabZapUri(route.uri);
-        }
-        if (navigator.onLine !== false && canAutoRoute && P.maybeConsumePendingDeepLink(true)) {
-            return route;
-        }
-        if (hasLocalUnlockedPersonalSession && P.isPocketActionBusy()) {
-            P.showPocketNotice("⏳ Queued payment link — opening automatically once your current payment finishes...", false);
-            return route;
-        }
-        P.renderPendingDeepLinkNotice(!isInitialBoot);
-        if (hasLocalUnlockedPersonalSession && !P.getWalletStateSnap() && navigator.onLine !== false) {
-            P.refreshPocketState(false).catch(() => {});
+        if (route.uri) {
+            ingestIncomingPaymentUri(route.uri, { isInitialBoot, fromBroadcast: false });
         }
         return route;
     }
@@ -1229,6 +1237,7 @@
                 if (box) P.copyTextWithFeedback(box.textContent || "", el, el.getAttribute("data-copied-label") || "✓ COPIED!");
             }],
             ["[data-retry-deeplink]", () => {
+                if (P.isPocketActionBusy()) return;
                 P.touchActivity();
                 P.retryPendingDeepLinkNow();
             }],
@@ -1253,7 +1262,9 @@
             ["[data-open-recv]", () => D.openReceiveQrDrawer()],
             ["[data-zap-addr]", (el) => {
                 const zapTarget = el.getAttribute("data-zap-addr");
-                if (zapTarget && P.getUnlockedAccount()) D.routeDecodedUriOrSend(zapTarget, true);
+                if (zapTarget && P.getUnlockedAccount() && !P.isPocketActionBusy()) {
+                    D.routeDecodedUriOrSend(zapTarget, true);
+                }
             }],
             ["[data-name-peer]", (el) => {
                 const peerAddr = String(el.getAttribute("data-name-peer") || "").trim().toLowerCase();
