@@ -1,9 +1,9 @@
-// nah-pay-core.js (v5.4) — Layer 1B: SegWit Wire, Runestones, Sparse Merkle-Sum PoR & Timechain Builders
+// nah-pay-core.js (v5.5) — Layer 1B: SegWit Wire, Runestones, Sparse Merkle-Sum PoR & Timechain Builders
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "5.4";
+    const BUILD_ID = "5.5";
     const baseKeysApi = window.NahPayKeys;
     const L1 = window.__NahPayL1;
     if (!baseKeysApi || !L1) {
@@ -42,6 +42,10 @@
     const EXPLORER_API_BASE = "https://api.nahkahmotors.com/api/v1";
     const MEMPOOL_API_BASE = "https://mempool.space/api";
     const PAGINATION_FLAG_KEYS = ["has_more", "truncated", "next_cursor", "next", "next_page", "next_offset"];
+    const TIP_HEIGHT_KEYS = [
+        "synced_height", "synced_block", "tip_height", "block_height",
+        "height", "nah_tip", "btc_tip", "last_indexed_block", "sync_height", "blocks"
+    ];
     const RUNE_BLOCK_NUM = Number(NAH_RUNE_BLOCK);
 
     const MAX_U128 = (1n << 128n) - 1n;
@@ -61,7 +65,7 @@
     const DUAL_SNAP_CACHE_TTL_MS = 3000;
     const STATUS_CACHE_TTL_MS = 5000;
     const TIP_CACHE_TTL_MS = 6000;
-    const POS_TRACE_CACHE_TTL_MS = 10 * 60 * 1000;
+    const POS_TRACE_CACHE_TTL_MS = 60 * 60 * 1000;
     const TX_CACHE_MAX = 512;
 
     const MEMPOOL_TX_CACHE = new Map();
@@ -107,6 +111,29 @@
         };
     }
 
+    function formatExplorerUnavailableMessage(err, forVaultProof = false) {
+        const status = Number((err && err.status) || 0);
+        const rawMsg = String((err && err.message) || "").trim();
+        const isRateLimit = Boolean((err && err.isRateLimit) || status === 429 || /^HTTP\s+429\b/i.test(rawMsg));
+        if (isRateLimit) {
+            return forVaultProof
+                ? "Public Bitcoin timechain explorer is busy (rate-limited) — signed 1-for-1 reserve proof verified."
+                : "Public Bitcoin timechain explorer is busy (rate-limited) — wait a few seconds and retry.";
+        }
+        const isRawNetErr = Boolean(
+            (err && (err.isRawNetErr || err.isTimeout)) ||
+            status >= 400 ||
+            /^HTTP\s+\d{3}\b/i.test(rawMsg) ||
+            /failed to fetch|load failed|networkerror|network request failed/i.test(rawMsg)
+        );
+        if (isRawNetErr || !rawMsg) {
+            return forVaultProof
+                ? "Public Bitcoin timechain explorer temporarily unreachable — signed 1-for-1 reserve proof verified."
+                : "Public Bitcoin timechain explorer is temporarily unreachable — check your connection and retry.";
+        }
+        return rawMsg;
+    }
+
     // --- 2. SESSION OUTPOINT TRACKER & DUAL-EXPLORER CACHED CLIENTS ---
     function normalizeExplorerAddress(addr) {
         const s = String(addr ?? "").trim();
@@ -141,10 +168,26 @@
 
     const isSessionOutpointSpent = (op) => spentSessionOutpoints.has(String(op ?? "").trim().toLowerCase());
 
+    function readPositiveHeightFromObj(d) {
+        if (!d || typeof d !== "object" || Array.isArray(d)) return 0;
+        for (const k of TIP_HEIGHT_KEYS) {
+            const raw = d[k];
+            if (raw === null || raw === undefined || typeof raw === "boolean") continue;
+            const n = Math.floor(Number(raw));
+            if (Number.isSafeInteger(n) && n > 0) return n;
+        }
+        return 0;
+    }
+
     function readIndexerHeightField(obj) {
-        return Math.floor(Number(
-            (obj && (obj.synced_block || obj.block_height || obj.height || obj.tip_height || obj.synced_height)) || 0
-        ));
+        if (!obj || typeof obj !== "object") return 0;
+        const direct = readPositiveHeightFromObj(obj);
+        if (direct > 0) return direct;
+        for (const subKey of ["indexer", "status", "data", "result"]) {
+            const nested = readPositiveHeightFromObj(obj[subKey]);
+            if (nested > 0) return nested;
+        }
+        return 0;
     }
 
     async function fetchCachedJson(cacheMap, cacheKey, ttlMs, url, {
@@ -720,17 +763,17 @@
     }
 
     async function isOpenRunestoneOutpoint(txid, vout, blockHeight = 0) {
+        const bh = Math.floor(Number(blockHeight || 0));
+        if (bh > 0 && bh < RUNE_BLOCK_NUM) return false;
         try {
-            const bh = Math.floor(Number(blockHeight || 0));
-            if (bh > 0 && bh < RUNE_BLOCK_NUM) return false;
             const rawHex = await fetchMempoolTxHex(txid);
-            if (!rawHex) return false;
+            if (!rawHex) return true;
             const parsed = parseRawBitcoinTx(rawHex);
             const vo = Number(vout);
             const rsOpen = allocateRunestoneNahOutputs(parsed.outputs, null);
             return rsOpen.status !== "CENOTAPH" && (rsOpen.openVouts.has(vo) || (rsOpen.alloc.get(vo) ?? 0n) > 0n);
         } catch (e) {
-            return false;
+            return true;
         }
     }
 
@@ -845,8 +888,11 @@
 
         const nowSec = Math.floor(Date.now() / 1000) + Math.round(Number(opts.serverTimeOffsetSec || 0));
         const maxAge = Number(opts.maxAgeSec || POR_PROOF_MAX_AGE_SEC);
-        if (rTs < (nowSec - maxAge) || rTs > (nowSec + 60)) {
-            throw new Error("Station reserve proof is out of date — refresh your Pocket.");
+        if (rTs > (nowSec + 60)) {
+            throw new Error("Device clock is out of sync with Station time — check your device's date & time settings and retry.");
+        }
+        if (rTs < (nowSec - maxAge)) {
+            throw new Error("Station reserve proof is out of date — check your device clock or refresh your Pocket.");
         }
 
         if (leafCnt === 0) {
@@ -1202,7 +1248,7 @@
             }
 
             const st = await fetchMempoolTxStatus(clean, onNetError);
-            const stBh = (st && st.confirmed) ? Math.floor(Number(st.block_height || 0)) : 0;
+            const stBh = (st && st.confirmed) ? Math.floor(Number(stStBlockHeight(st))) : 0;
             if (stBh > 0 && stBh < RUNE_BLOCK_NUM) return traceRes(0n, true, 0n, true, stBh);
 
             if (hasMinTimechainConfs(stBh, effNahTip, RUNE_BLOCK_NUM) && (!nahTx || nahTx.notFound)) {
@@ -1279,6 +1325,10 @@
         return { traceOutpointNah, traceTxOutputs };
     }
 
+    function stStBlockHeight(st) {
+        return (st && st.block_height) || 0;
+    }
+
     async function fetchDualSourceAddressSnapshot(address) {
         const cleanA = String(address ?? "").trim().toLowerCase();
         const cached = readTimedCache(DUAL_SNAP_CACHE, cleanA, DUAL_SNAP_CACHE_TTL_MS);
@@ -1288,12 +1338,32 @@
         if (existingFlight) return await existingFlight;
 
         const workPromise = (async () => {
-            const [nahData, statusTip, mpUtxos, tipHeight] = await Promise.all([
-                fetchJsonWithTimeout(`${EXPLORER_API_BASE}/address/${encodeURIComponent(cleanA)}`, {}, 10000),
-                fetchNahIndexerTipHeight().catch(() => 0),
-                fetchJsonWithTimeout(`${MEMPOOL_API_BASE}/address/${encodeURIComponent(cleanA)}/utxo`, {}, 10000),
-                fetchMempoolTipHeight()
-            ]);
+            let nahData;
+            let statusTip;
+            let mpUtxos;
+            let tipHeight;
+            try {
+                [nahData, statusTip, mpUtxos, tipHeight] = await Promise.all([
+                    fetchJsonWithTimeout(`${EXPLORER_API_BASE}/address/${encodeURIComponent(cleanA)}`, {}, 10000),
+                    fetchNahIndexerTipHeight().catch(() => 0),
+                    fetchJsonWithTimeout(`${MEMPOOL_API_BASE}/address/${encodeURIComponent(cleanA)}/utxo`, {}, 10000),
+                    fetchMempoolTipHeight()
+                ]);
+            } catch (err) {
+                const rawMsg = String((err && err.message) || "").trim();
+                const status = Number((err && err.status) || 0);
+                const netErr = new Error(formatExplorerUnavailableMessage(err, false));
+                netErr.status = status;
+                netErr.isTimeout = Boolean(err && err.isTimeout);
+                netErr.isRateLimit = Boolean(status === 429 || /^HTTP\s+429\b/i.test(rawMsg));
+                netErr.isRawNetErr = Boolean(
+                    netErr.isTimeout ||
+                    status >= 400 ||
+                    /^HTTP\s+\d{3}\b/i.test(rawMsg) ||
+                    /failed to fetch|load failed|networkerror|network request failed/i.test(rawMsg)
+                );
+                throw netErr;
+            }
 
             if (!nahData || !Array.isArray(nahData.utxos) || !Array.isArray(mpUtxos) || !tipHeight) {
                 throw new Error("Live Bitcoin timechain check requires both the nah-core verifier and mempool explorer to respond cleanly.");
@@ -1543,7 +1613,7 @@
                 mempoolVaultNah: 0n,
                 totalBackedVaultNah: 0n,
                 coversLiabilities: false,
-                reason: (err && err.message) || "Bitcoin timechain explorer temporarily unreachable."
+                reason: formatExplorerUnavailableMessage(err, true)
             };
         }
 
@@ -1610,7 +1680,7 @@
         if (!coversLiabilities && (networkIncomplete || hasUnprobedPaginatedVault)) {
             const offReason = hasUnprobedPaginatedVault
                 ? "Public nah explorer paginated a large Vault coin list — signed 1-for-1 reserve proof verified."
-                : "Bitcoin timechain explorer rate-limited while verifying active Vault change — signed reserve proof verified.";
+                : "Public Bitcoin timechain explorer rate-limited while verifying active Vault change — signed 1-for-1 reserve proof verified.";
             return {
                 ok: false,
                 explorerOffline: true,
@@ -2376,8 +2446,14 @@
             const account = await runKeysSelfTest();
             await getEmptyPorSubtreeHashes();
 
-            if (!isPaginatedExplorerEnvelope({ total: 50 }, 25) || isPaginatedExplorerEnvelope({ utxos: [] }, 0)) {
-                throw new Error("Pagination guard self-test failed.");
+            if (
+                !isPaginatedExplorerEnvelope({ total: 50 }, 25) ||
+                isPaginatedExplorerEnvelope({ utxos: [] }, 0) ||
+                readIndexerHeightField({ indexer: { synced_height: 950123 } }) !== 950123 ||
+                readIndexerHeightField({ status: { synced_block: 950124 } }) !== 950124 ||
+                !formatExplorerUnavailableMessage({ status: 429, message: "HTTP 429" }, true).includes("rate-limited")
+            ) {
+                throw new Error("Explorer pagination, tip-height & error-translation self-test failed.");
             }
 
             const sampleSpk = addressToP2trSpk(account.address);
