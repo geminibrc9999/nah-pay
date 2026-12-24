@@ -1,9 +1,9 @@
-// nah-pay-core.js (v5.2) — Layer 1B: SegWit Wire, Runestones, Sparse Merkle-Sum PoR & Timechain Builders
+// nah-pay-core.js (v5.3) — Layer 1B: SegWit Wire, Runestones, Sparse Merkle-Sum PoR & Timechain Builders
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "5.2";
+    const BUILD_ID = "5.3";
     const baseKeysApi = window.NahPayKeys;
     const L1 = window.__NahPayL1;
     if (!baseKeysApi || !L1) {
@@ -1228,16 +1228,17 @@
                                 }
                             }
 
-                            const ownerSyncedTip = readIndexerHeightField(ownerNahData) || effNahTip;
+                            const explicitOwnerTip = readIndexerHeightField(ownerNahData);
+                            const ownerSyncedTip = explicitOwnerTip >= RUNE_BLOCK_NUM ? explicitOwnerTip : effNahTip;
                             const authoritativeList = stBh <= ownerSyncedTip && !isPaginatedExplorerEnvelope(ownerNahData, ownerNahData.utxos.length);
                             const spTxid = cleanHex64(outspend.txid);
                             const spConf = Boolean(outspend.spent && outspend.status && outspend.status.confirmed);
                             const spBh = spConf ? Math.floor(Number(outspend.status.block_height || 0)) : 0;
 
-                            if (authoritativeList && (!outspend.spent || !spConf || spBh > ownerSyncedTip)) {
+                            if (authoritativeList && (!outspend.spent || !spConf || (explicitOwnerTip >= RUNE_BLOCK_NUM && spBh > explicitOwnerTip))) {
                                 return traceRes(0n, true, 0n, true, stBh);
                             }
-                            if (spConf && spTxid && spBh >= RUNE_BLOCK_NUM && (ownerSyncedTip - spBh) <= NAH_CORE_UNDO_WINDOW_SAFE_BLOCKS) {
+                            if (spConf && spTxid && spBh >= RUNE_BLOCK_NUM && (spBh > ownerSyncedTip || (ownerSyncedTip - spBh) <= NAH_CORE_UNDO_WINDOW_SAFE_BLOCKS)) {
                                 const spNahTx = await fetchNahIndexerTx(spTxid, onNetError);
                                 if (spNahTx && !spNahTx.notFound) {
                                     const viaSpender = await resolveInputFromIndexedChildTx(spTxid, clean, vo, null, spNahTx);
@@ -1441,11 +1442,10 @@
         const ordered12 = snap.indexed1to2ConfCoins.slice().sort((a, b) => (a.blockHeight || 0) - (b.blockHeight || 0));
         for (const c12 of ordered12) {
             if (!(await isProvenVaultOriginTx(c12.txid, MAX_VAULT_MEMPOOL_DEPTH))) continue;
+            preloadedVaultOps.set(c12.outpoint, c12.nah);
             if (c12.unspentInMempool) {
                 proven1to2UnspentNah += c12.nah;
                 proven1to2Ops.add(c12.outpoint);
-            } else {
-                preloadedVaultOps.set(c12.outpoint, c12.nah);
             }
         }
 
@@ -1478,7 +1478,7 @@
         if (paginatedFeeCandidates.length > 0) {
             paginatedFeeCandidates.sort((a, b) => {
                 const aVoutRank = a.vout > 0 ? 0 : 1;
-                const bVoutRank = b.vout > 0 ? 0 : 1;
+                const bVoutRank = b.vout > 0 ? 1 : 1;
                 return aVoutRank !== bVoutRank ? (aVoutRank - bVoutRank) : cmpBigDesc(a.sats, b.sats);
             });
             const feeTracer = createTxTracer(snap.effNahTip);
@@ -2085,7 +2085,7 @@
                     }
                     res = {
                         pickedFee: feeSelection,
-                        outputs: outsNoBtc,
+                        outputs,
                         feeSats: effFee,
                         paidSats: effFee,
                         vsize: vbNo,
@@ -2221,17 +2221,14 @@
         }
 
         const candidates = [];
-        let watchedJustConfirmed = false;
         let hasConfirmedCand = false;
         for (const tx of txs) {
             if (!tx || !tx.txid) continue;
             const txid = String(tx.txid).toLowerCase();
             if (baseSet.has(txid) || paidSet.has(txid)) continue;
             const isConf = Boolean(tx.status && tx.status.confirmed);
-            if (watchedSet.has(txid)) {
-                if (!isConf) continue;
-                watchedJustConfirmed = true;
-            }
+            const coldBh = isConf ? Math.floor(Number((tx.status && tx.status.block_height) || 0)) : 0;
+            if (watchedSet.has(txid) && !isConf) continue;
 
             const vouts = Array.isArray(tx.vout) ? tx.vout : [];
             const coldVoutIndices = [];
@@ -2242,16 +2239,20 @@
             }
             if (coldVoutIndices.length > 0) {
                 if (isConf) hasConfirmedCand = true;
-                candidates.push({ tx, txid, isConf, coldVoutIndices });
+                candidates.push({ tx, txid, isConf, coldBh, coldVoutIndices });
             }
         }
         if (!candidates.length) return null;
 
-        if (watchedJustConfirmed) NAH_ADDR_CACHE.delete(cleanCold);
-
         const coldIndexedNahByTx = new Map();
+        let coldNahTip = 0;
         if (hasConfirmedCand) {
-            const coldNahData = await fetchNahAddressCached(cleanCold);
+            NAH_ADDR_CACHE.delete(cleanCold);
+            const [coldNahData, freshNahTip] = await Promise.all([
+                fetchNahAddressCached(cleanCold),
+                fetchNahIndexerTipHeight().catch(() => 0)
+            ]);
+            coldNahTip = readIndexerHeightField(coldNahData) || freshNahTip;
             if (coldNahData && Array.isArray(coldNahData.utxos)) {
                 for (const rawNu of coldNahData.utxos) {
                     const p = parseNahIndexerUtxo(rawNu, cleanCold);
@@ -2274,7 +2275,7 @@
         const exactBig = BigInt(exactAmountNah || 0n);
         const minBig = BigInt(minAmountNah || 1n);
 
-        for (const { tx, txid, isConf, coldVoutIndices } of candidates) {
+        for (const { tx, txid, isConf, coldBh, coldVoutIndices } of candidates) {
             let customerCounterparty = "";
             let fallbackCounterparty = "";
             let fromVault = false;
@@ -2287,27 +2288,29 @@
             }
 
             const indexedHit = isConf && coldIndexedNahByTx.has(txid);
+            const nahCoreCaughtUp = !isConf || (coldBh > 0 && coldNahTip >= coldBh);
             const traceCacheKey = `${cleanCold}|${txid}`;
             const cachedTrace = !indexedHit ? readTimedCache(POS_TX_TRACE_CACHE, traceCacheKey, POS_TRACE_CACHE_TTL_MS) : null;
 
             let coldOutNah = indexedHit ? coldIndexedNahByTx.get(txid) : 0n;
             let traceDefinitive = indexedHit;
             if (!indexedHit) {
-                if (cachedTrace) {
+                if (cachedTrace && (cachedTrace.coldOutNah > 0n || nahCoreCaughtUp)) {
                     coldOutNah = cachedTrace.coldOutNah;
                     traceDefinitive = true;
                 } else {
                     const tr = await (await getTracer()).traceTxOutputs(txid, MAX_VAULT_MEMPOOL_DEPTH);
                     for (const voIdx of coldVoutIndices) coldOutNah += tr.alloc.get(voIdx) ?? 0n;
                     const hasPossibleColdVout = coldVoutIndices.some((voIdx) => tr.possibleVouts.has(voIdx));
-                    traceDefinitive = Boolean(tr.exact || (!tr.isCenotaph && !hasPossibleColdVout));
+                    const structurallyZeroNah = Boolean(!tr.exact && !tr.isCenotaph && !hasPossibleColdVout && coldOutNah === 0n);
+                    traceDefinitive = Boolean(structurallyZeroNah || (tr.exact && (coldOutNah > 0n || nahCoreCaughtUp)));
                     if (traceDefinitive) {
                         writeTimedCache(POS_TX_TRACE_CACHE, traceCacheKey, { coldOutNah }, 128);
                     }
                 }
             }
             if (coldOutNah <= 0n) {
-                if (traceDefinitive && isConf) baseSet.add(txid);
+                if (traceDefinitive && isConf && nahCoreCaughtUp) baseSet.add(txid);
                 continue;
             }
 
@@ -2321,7 +2324,7 @@
                 txid,
                 amountNahBig: coldOutNah,
                 confirmed: isConf,
-                blockHeight: isConf ? Number((tx.status && tx.status.block_height) || 0) : 0,
+                blockHeight: coldBh,
                 counterparty: customerCounterparty || fallbackCounterparty,
                 fromVault
             };
