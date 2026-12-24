@@ -1,8 +1,4 @@
-// ============================================================================
-// NAH-PAY-KEYS.JS (v4.9): LAYER 1A — SECP256K1, SCHNORR, URIS & BIP-86 VAULT
-// Design Philosophy: Pure Whole-Number nahs • Zero-String RAM • Strict 1-Way DAG
-// Load Order: keys (1A) -> core (1B) -> pocket (2) -> drawers (3A) -> app (3B)
-// ============================================================================
+// nah-pay-keys.js (v5.0) — Layer 1A: Secp256k1, BIP-340 Schnorr, Bech32m, URIs, QR SVG & BIP-86 AES-GCM Vault
 
 (function () {
     "use strict";
@@ -186,9 +182,7 @@
         const v = BigInt(valBig);
         if (v < 0n || v > 0xFFFFFFFFFFFFFFFFn) throw new Error("64-bit integer value out of range.");
         const out = new Uint8Array(8);
-        const dv = new DataView(out.buffer);
-        dv.setUint32(0, Number((v >> 32n) & 0xFFFFFFFFn) >>> 0, false);
-        dv.setUint32(4, Number(v & 0xFFFFFFFFn) >>> 0, false);
+        new DataView(out.buffer).setBigUint64(0, v, false);
         return out;
     }
 
@@ -518,7 +512,7 @@
         return sig64;
     }
 
-    // --- 4. BECH32M P2TR ADDRESSES, URL/SSRF GUARD & NAH: PAYMENT URIS ---
+    // --- 4. BECH32M P2TR ADDRESSES, SINGLE-PASS SSRF GUARD & NAH: PAYMENT URIS ---
     function bech32Polymod(values) {
         const GEN = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3];
         let chk = 1;
@@ -716,77 +710,58 @@
         return missing >= 1 ? [...left, ...new Array(missing).fill(0), ...right] : null;
     }
 
-    function extractIpv4FromMappedIpv6(words) {
-        if (
-            Array.isArray(words) && words.length === 8 &&
-            words[0] === 0 && words[1] === 0 && words[2] === 0 &&
-            words[3] === 0 && words[4] === 0 && words[5] === 0xffff
-        ) {
-            return [(words[6] >> 8) & 0xff, words[6] & 0xff, (words[7] >> 8) & 0xff, words[7] & 0xff];
-        }
-        return null;
-    }
-
-    function isRestrictedIpv4Octets(v4, allowLoopback = false) {
+    function classifyIpv4Octets(v4) {
         const [a, b, c] = v4;
-        if (a === 127) return !allowLoopback;
-        if (a === 0 || a === 10 || a >= 224) return true;
-        if (a === 100 && b >= 64 && b <= 127) return true;
-        if (a === 169 && b === 254) return true;
-        if (a === 172 && b >= 16 && b <= 31) return true;
-        if (a === 192 && b === 0 && (c === 0 || c === 2)) return true;
-        if (a === 192 && b === 88 && c === 99) return true;
-        if (a === 192 && b === 168) return true;
-        if (a === 198 && (b === 18 || b === 19)) return true;
-        if (a === 198 && b === 51 && c === 100) return true;
-        if (a === 203 && b === 0 && c === 113) return true;
-        return false;
+        if (a === 127) return "loopback";
+        if (
+            a === 0 || a === 10 || a >= 224 ||
+            (a === 100 && b >= 64 && b <= 127) ||
+            (a === 169 && b === 254) ||
+            (a === 172 && b >= 16 && b <= 31) ||
+            (a === 192 && ((b === 0 && (c === 0 || c === 2)) || (b === 88 && c === 99) || b === 168)) ||
+            (a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100))) ||
+            (a === 203 && b === 0 && c === 113)
+        ) {
+            return "restricted";
+        }
+        return "public";
     }
 
-    function isRestrictedIpv6Words(v6, allowLoopback = false) {
-        const isZeroPrefix6 = v6[0] === 0 && v6[1] === 0 && v6[2] === 0 && v6[3] === 0 && v6[4] === 0;
-        if (isZeroPrefix6 && v6[5] === 0 && v6[6] === 0 && v6[7] === 1) return !allowLoopback;
-        const mapped4 = extractIpv4FromMappedIpv6(v6);
-        if (mapped4) return isRestrictedIpv4Octets(mapped4, allowLoopback);
-        if ((v6[0] & 0xe000) !== 0x2000) return true;
-        if (v6[0] === 0x2001) {
-            if (v6[1] === 0x0000 || v6[1] === 0x0db8) return true;
-            if (v6[1] === 0x0002 && v6[2] === 0x0000) return true;
-            if ((v6[1] & 0xfff0) === 0x0010) return true;
+    function classifyHostIp(rawHost) {
+        const h = String(rawHost ?? "").trim().replace(/^\[|\]$/g, "").toLowerCase();
+        if (!h) return "empty";
+        if (h === "localhost" || h.endsWith(".localhost")) return "loopback";
+        const v4 = parseIpv4Octets(h);
+        if (v4) return classifyIpv4Octets(v4);
+        if (!h.includes(":")) return "domain";
+
+        const v6 = parseIpv6Words(h);
+        if (!v6) return "restricted";
+        const zero5 = v6[0] === 0 && v6[1] === 0 && v6[2] === 0 && v6[3] === 0 && v6[4] === 0;
+        if (zero5 && v6[5] === 0 && v6[6] === 0 && v6[7] === 1) return "loopback";
+        if (zero5 && v6[5] === 0xffff) {
+            return classifyIpv4Octets([(v6[6] >> 8) & 0xff, v6[6] & 0xff, (v6[7] >> 8) & 0xff, v6[7] & 0xff]);
         }
-        if (v6[0] === 0x2002) return true;
-        if (v6[0] === 0x3fff && (v6[1] & 0xf000) === 0x0000) return true;
-        return false;
+        if ((v6[0] & 0xe000) !== 0x2000 || v6[0] === 0x2002 || (v6[0] === 0x3fff && (v6[1] & 0xf000) === 0)) {
+            return "restricted";
+        }
+        if (v6[0] === 0x2001 && (
+            v6[1] === 0x0000 || v6[1] === 0x0db8 ||
+            (v6[1] === 0x0002 && v6[2] === 0x0000) ||
+            (v6[1] & 0xfff0) === 0x0010
+        )) {
+            return "restricted";
+        }
+        return "public";
     }
 
     function isLoopbackHost(rawHost) {
-        const h = String(rawHost ?? "").trim().replace(/^\[|\]$/g, "").toLowerCase();
-        if (!h) return false;
-        if (h === "localhost" || h.endsWith(".localhost")) return true;
-        const v4 = parseIpv4Octets(h);
-        if (v4) return v4[0] === 127;
-        const v6 = parseIpv6Words(h);
-        if (v6) {
-            if (v6[0] === 0 && v6[1] === 0 && v6[2] === 0 && v6[3] === 0 && v6[4] === 0 && v6[5] === 0 && v6[6] === 0 && v6[7] === 1) {
-                return true;
-            }
-            const mapped4 = extractIpv4FromMappedIpv6(v6);
-            return Boolean(mapped4 && mapped4[0] === 127);
-        }
-        return false;
+        return classifyHostIp(rawHost) === "loopback";
     }
 
     function isRestrictedNonPublicHost(rawHost, allowLoopback = false) {
-        const h = String(rawHost ?? "").trim().replace(/^\[|\]$/g, "").toLowerCase();
-        if (!h) return true;
-        if (isLoopbackHost(h)) return !allowLoopback;
-        const v4 = parseIpv4Octets(h);
-        if (v4) return isRestrictedIpv4Octets(v4, allowLoopback);
-        if (h.includes(":")) {
-            const v6 = parseIpv6Words(h);
-            return v6 ? isRestrictedIpv6Words(v6, allowLoopback) : true;
-        }
-        return false;
+        const kind = classifyHostIp(rawHost);
+        return kind === "empty" || kind === "restricted" || (kind === "loopback" && !allowLoopback);
     }
 
     function normalizeStationUrl(rawUrl, allowLoopbackHttp = false) {
@@ -922,8 +897,7 @@
         if (mdMatch && mdMatch[1]) {
             s = mdMatch[1].trim();
         } else if (!/^(?:https?:\/\/|#?(?:nah|bitcoin)(?::|%3a)|bc1|tb1|bcrt1|[13][a-km-zA-HJ-NP-Z1-9]{24,35})/i.test(s) || /\s/.test(s)) {
-            const bechSet = extractEmbeddedBech32Set(s);
-            if (bechSet.size === 1) {
+            if (extractEmbeddedBech32Set(s).size === 1) {
                 const tokens = (s.match(EMBEDDED_NAH_TOKEN_RE) || [])
                     .map((t) => t.replace(/[.,;:]+$/, ""))
                     .filter(Boolean);
@@ -1088,7 +1062,259 @@
         return { isUri: false, decoded: null, address: candLow, rawAddress: candLow };
     }
 
-    // --- 5. TIMEOUT TRANSPORT, VERIFIED BIP-39 WORDLIST & BIP-86 AES-GCM VAULT ---
+    // --- 5. ISO/IEC 18004 QR CODE SVG GENERATOR (VERSIONS 1-20 LEVEL-L) ---
+    const GF_EXP = new Uint8Array(512);
+    const GF_LOG = new Uint8Array(256);
+    (() => {
+        let x = 1;
+        for (let i = 0; i < 255; i++) {
+            GF_EXP[i] = x;
+            GF_LOG[x] = i;
+            x <<= 1;
+            if (x & 0x100) x ^= 0x11d;
+        }
+        for (let i = 255; i < 512; i++) GF_EXP[i] = GF_EXP[i - 255];
+    })();
+
+    const gfMul = (a, b) => ((a === 0 || b === 0) ? 0 : GF_EXP[GF_LOG[a] + GF_LOG[b]]);
+
+    function rsComputeEc(data, ecLen) {
+        let poly = [1];
+        for (let i = 0; i < ecLen; i++) {
+            const next = new Array(poly.length + 1).fill(0);
+            const factor = GF_EXP[i];
+            for (let j = 0; j < poly.length; j++) {
+                next[j] ^= poly[j];
+                next[j + 1] ^= gfMul(poly[j], factor);
+            }
+            poly = next;
+        }
+        const ecc = new Array(ecLen).fill(0);
+        for (let i = 0; i < data.length; i++) {
+            const factor = data[i] ^ ecc[0];
+            ecc.shift();
+            ecc.push(0);
+            for (let j = 0; j < ecLen; j++) ecc[j] ^= gfMul(poly[j + 1], factor);
+        }
+        return ecc;
+    }
+
+    const QR_LEVEL_L_SPECS = [
+        null,
+        [19, 7, 1, 19, 0, 0], [34, 10, 1, 34, 0, 0], [55, 15, 1, 55, 0, 0], [80, 20, 1, 80, 0, 0], [108, 26, 1, 108, 0, 0],
+        [136, 18, 2, 68, 0, 0], [156, 20, 2, 78, 0, 0], [194, 24, 2, 97, 0, 0], [232, 30, 2, 116, 0, 0], [274, 18, 2, 68, 2, 69],
+        [324, 20, 4, 81, 0, 0], [370, 24, 2, 92, 2, 93], [428, 26, 4, 107, 0, 0], [461, 30, 3, 115, 1, 116], [523, 22, 5, 87, 1, 88],
+        [589, 24, 5, 98, 1, 99], [647, 28, 1, 107, 5, 108], [721, 30, 5, 120, 1, 121], [795, 28, 3, 113, 4, 114], [861, 28, 3, 107, 5, 108]
+    ];
+
+    const QR_ALIGN_CENTERS = [
+        [], [], [6, 18], [6, 22], [6, 26], [6, 30], [6, 34],
+        [6, 22, 38], [6, 24, 42], [6, 26, 46], [6, 28, 50], [6, 30, 54], [6, 32, 58], [6, 34, 62],
+        [6, 26, 46, 66], [6, 26, 48, 70], [6, 26, 50, 74], [6, 30, 54, 78], [6, 30, 56, 82], [6, 30, 58, 86], [6, 34, 62, 90]
+    ];
+
+    function buildQrMatrix(text) {
+        const bytes = utf8Bytes(String(text ?? ""));
+        let ver = 1;
+        while (ver <= 20 && Math.floor((QR_LEVEL_L_SPECS[ver][0] * 8 - (4 + (ver <= 9 ? 8 : 16))) / 8) < bytes.length) ver++;
+        if (ver > 20) throw new Error("Payment link is too long for a QR code.");
+
+        const [totalDataCodewords, ecPerBlock, g1Blocks, g1DataCw, g2Blocks, g2DataCw] = QR_LEVEL_L_SPECS[ver];
+        const size = ver * 4 + 17;
+
+        const bits = [];
+        const pushBits = (val, len) => { for (let i = len - 1; i >= 0; i--) bits.push((val >>> i) & 1); };
+        pushBits(0b0100, 4);
+        pushBits(bytes.length, ver <= 9 ? 8 : 16);
+        for (const b of bytes) pushBits(b, 8);
+        pushBits(0, Math.min(4, totalDataCodewords * 8 - bits.length));
+        while (bits.length % 8 !== 0) bits.push(0);
+
+        const dataCw = [];
+        for (let i = 0; i < bits.length; i += 8) {
+            let v = 0;
+            for (let j = 0; j < 8; j++) v = (v << 1) | bits[i + j];
+            dataCw.push(v);
+        }
+        const padBytes = [0xec, 0x11];
+        let pIdx = 0;
+        while (dataCw.length < totalDataCodewords) dataCw.push(padBytes[pIdx++ & 1]);
+
+        const dataBlocks = [];
+        const ecBlocks = [];
+        let off = 0;
+        for (const [cnt, cwLen] of [[g1Blocks, g1DataCw], [g2Blocks, g2DataCw]]) {
+            for (let b = 0; b < cnt; b++) {
+                const blk = dataCw.slice(off, off + cwLen);
+                off += cwLen;
+                dataBlocks.push(blk);
+                ecBlocks.push(rsComputeEc(blk, ecPerBlock));
+            }
+        }
+
+        const interleaved = [];
+        const maxDataLen = Math.max(...dataBlocks.map((b) => b.length));
+        for (let i = 0; i < maxDataLen; i++) for (const blk of dataBlocks) if (i < blk.length) interleaved.push(blk[i]);
+        for (let i = 0; i < ecPerBlock; i++) for (const eb of ecBlocks) interleaved.push(eb[i]);
+
+        const grid = Array.from({ length: size }, () => new Int8Array(size));
+        const reserved = Array.from({ length: size }, () => new Uint8Array(size));
+
+        const placeFinder = (r, c) => {
+            for (let dr = -1; dr <= 7; dr++) {
+                for (let dc = -1; dc <= 7; dc++) {
+                    const rr = r + dr;
+                    const cc = c + dc;
+                    if (rr < 0 || rr >= size || cc < 0 || cc >= size) continue;
+                    const dark = (dr >= 0 && dr <= 6 && (dc === 0 || dc === 6)) ||
+                        (dc >= 0 && dc <= 6 && (dr === 0 || dr === 6)) ||
+                        (dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4);
+                    grid[rr][cc] = dark ? 1 : 0;
+                    reserved[rr][cc] = 1;
+                }
+            }
+        };
+        placeFinder(0, 0);
+        placeFinder(0, size - 7);
+        placeFinder(size - 7, 0);
+
+        for (let i = 8; i < size - 8; i++) {
+            const val = (i % 2 === 0) ? 1 : 0;
+            if (!reserved[6][i]) { grid[6][i] = val; reserved[6][i] = 1; }
+            if (!reserved[i][6]) { grid[i][6] = val; reserved[i][6] = 1; }
+        }
+        grid[size - 8][8] = 1;
+        reserved[size - 8][8] = 1;
+
+        for (const r of (QR_ALIGN_CENTERS[ver] || [])) {
+            for (const c of (QR_ALIGN_CENTERS[ver] || [])) {
+                if (reserved[r][c]) continue;
+                for (let dr = -2; dr <= 2; dr++) {
+                    for (let dc = -2; dc <= 2; dc++) {
+                        grid[r + dr][c + dc] = (Math.max(Math.abs(dr), Math.abs(dc)) === 2 || (dr === 0 && dc === 0)) ? 1 : 0;
+                        reserved[r + dr][c + dc] = 1;
+                    }
+                }
+            }
+        }
+
+        for (let i = 0; i < 9; i++) { reserved[8][i] = 1; reserved[i][8] = 1; }
+        for (let i = 0; i < 8; i++) { reserved[8][size - 1 - i] = 1; reserved[size - 1 - i][8] = 1; }
+
+        if (ver >= 7) {
+            let vRem = ver << 12;
+            for (let i = 17; i >= 12; i--) if ((vRem >> i) & 1) vRem ^= 0x1f25 << (i - 12);
+            const verBits = (ver << 12) | vRem;
+            for (let i = 0; i < 18; i++) {
+                const b = (verBits >> i) & 1;
+                const r = Math.floor(i / 3);
+                const c = (size - 11) + (i % 3);
+                grid[r][c] = b; reserved[r][c] = 1;
+                grid[c][r] = b; reserved[c][r] = 1;
+            }
+        }
+
+        let bitIdx = 0;
+        const totalBits = interleaved.length * 8;
+        let dir = -1;
+        for (let col = size - 1; col > 0; col -= 2) {
+            if (col === 6) col = 5;
+            for (let i = 0; i < size; i++) {
+                const r = dir === -1 ? (size - 1 - i) : i;
+                for (let dc = 0; dc < 2; dc++) {
+                    const c = col - dc;
+                    if (reserved[r][c]) continue;
+                    grid[r][c] = bitIdx < totalBits ? ((interleaved[bitIdx >> 3] >>> (7 - (bitIdx & 7))) & 1) : 0;
+                    bitIdx++;
+                }
+            }
+            dir = -dir;
+        }
+
+        const maskCond = (mask, r, c) => (
+            mask === 0 ? ((r + c) % 2 === 0)
+                : mask === 1 ? (r % 2 === 0)
+                : mask === 2 ? (c % 3 === 0)
+                : mask === 3 ? ((r + c) % 3 === 0)
+                : mask === 4 ? ((Math.floor(r / 2) + Math.floor(c / 3)) % 2 === 0)
+                : mask === 5 ? (((r * c) % 2) + ((r * c) % 3) === 0)
+                : mask === 6 ? ((((r * c) % 2) + ((r * c) % 3)) % 2 === 0)
+                : ((((r + c) % 2) + ((r * c) % 3)) % 2 === 0)
+        );
+
+        let bestMask = 0;
+        let bestPenalty = Infinity;
+        for (let mask = 0; mask < 8; mask++) {
+            let penalty = 0;
+            const valAt = (r, c) => (reserved[r][c] ? grid[r][c] : (maskCond(mask, r, c) ? (grid[r][c] ^ 1) : grid[r][c]));
+            for (let r = 0; r < size; r++) {
+                let run = 1;
+                for (let c = 1; c < size; c++) {
+                    if (valAt(r, c) === valAt(r, c - 1)) run++;
+                    else { if (run >= 5) penalty += run - 2; run = 1; }
+                }
+                if (run >= 5) penalty += run - 2;
+            }
+            for (let c = 0; c < size; c++) {
+                let run = 1;
+                for (let r = 1; r < size; r++) {
+                    if (valAt(r, c) === valAt(r - 1, c)) run++;
+                    else { if (run >= 5) penalty += run - 2; run = 1; }
+                }
+                if (run >= 5) penalty += run - 2;
+            }
+            if (penalty < bestPenalty) { bestPenalty = penalty; bestMask = mask; }
+        }
+
+        const finalGrid = Array.from({ length: size }, (_, r) => {
+            const row = new Uint8Array(size);
+            for (let c = 0; c < size; c++) row[c] = reserved[r][c] ? grid[r][c] : (maskCond(bestMask, r, c) ? (grid[r][c] ^ 1) : grid[r][c]);
+            return row;
+        });
+
+        const fmtData = (0b01 << 3) | bestMask;
+        let rem = fmtData << 10;
+        for (let i = 14; i >= 10; i--) if ((rem >> i) & 1) rem ^= 0x537 << (i - 10);
+        const fmtBits = ((fmtData << 10) | rem) ^ 0x5412;
+        const bit = (k) => (fmtBits >> k) & 1;
+
+        for (let i = 0; i <= 5; i++) finalGrid[8][i] = bit(14 - i);
+        finalGrid[8][7] = bit(8);
+        finalGrid[8][8] = bit(7);
+        finalGrid[7][8] = bit(6);
+        for (let i = 0; i <= 5; i++) finalGrid[i][8] = bit(i);
+        for (let i = 0; i < 8; i++) finalGrid[8][size - 1 - i] = bit(i);
+        for (let i = 0; i < 7; i++) finalGrid[size - 1 - i][8] = bit(14 - i);
+        return finalGrid;
+    }
+
+    function buildQrSvgHtml(text) {
+        const grid = buildQrMatrix(text);
+        const n = grid.length;
+        const quiet = 4;
+        const total = n + quiet * 2;
+        const rects = [];
+        for (let r = 0; r < n; r++) {
+            for (let c = 0; c < n; c++) {
+                if (grid[r][c]) rects.push(`<rect x="${c + quiet}" y="${r + quiet}" width="1" height="1"/>`);
+            }
+        }
+        return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${total} ${total}" shape-rendering="crispEdges" role="img" aria-label="Payment QR code"><rect width="${total}" height="${total}" fill="#ffffff"/><g fill="#000000">${rects.join("")}</g></svg>`;
+    }
+
+    function runQrSelfTest() {
+        const v7Uri = encodeNahPaymentUri({
+            recipientAddress: "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr",
+            stationUrl: "https://station.nahkahmotors.com",
+            memo: "SN (v5.0)"
+        });
+        if (buildQrMatrix(`https://pay.nahkahmotors.com/#${v7Uri}`).length < 45) {
+            throw new Error("QR Version 7+ matrix self-test failed.");
+        }
+        return true;
+    }
+
+    // --- 6. TIMEOUT TRANSPORT, VERIFIED BIP-39 WORDLIST & BIP-86 AES-GCM VAULT ---
     async function requestRawWithTimeout(url, opts = {}, timeoutMs = 10000) {
         const ctrl = new AbortController();
         const timer = setTimeout(() => ctrl.abort(), Math.max(1500, Number(timeoutMs) || 10000));
@@ -1635,6 +1861,7 @@
     async function runKeysSelfTest() {
         assertCipherApiReady();
         await ensureNumsColdAddress();
+        runQrSelfTest();
 
         if (formatNahInt(1n) !== "1 nah" || formatNahInt(2n) !== "2 nahs" || formatSatsInt(1n) !== "1 sat" || formatSatsInt(2n) !== "2 sats") {
             throw new Error("Unit formatter self-test failed.");
@@ -1663,14 +1890,14 @@
             const safeUri = encodeNahPaymentUri({
                 recipientAddress: account.address,
                 stationUrl: "https://station.nahkahmotors.com",
-                memo: "SN (v4.9)"
+                memo: "SN (v5.0)"
             });
             const decProse = decodeNahPaymentUri(
                 `Zap me on Stacker News: [⚡ Zap [100k] nahs](https://pay.nahkahmotors.com/#${safeUri}).`,
                 "https://station.nahkahmotors.com",
                 true
             );
-            if (safeUri.includes("(") || safeUri.includes(")") || decProse.memo !== "SN (v4.9)" || decProse.station_url !== "https://station.nahkahmotors.com") {
+            if (safeUri.includes("(") || safeUri.includes(")") || decProse.memo !== "SN (v5.0)" || decProse.station_url !== "https://station.nahkahmotors.com") {
                 throw new Error("Embedded Markdown URI codec self-test failed.");
             }
             let multiRejected = false;
@@ -1683,7 +1910,7 @@
                 throw new Error("Multi-address ambiguity guard self-test failed.");
             }
 
-            const testDigest = await sha256(utf8Bytes("nah_pay_v49_selftest"));
+            const testDigest = await sha256(utf8Bytes("nah_pay_v50_selftest"));
             const sig64 = await signSchnorrBip340(testDigest, tweakedPriv32);
             if (!(await verifySchnorrHex(bytesToHex(sig64), testDigest, account.outputPubkeyHex))) {
                 throw new Error("BIP-340 Schnorr signature self-test failed.");
@@ -1694,7 +1921,7 @@
         }
     }
 
-    const baseKeysApi = {
+    window.NahPayKeys = Object.freeze({
         MAX_NAH_SUPPLY, MAX_SATS_SUPPLY, MIN_RELAY_FEERATE_SAT_VB, MAX_FEERATE_SAT_VB,
         MAX_DEPOSIT_PACKETS_PER_TX, MAX_USER_SAT_INPUTS_PER_WITHDRAW, HTTP_CEREMONY_TIMEOUT_MS,
         putBoundedLru, escapeHtml, utf8Bytes, truncateUtf8Str, isHexStr,
@@ -1703,20 +1930,19 @@
         isValidP2trAddress, getForbiddenRecipientReason, explainInvalidRecipientAddress,
         normalizeStationUrl, normalizeOptionalStationUrl, coerceStationInputUrl, isLoopbackStationUrl, inspectStationUrlBinding,
         encodeNahPaymentUri, encodeNahWebQrUrl, unwrapNahPaymentInput, decodeNahPaymentUri, tryParseNahInput,
-        requestRawWithTimeout,
+        buildQrSvgHtml, runQrSelfTest, requestRawWithTimeout,
         ensureWordlistReady, isWordlistReady, matchBip39WordsByPrefix, getValidNextBip39Letters,
         validateMnemonic, evaluatePasswordStrength, hasStoredVault, isSessionUnlocked, refreshSessionTimeout,
         lockSessionRamKey, wipeStoredVaultAndSession, importAndEncryptTaprootWallet, unlockStoredTaprootWallet,
         buildSignedStationAuth
-    };
+    });
 
-    // Consumed and deleted immediately by nah-pay-core.js (Layer 1B) on load
+    // Ephemeral Layer-1 internal handoff consumed and deleted immediately by nah-pay-core.js
     window.__NahPayL1 = Object.freeze({
-        baseKeysApi,
         PROTOCOL_TAG_V, NAH_RUNE_BLOCK, NAH_RUNE_TX,
         INTERNAL_CARRIER_SATS, EXTERNAL_CARRIER_SATS, MIN_BTC_CHANGE_SATS,
         MIN_USER_SAT_UTXO, MAX_SAFE_MINER_FEE_SATS, MAX_DEPOSIT_MINER_FEE_SATS,
-        MIN_TIMECHAIN_CONFIRMATIONS, MAX_EXPLORER_TIP_DELTA_BLOCKS,
+        MAX_EXPLORER_TIP_DELTA_BLOCKS,
         POR_LEAF_HASH_TAG, POR_NODE_HASH_TAG, POR_ROOT_DOMAIN_TAG,
         VAULT_BIND_DOMAIN_TAG, PAYMENT_RECEIPT_DOMAIN_TAG,
         readTimedCache, writeTimedCache, isEvenHexStr, cleanHex64,
@@ -1728,6 +1954,4 @@
         fetchJsonWithTimeout, fetchTextWithTimeout,
         signTaprootDigestsWithSession, runKeysSelfTest
     });
-
-    window.NahPayKeys = Object.freeze({ ...baseKeysApi });
 })();
