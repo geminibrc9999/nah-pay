@@ -1,4 +1,4 @@
-/* nah-pay.css (v5.3) — 5-Color 3D Alien Banking Console (Pure Apple White, Ultra Black, Gold-Orange Armor, Diamond-Blue Shade, Wet Zerg-Purple Hint) */
+/* nah-pay.css (v5.4) — 5-Color 3D Alien Banking Console (Flat GTA Title, Boxed Section Titles & Clean Unboxed Prose) */
 
 :root {
     --white: #ffffff;
@@ -15,7 +15,7 @@
     --font-ui: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
 
-    /* Pure-palette 3D elevation stacks (100% compatible across counter iPads & all browsers) */
+    /* Pure-palette 3D elevation stacks (compatible across counter iPads & modern browsers) */
     --slab-3d-blue:
         inset 0 1.5px 0 var(--white),
         0 3.5px 0 rgba(0, 136, 255, 0.24),
@@ -81,7 +81,6 @@ body {
 }
 .fw-600 { font-weight: 600; }
 .fw-700 { font-weight: 700; }
-.fw-800 { font-weight: 700; }
 .fs-xs { font-size: 11.5px; }
 .fs-sm { font-size: 12.5px; }
 .fs-md { font-size: 13.5px; }
@@ -102,27 +101,19 @@ body {
 .txt-purple { color: var(--purple); }
 .txt-gold-raw { color: var(--gold); }
 
+/* Clean unboxed emphasis text (no mid-sentence highlight boxes) */
 .txt-gold {
     color: var(--black);
-    background: rgba(255, 149, 0, 0.16);
-    border-bottom: 2px solid var(--gold);
-    border-radius: 4px;
-    padding: 0 4px;
+    font-weight: 700;
 }
 
 :is(.card-dark, .holo-core, .pocket-hero-box, .tier-box.cold-tier, .pos-banner-mempool) .txt-gold {
     color: var(--gold);
-    background: transparent;
-    border-bottom: none;
-    padding: 0;
 }
 
 :is(.card-dark, .holo-core, .pocket-hero-box, .tier-box.cold-tier) .txt-purple {
-    color: var(--white);
-    background: rgba(109, 40, 217, 0.55);
-    border: 1px solid rgba(255, 255, 255, 0.28);
-    border-radius: 5px;
-    padding: 0 5px;
+    color: var(--gold);
+    font-weight: 700;
 }
 
 .flex-between {
@@ -257,34 +248,26 @@ body {
         0 6px 14px -3px rgba(0, 0, 0, 0.20);
 }
 
-/* 3D BLACK-AND-WHITE GTA SAN ANDREAS TITLE */
+/* FLAT 2D GTA SAN ANDREAS DISPLAY TYPOGRAPHY (WHITE FILL + CRISP BLACK STROKE, NO 3D) */
 .title {
     font-family: var(--font-gta);
-    font-size: 49px;
+    font-size: 48px;
     font-weight: 400;
     text-transform: uppercase;
-    letter-spacing: 2.6px;
+    letter-spacing: 1.8px;
     color: var(--white);
-    -webkit-text-stroke: 3.5px var(--black);
+    -webkit-text-stroke: 3px var(--black);
     paint-order: stroke fill;
-    text-shadow:
-        1px 1px 0 var(--black),
-        2px 2px 0 var(--black),
-        3px 3px 0 var(--black),
-        4px 4px 0 var(--black),
-        5px 5px 0 var(--black),
-        6px 6px 0 var(--black),
-        7px 7px 0 var(--black),
-        8px 12px 18px rgba(0, 0, 0, 0.22);
-    margin: 0 0 10px 0;
+    text-shadow: none;
+    margin: 0 0 8px 0;
     line-height: 1.04;
 }
 
 .diamond {
     display: inline-block;
-    margin-left: 7px;
+    margin-left: 6px;
     -webkit-text-stroke: 0;
-    text-shadow: 0 5px 14px rgba(0, 136, 255, 0.40);
+    text-shadow: none;
     font-style: normal;
     vertical-align: baseline;
 }
@@ -300,23 +283,14 @@ body {
     text-wrap: balance;
 }
 
-.slogan-cyan,
+.slogan-cyan {
+    color: var(--blue);
+    font-weight: 700;
+}
+
 .slogan-gold {
-    display: inline-block;
     color: var(--black);
     font-weight: 700;
-    padding: 0 6px;
-    border-radius: 5px;
-}
-
-.slogan-cyan {
-    background: rgba(0, 136, 255, 0.10);
-    border-bottom: 2px solid var(--blue);
-}
-
-.slogan-gold {
-    background: rgba(255, 149, 0, 0.15);
-    border-bottom: 2px solid var(--gold);
 }
 
 /* --- RECESSED BIO-CORE SWITCH DOCK & SMOOTH 3D SCULPTED BUTTONS --- */
@@ -344,7 +318,6 @@ body {
         0 14px 28px -8px rgba(0, 0, 0, 0.24);
 }
 
-/* Self-toned 3D sculpted hardware buttons (pure 5-color compositing, 0% color-mix fragility) */
 :is(.tab-btn, .btn-primary, .btn-orange, .btn-dark, .btn-green, .btn-coral, .btn-cream, .btn-zap) {
     --btn-base: var(--blue);
     --btn-wall-tint: rgba(0, 0, 0, 0.44);
@@ -593,7 +566,7 @@ body {
     margin-bottom: 0;
 }
 
-/* Obsidian Bio-Reactor Cores (Smooth Black Glass + Subtle Wet Dark Zerg-Purple Meniscus) */
+/* Obsidian Bio-Reactor Cores */
 :is(.card-dark, .holo-core, .pocket-hero-box, .tier-box.cold-tier, .og-showcase-banner) {
     position: relative;
     overflow: hidden;
@@ -629,6 +602,56 @@ body {
 @keyframes holoSweep {
     0%, 28% { transform: translateX(-95%) rotate(24deg); }
     70%, 100% { transform: translateX(360%) rotate(24deg); }
+}
+
+/* --- BOXED TITLES (TITLES IN CRISP BOXES, PROSE CLEAN & UNBOXED) --- */
+.box-title {
+    display: inline-block;
+    font-family: var(--font-mono);
+    font-feature-settings: "tnum" 1, "zero" 1;
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 0.35px;
+    line-height: 1.35;
+    color: var(--white);
+    background-color: var(--black);
+    border: 1.5px solid var(--gold);
+    border-radius: 9px;
+    padding: 4.5px 11px;
+    box-shadow: 0 2px 0 rgba(0, 0, 0, 0.18);
+}
+
+.box-title.code-wrap {
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.feature-tile-title,
+.compare-dim-title {
+    display: inline-block;
+    font-family: var(--font-ui);
+    font-weight: 700;
+    color: var(--white);
+    background-color: var(--black);
+    border: 1.5px solid rgba(0, 136, 255, 0.58);
+    border-radius: 9px;
+    padding: 4px 10.5px;
+    line-height: 1.3;
+    box-shadow: 0 2px 0 rgba(0, 136, 255, 0.18);
+}
+
+.feature-tile-title {
+    font-size: 12.5px;
+    margin-bottom: 7px;
+}
+
+.compare-dim-title {
+    font-size: 13px;
+    margin-bottom: 10px;
+}
+
+.compare-block.miner-highlight .compare-dim-title {
+    border-color: var(--gold);
 }
 
 /* --- HERO, CUSTODY SPLIT & HIGHLIGHTS --- */
@@ -711,19 +734,11 @@ body {
     padding: 13.5px 12.5px;
 }
 
-.feature-tile-title {
-    font-size: 13.5px;
-    font-weight: 700;
-    color: var(--black);
-    margin-bottom: 4px;
-    line-height: 1.24;
-}
-
 .feature-tile-text {
     font-size: 12.5px;
     font-weight: 400;
     color: var(--black);
-    line-height: 1.5;
+    line-height: 1.54;
     margin: 0;
 }
 
@@ -891,13 +906,6 @@ body {
     box-shadow: var(--slab-3d-gold);
 }
 
-.compare-dim-title {
-    font-size: 14px;
-    font-weight: 700;
-    color: var(--black);
-    margin-bottom: 8px;
-}
-
 .compare-grid-4 {
     display: grid;
     grid-template-columns: 1fr 1fr;
@@ -993,7 +1001,7 @@ body {
     align-items: center;
     flex-wrap: wrap;
     gap: 6px;
-    margin-bottom: 4px;
+    margin-bottom: 7px;
 }
 
 .env-val-badges {
@@ -1015,14 +1023,14 @@ body {
 }
 
 .env-spec-desc {
-    font-size: 13px;
+    font-size: 13.5px;
     font-weight: 400;
     color: var(--black);
-    line-height: 1.54;
+    line-height: 1.58;
     margin: 0;
 }
 
-/* --- ULTRA-BLACK IBM PLEX TYPOGRAPHY & CODE CHIPS --- */
+/* --- ULTRA-BLACK IBM PLEX TYPOGRAPHY (CLEAN UNBOXED PROSE) --- */
 .section-heading {
     font-size: 17.5px;
     font-weight: 700;
@@ -1061,21 +1069,19 @@ body {
     font-weight: 700;
 }
 
+/* Seamless inline terms/numbers: zero small boxes inside sentences */
 .inline-code {
-    font-family: var(--font-mono);
-    font-feature-settings: "tnum" 1, "zero" 1;
-    font-size: 11.5px;
+    font-family: inherit;
+    font-size: inherit;
     font-weight: 600;
-    background: rgba(0, 136, 255, 0.07);
-    color: var(--black);
-    border: 1px solid rgba(0, 136, 255, 0.36);
-    border-radius: 5px;
-    padding: 1px 5.5px;
-    white-space: nowrap;
+    color: inherit;
+    background: transparent;
+    border: none;
+    padding: 0;
+    white-space: normal;
 }
 
 .inline-code.code-wrap {
-    white-space: normal;
     overflow-wrap: anywhere;
 }
 
@@ -1083,28 +1089,24 @@ body {
     color: var(--dark-body);
 }
 
-:is(.card-dark, .holo-core, .tier-box.cold-tier) .prose strong {
-    color: var(--white);
-}
-
+:is(.card-dark, .holo-core, .tier-box.cold-tier) .prose strong,
 :is(.card-dark, .holo-core, .tier-box.cold-tier) .inline-code {
-    background: rgba(0, 136, 255, 0.18);
     color: var(--white);
-    border-color: rgba(0, 136, 255, 0.55);
 }
 
+/* Continuous bc1p checksum highlight (first 6 & last 6 chars highlighted without splitting boxes) */
 .addr-edge {
-    color: var(--black);
-    background: rgba(255, 149, 0, 0.24);
-    border-bottom: 2px solid var(--gold);
-    padding: 0 3px;
-    border-radius: 4px;
+    color: var(--blue);
     font-weight: 700;
+    text-decoration: underline;
+    text-decoration-color: var(--gold);
+    text-decoration-thickness: 2px;
+    text-underline-offset: 3px;
 }
 
 :is(.card-dark, .holo-core, .pocket-hero-box) .addr-edge {
-    color: var(--black);
-    background: var(--gold);
+    color: var(--gold);
+    text-decoration-color: var(--blue);
 }
 
 .uri-banner,
@@ -1998,6 +2000,12 @@ body {
         0 10px 22px -6px rgba(0, 136, 255, 0.30);
 }
 
+.pos-tap-item + .pos-tap-item {
+    border-top: 1px solid rgba(255, 255, 255, 0.28);
+    margin-top: 9px;
+    padding-top: 9px;
+}
+
 .pos-banner-mempool {
     background-color: var(--black);
     background-image:
@@ -2105,7 +2113,7 @@ body {
     }
     .title {
         font-size: 38px;
-        -webkit-text-stroke: 3px var(--black);
+        -webkit-text-stroke: 2.5px var(--black);
     }
     .slogan {
         font-size: 12.5px;
@@ -2214,6 +2222,7 @@ body {
         background-image: none !important;
         text-shadow: none !important;
         border: none !important;
+        -webkit-text-stroke: 0 !important;
     }
 
     .qr-frame {
