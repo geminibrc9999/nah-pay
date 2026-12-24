@@ -1,9 +1,9 @@
-// nah-pay-drawers.js (v5.2) — Layer 3A: Pocket Drawers A–E, GET Quote Runner & Submission Engine
+// nah-pay-drawers.js (v5.3) — Layer 3A: Pocket Drawers A–E, GET Quote Runner & Submission Engine
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "5.2";
+    const BUILD_ID = "5.3";
     const K = window.NahPayKeys;
     const P = window.NahPayPocket;
     if (!K || typeof K.runSelfTest !== "function" || typeof K.assertBuildVersion !== "function" || !P) {
@@ -21,6 +21,7 @@
     // --- 1. SHARED DRAWER SHELL, GET QUOTE RUNNER, AMOUNT CHIPS & SUBMISSION ENGINE ---
     let activeDrawerMode = "";       // "scan" | "send" | "recv" | "deposit" | "withdraw"
     let activeDrawerSyncFn = null;
+    let activeDrawerHasRetryFn = null;
     let recvQrFormat = "web";        // "web" | "raw"
     let activeMediaStream = null;
     let scanLoopTimer = null;
@@ -31,6 +32,12 @@
     let withdrawQuoteSeq = 0;
 
     const getActiveDrawerMode = () => activeDrawerMode;
+
+    function canAutoRouteIncomingZap() {
+        if (P.isPocketActionBusy()) return false;
+        if (typeof activeDrawerHasRetryFn === "function" && activeDrawerHasRetryFn()) return false;
+        return true;
+    }
 
     function syncActiveDrawer(isManual = false) {
         if (!P.isPocketActionBusy() && typeof activeDrawerSyncFn === "function") {
@@ -125,6 +132,7 @@
         withdrawQuoteSeq++;
         activeDrawerMode = "";
         activeDrawerSyncFn = null;
+        activeDrawerHasRetryFn = null;
         const box = byId("pocket-drawer-box");
         if (box) { box.style.display = "none"; box.innerHTML = ""; }
     }
@@ -145,6 +153,7 @@
         if (quoteDebounceTimer) { clearTimeout(quoteDebounceTimer); quoteDebounceTimer = null; }
         activeDrawerMode = mode;
         activeDrawerSyncFn = null;
+        activeDrawerHasRetryFn = null;
         const box = byId("pocket-drawer-box");
         if (!box) return null;
         box.style.display = "block";
@@ -232,6 +241,33 @@
     }
 
     const renderSetAmountChipHtml = (amtBig, suffixLabel = "") => renderSetAmountChipsRowHtml([{ amtBig, suffixLabel }]);
+
+    function buildZeroPocketOpenChips({
+        openFloorBig,
+        zapReadyBig,
+        maxCapBig = K.MAX_NAH_SUPPLY,
+        roomBig = 0n,
+        allowZapReady = true,
+        minOnlyLabel = "MIN TO OPEN",
+        zapReadyLabel = "OPEN + ZAP-READY",
+        useShortPrefix = false
+    }) {
+        const fmtChip = (amtBig, suffixLabel) => (useShortPrefix
+            ? { amtBig, customLabel: `⚡ ${K.formatNahInt(amtBig)} (${suffixLabel})` }
+            : { amtBig, suffixLabel });
+        const chips = [];
+        if (roomBig > zapReadyBig && roomBig <= maxCapBig) {
+            chips.push(fmtChip(roomBig, "OPEN + ZAP ROOM"));
+        }
+        const hasZapReady = Boolean(allowZapReady && zapReadyBig > openFloorBig && zapReadyBig <= maxCapBig);
+        if (hasZapReady) {
+            chips.push(fmtChip(zapReadyBig, zapReadyLabel));
+        }
+        if (openFloorBig > 0n && openFloorBig <= maxCapBig) {
+            chips.push(fmtChip(openFloorBig, hasZapReady ? "MIN TO OPEN" : minOnlyLabel));
+        }
+        return chips;
+    }
 
     function bindSetAmountChips(containerEl, amtInp, onAfterSet) {
         if (!containerEl || !amtInp) return;
@@ -506,7 +542,7 @@
             state.submitting = false;
         }
 
-        if (P.maybeConsumePendingDeepLink()) return;
+        if (canAutoRouteIncomingZap() && P.maybeConsumePendingDeepLink()) return;
         if (recheckAfterError && activeDrawerMode === mode && P.isUnlockedFor(accountAddr) && typeof onRequote === "function") {
             onRequote();
         }
@@ -1073,14 +1109,12 @@
                         let openBtnsHtml = "";
                         if (needsOpenFloor) {
                             const zapReadyOpenBig = reqOpenFloor > boundsNow.minKeepOpenZapBig ? reqOpenFloor : boundsNow.minKeepOpenZapBig;
-                            const openChips = [];
-                            if (zapReadyOpenBig > reqOpenFloor && zapReadyOpenBig <= boundsNow.maxPayBig) {
-                                openChips.push({ amtBig: zapReadyOpenBig, suffixLabel: "OPEN + ZAP-READY" });
-                                openChips.push({ amtBig: reqOpenFloor, suffixLabel: "MIN TO OPEN" });
-                            } else {
-                                openChips.push({ amtBig: reqOpenFloor, suffixLabel: "TO OPEN THEIR POCKET" });
-                            }
-                            openBtnsHtml = renderSetAmountChipsRowHtml(openChips);
+                            openBtnsHtml = renderSetAmountChipsRowHtml(buildZeroPocketOpenChips({
+                                openFloorBig: reqOpenFloor,
+                                zapReadyBig: zapReadyOpenBig,
+                                maxCapBig: boundsNow.maxPayBig,
+                                minOnlyLabel: "TO OPEN THEIR POCKET"
+                            }));
                         }
                         warnLine = `<div class="txt-purple mt-2">⚠️ ${esc(rNote)}${openBtnsHtml}</div>`;
                     } else if (!debitCheck.ok) {
@@ -1430,10 +1464,14 @@
                     : (floorBig + (minTapBig * 100n > floorBig ? minTapBig * 100n : floorBig));
                 const zapRoomBig = rawRoomBig <= maxPayBig ? rawRoomBig : minFirstZapReadyBig;
 
-                const chips = [];
-                if (zapRoomBig > minFirstZapReadyBig) chips.push({ amtBig: zapRoomBig, customLabel: `⚡ ${K.formatNahInt(zapRoomBig)} (OPEN + ZAP ROOM)` });
-                if (minFirstZapReadyBig > floorBig) chips.push({ amtBig: minFirstZapReadyBig, customLabel: `⚡ ${K.formatNahInt(minFirstZapReadyBig)} (ZAP-READY MIN)` });
-                chips.push({ amtBig: floorBig, customLabel: `⚡ ${K.formatNahInt(floorBig)} (MIN TO OPEN)` });
+                const chips = buildZeroPocketOpenChips({
+                    openFloorBig: floorBig,
+                    zapReadyBig: minFirstZapReadyBig,
+                    maxCapBig: maxPayBig,
+                    roomBig: zapRoomBig,
+                    zapReadyLabel: "ZAP-READY MIN",
+                    useShortPrefix: true
+                });
 
                 P.setNoticeBox(
                     hintEl,
@@ -1561,6 +1599,7 @@
                 let lastCoinsFetchAt = Date.now();
                 let depCoinsRefreshing = false;
                 let retryableSignedDep = null;
+                activeDrawerHasRetryFn = () => Boolean(retryableSignedDep);
                 const depState = { submitting: false, justSucceeded: false };
 
                 const stInfo = P.getPocketStationInfo();
@@ -1739,6 +1778,7 @@
 
                     const boundsNow = P.getPocketZapFloorBounds(liveInfo);
                     const batchMaxNow = sumBatchableNah();
+                    const maxDepFitBig = clampToCap(batchMaxNow, availCapNow);
 
                     if (curBal === 0n) {
                         if (liveInfo.effective_new_pocket_floor_nah === null) {
@@ -1749,18 +1789,12 @@
                         const openFloor = boundsNow.openFloorBig;
                         if (amtBig < openFloor) {
                             const pendingHint = pendingDepSum > 0n ? " while your first top-up is still confirming (or wait for 3 confirmations first)" : "";
-                            const openChips = [];
-                            if (
-                                pendingDepSum === 0n &&
-                                boundsNow.minFirstZapReadyBig > openFloor &&
-                                boundsNow.minFirstZapReadyBig <= batchMaxNow &&
-                                boundsNow.minFirstZapReadyBig <= availCapNow
-                            ) {
-                                openChips.push({ amtBig: boundsNow.minFirstZapReadyBig, suffixLabel: "OPEN + ZAP-READY" });
-                            }
-                            if (openFloor <= batchMaxNow && openFloor <= availCapNow) {
-                                openChips.push({ amtBig: openFloor, suffixLabel: "MIN TO OPEN" });
-                            }
+                            const openChips = buildZeroPocketOpenChips({
+                                openFloorBig: openFloor,
+                                zapReadyBig: boundsNow.minFirstZapReadyBig,
+                                maxCapBig: maxDepFitBig,
+                                allowZapReady: pendingDepSum === 0n
+                            });
                             setQuoteErrorHtml(
                                 prevBox,
                                 `⚠️ New Pocket opening minimum on this Station is <strong>${K.formatNahInt(openFloor)}</strong>${pendingHint}.`,
@@ -1772,12 +1806,11 @@
                         }
                     }
                     if ((curBal + pendingDepSum + amtBig) > maxPocketBig) {
-                        const maxFitBig = clampToCap(batchMaxNow, availCapNow);
-                        const canOfferRoom = maxFitBig > 0n && (curBal > 0n || maxFitBig >= boundsNow.openFloorBig);
+                        const canOfferRoom = maxDepFitBig > 0n && (curBal > 0n || maxDepFitBig >= boundsNow.openFloorBig);
                         setQuoteErrorHtml(
                             prevBox,
                             `⚠️ Top-up would exceed this Station's Pocket limit (<strong>${K.formatNahInt(maxPocketBig)}</strong>; remaining room: <strong>${K.formatNahInt(availCapNow)}</strong>) — keep long-term wealth offline at nahkahmotors.com.`,
-                            canOfferRoom ? renderSetAmountChipHtml(maxFitBig, "MAX ROOM") : ""
+                            canOfferRoom ? renderSetAmountChipHtml(maxDepFitBig, "MAX ROOM") : ""
                         );
                         bindSetAmountChips(prevBox, amtInp, () => updatePreview(true));
                         depBtn.disabled = true;
@@ -1807,8 +1840,7 @@
                         pendingDepSum === 0n &&
                         plan.wantNah >= boundsNow.openFloorBig &&
                         plan.wantNah < boundsNow.minFirstZapReadyBig &&
-                        boundsNow.minFirstZapReadyBig <= batchMaxNow &&
-                        boundsNow.minFirstZapReadyBig <= availCapNow
+                        boundsNow.minFirstZapReadyBig <= maxDepFitBig
                     ) {
                         const extraNeeded = boundsNow.minFirstZapReadyBig - plan.wantNah;
                         zapReadyFooterHtml = `<div class="txt-blue mt-2">💡 <strong>Opening a 0-Balance Pocket?</strong> Add +${K.formatNahInt(extraNeeded)} so you can zap right away while keeping your Pocket open:${renderSetAmountChipsRowHtml([{ amtBig: boundsNow.minFirstZapReadyBig, suffixLabel: "OPEN + ZAP-READY" }])}</div>`;
@@ -2070,6 +2102,7 @@
         let lockedInvoiceAmtBig = (prefillDestStation && prefillAmt) ? (K.parseStrictNahAmount(prefillAmt) || 0n) : 0n;
         let activeQuote = null;
         let retryableSignedWd = null;
+        activeDrawerHasRetryFn = () => Boolean(retryableSignedWd);
         const wdState = { submitting: false, justSucceeded: false };
 
         const isSelfDestination = () => {
@@ -2875,6 +2908,7 @@
     window.NahPayDrawers = Object.freeze({
         BUILD_ID,
         getActiveDrawerMode,
+        canAutoRouteIncomingZap,
         syncActiveDrawer,
         stopCameraStream,
         closePocketDrawer,
