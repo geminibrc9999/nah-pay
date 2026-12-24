@@ -1,4 +1,4 @@
-/* nah-pay.css (v5.4) — 5-Color 3D Alien Banking Console (Flat GTA Title, Boxed Section Titles & Clean Unboxed Prose) */
+/* nah-pay.css (v5.5) — 5-Color 3D Alien Banking Console (Dark Header, Bright Tab Dock, Flat GTA Title & Boxed Section Titles) */
 
 :root {
     --white: #ffffff;
@@ -179,7 +179,7 @@ body {
     flex-direction: column;
 }
 
-/* --- 3D GOLDEN-ORANGE ARMORED BANKING CONSOLES --- */
+/* --- 3D GOLDEN-ORANGE ARMORED BANKING CONSOLES (DARK HEADER + BRIGHT DECKS) --- */
 .header-terminal,
 .terminal-card {
     position: relative;
@@ -187,6 +187,10 @@ body {
     border: 2.5px solid transparent;
     border-radius: 26px;
     padding: 25px 20px 23px 20px;
+}
+
+.terminal-card,
+.tab-menu {
     background:
         linear-gradient(180deg, var(--white) 0%, var(--white) 100%) padding-box,
         linear-gradient(180deg, rgba(255, 255, 255, 0.50) 0%, rgba(255, 255, 255, 0) 44%, rgba(0, 0, 0, 0.30) 100%) border-box,
@@ -203,6 +207,21 @@ body {
 .header-terminal {
     text-align: center;
     margin-bottom: 18px;
+    color: var(--white);
+    background:
+        radial-gradient(ellipse 75% 42% at 50% 0%, rgba(0, 136, 255, 0.18) 0%, transparent 68%) padding-box,
+        radial-gradient(ellipse 82% 42% at 50% 108%, rgba(109, 40, 217, 0.34) 0%, transparent 72%) padding-box,
+        linear-gradient(180deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.02) 22%, transparent 46%) padding-box,
+        linear-gradient(180deg, var(--black) 0%, var(--black) 100%) padding-box,
+        linear-gradient(180deg, rgba(255, 255, 255, 0.50) 0%, rgba(255, 255, 255, 0) 44%, rgba(0, 0, 0, 0.32) 100%) border-box,
+        linear-gradient(180deg, var(--gold) 0%, var(--gold) 100%) border-box;
+    box-shadow:
+        inset 0 1.5px 1px rgba(255, 255, 255, 0.24),
+        inset 0 -18px 30px -14px rgba(109, 40, 217, 0.46),
+        0 4.5px 0 rgba(0, 0, 0, 0.52),
+        0 4.5px 0 var(--gold),
+        0 12px 26px rgba(0, 0, 0, 0.18),
+        0 26px 52px -12px rgba(0, 136, 255, 0.18);
 }
 
 .header-terminal::before,
@@ -233,19 +252,19 @@ body {
     font-family: var(--font-mono);
     font-size: 10.5px;
     font-weight: 700;
-    letter-spacing: 2.2px;
+    letter-spacing: 2px;
     text-transform: uppercase;
-    color: var(--white);
-    background-color: var(--black);
-    background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.22) 0%, transparent 54%, rgba(109, 40, 217, 0.30) 100%);
-    border: 1px solid rgba(255, 149, 0, 0.78);
+    color: var(--black);
+    background-color: var(--white);
+    background-image: linear-gradient(180deg, var(--white) 0%, rgba(0, 136, 255, 0.06) 100%);
+    border: 1.5px solid var(--gold);
     border-radius: 999px;
     padding: 4.5px 16px;
-    margin-bottom: 9px;
+    margin-bottom: 10px;
     box-shadow:
-        inset 0 1px 0 rgba(255, 255, 255, 0.36),
-        0 2.5px 0 var(--black),
-        0 6px 14px -3px rgba(0, 0, 0, 0.20);
+        inset 0 1px 0 var(--white),
+        0 2.5px 0 rgba(255, 149, 0, 0.42),
+        0 6px 16px -3px rgba(0, 0, 0, 0.45);
 }
 
 /* FLAT 2D GTA SAN ANDREAS DISPLAY TYPOGRAPHY (WHITE FILL + CRISP BLACK STROKE, NO 3D) */
@@ -263,37 +282,18 @@ body {
     line-height: 1.04;
 }
 
-.diamond {
-    display: inline-block;
-    margin-left: 6px;
-    -webkit-text-stroke: 0;
-    text-shadow: none;
-    font-style: normal;
-    vertical-align: baseline;
-}
-
 .slogan {
     font-family: var(--font-ui);
     font-size: 13.5px;
     font-weight: 600;
-    color: var(--black);
+    color: var(--white);
     letter-spacing: -0.05px;
     line-height: 1.5;
     margin: 2px 0 0 0;
     text-wrap: balance;
 }
 
-.slogan-cyan {
-    color: var(--blue);
-    font-weight: 700;
-}
-
-.slogan-gold {
-    color: var(--black);
-    font-weight: 700;
-}
-
-/* --- RECESSED BIO-CORE SWITCH DOCK & SMOOTH 3D SCULPTED BUTTONS --- */
+/* --- BRIGHT 3D TAB SWITCH DOCK & SMOOTH 3D SCULPTED BUTTONS --- */
 .tab-menu {
     position: relative;
     z-index: 5;
@@ -303,19 +303,8 @@ body {
     gap: 10px;
     padding: 11px 12px 15px 12px;
     margin-bottom: 20px;
-    border: 2px solid transparent;
+    border: 2.5px solid transparent;
     border-radius: 22px;
-    background:
-        linear-gradient(180deg, rgba(255, 255, 255, 0.12) 0%, transparent 28%, rgba(109, 40, 217, 0.22) 100%) padding-box,
-        linear-gradient(180deg, var(--black) 0%, var(--black) 100%) padding-box,
-        linear-gradient(180deg, rgba(255, 255, 255, 0.45) 0%, rgba(255, 255, 255, 0) 45%, rgba(0, 0, 0, 0.30) 100%) border-box,
-        linear-gradient(180deg, var(--gold) 0%, var(--gold) 100%) border-box;
-    box-shadow:
-        inset 0 2.5px 5px rgba(0, 0, 0, 0.80),
-        inset 0 -10px 22px -10px rgba(109, 40, 217, 0.45),
-        0 4px 0 rgba(0, 0, 0, 0.38),
-        0 4px 0 var(--gold),
-        0 14px 28px -8px rgba(0, 0, 0, 0.24);
 }
 
 :is(.tab-btn, .btn-primary, .btn-orange, .btn-dark, .btn-green, .btn-coral, .btn-cream, .btn-zap) {
@@ -469,7 +458,7 @@ body {
         inset 0 0 0 1px var(--blue),
         inset 0 -6px 12px -4px rgba(109, 40, 217, 0.48),
         0 1px 0 var(--black),
-        0 0 14px rgba(0, 136, 255, 0.40);
+        0 4px 12px rgba(0, 136, 255, 0.28);
 }
 
 :is(.btn-primary, .btn-orange, .btn-dark, .btn-green, .btn-coral, .btn-cream, .btn-zap):disabled {
@@ -2214,8 +2203,6 @@ body {
 
     .title,
     .slogan,
-    .slogan-cyan,
-    .slogan-gold,
     .header-eyebrow {
         color: var(--black) !important;
         background: transparent !important;
