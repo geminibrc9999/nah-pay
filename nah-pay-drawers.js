@@ -1,13 +1,16 @@
-// nah-pay-drawers.js (v5.1) — Layer 3A: Pocket Drawers A–E, GET Quote Runner & Submission Engine
+// nah-pay-drawers.js (v5.2) — Layer 3A: Pocket Drawers A–E, GET Quote Runner & Submission Engine
 
 (function () {
     "use strict";
 
+    const BUILD_ID = "5.2";
     const K = window.NahPayKeys;
     const P = window.NahPayPocket;
-    if (!K || typeof K.runSelfTest !== "function" || !P) {
+    if (!K || typeof K.runSelfTest !== "function" || typeof K.assertBuildVersion !== "function" || !P) {
         throw new Error("Wallet modules (nah-pay-keys.js, nah-pay-core.js & nah-pay-pocket.js) must load before nah-pay-drawers.js.");
     }
+    K.assertBuildVersion(K, "nah-pay-keys.js / nah-pay-core.js");
+    K.assertBuildVersion(P, "nah-pay-pocket.js");
 
     const DEPOSIT_COINS_AUTO_REFRESH_MS = 25000;
     const WITHDRAW_FEE_JUMP_CONFIRM_SATS = 600;
@@ -1479,7 +1482,7 @@
         render();
     }
 
-    // --- 5. DRAWER D: TOP UP POCKET FROM BITCOIN TIMECHAIN (LIVE CHECK + RETRY) ---
+    // --- 5. DRAWER D: TOP UP POCKET FROM BITCOIN TIMECHAIN (LIVE CHECK + ZAP-READY CHIP + RETRY) ---
     function renderEmptyNahDepositHtml({ lockedCnt, lockedTot, incomingConfNah, confCoins }) {
         const bridgeHint = `<div class="fs-xs mt-2">🔄 Holding <strong>nahs</strong> in a <span class="inline-code">bc1q...</span> address on <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer" class="txt-blue fw-700">nahkahmotors.com ↗</a>? Send them to your <span class="inline-code">bc1p</span> address above first.</div>`;
 
@@ -1734,22 +1737,49 @@
                         return;
                     }
 
+                    const boundsNow = P.getPocketZapFloorBounds(liveInfo);
+                    const batchMaxNow = sumBatchableNah();
+
                     if (curBal === 0n) {
                         if (liveInfo.effective_new_pocket_floor_nah === null) {
                             setQuoteError(prevBox, "This Station has reached its active Pocket limit — use direct Bitcoin timechain self-custody at nahkahmotors.com.");
                             depBtn.disabled = true;
                             return;
                         }
-                        const openFloor = P.getEffectiveOpenFloor(liveInfo);
+                        const openFloor = boundsNow.openFloorBig;
                         if (amtBig < openFloor) {
                             const pendingHint = pendingDepSum > 0n ? " while your first top-up is still confirming (or wait for 3 confirmations first)" : "";
-                            setQuoteErrorHtml(prevBox, `⚠️ New Pocket opening minimum on this Station is <strong>${K.formatNahInt(openFloor)}</strong>${pendingHint}.`);
+                            const openChips = [];
+                            if (
+                                pendingDepSum === 0n &&
+                                boundsNow.minFirstZapReadyBig > openFloor &&
+                                boundsNow.minFirstZapReadyBig <= batchMaxNow &&
+                                boundsNow.minFirstZapReadyBig <= availCapNow
+                            ) {
+                                openChips.push({ amtBig: boundsNow.minFirstZapReadyBig, suffixLabel: "OPEN + ZAP-READY" });
+                            }
+                            if (openFloor <= batchMaxNow && openFloor <= availCapNow) {
+                                openChips.push({ amtBig: openFloor, suffixLabel: "MIN TO OPEN" });
+                            }
+                            setQuoteErrorHtml(
+                                prevBox,
+                                `⚠️ New Pocket opening minimum on this Station is <strong>${K.formatNahInt(openFloor)}</strong>${pendingHint}.`,
+                                renderSetAmountChipsRowHtml(openChips)
+                            );
+                            bindSetAmountChips(prevBox, amtInp, () => updatePreview(true));
                             depBtn.disabled = true;
                             return;
                         }
                     }
                     if ((curBal + pendingDepSum + amtBig) > maxPocketBig) {
-                        setQuoteErrorHtml(prevBox, `⚠️ Top-up would exceed this Station's Pocket limit (<strong>${K.formatNahInt(maxPocketBig)}</strong>; remaining room: <strong>${K.formatNahInt(availCapNow)}</strong>) — keep long-term wealth offline at nahkahmotors.com.`);
+                        const maxFitBig = clampToCap(batchMaxNow, availCapNow);
+                        const canOfferRoom = maxFitBig > 0n && (curBal > 0n || maxFitBig >= boundsNow.openFloorBig);
+                        setQuoteErrorHtml(
+                            prevBox,
+                            `⚠️ Top-up would exceed this Station's Pocket limit (<strong>${K.formatNahInt(maxPocketBig)}</strong>; remaining room: <strong>${K.formatNahInt(availCapNow)}</strong>) — keep long-term wealth offline at nahkahmotors.com.`,
+                            canOfferRoom ? renderSetAmountChipHtml(maxFitBig, "MAX ROOM") : ""
+                        );
+                        bindSetAmountChips(prevBox, amtInp, () => updatePreview(true));
                         depBtn.disabled = true;
                         return;
                     }
@@ -1770,11 +1800,26 @@
                         depBtn.disabled = true;
                         return;
                     }
+
+                    let zapReadyFooterHtml = "";
+                    if (
+                        curBal === 0n &&
+                        pendingDepSum === 0n &&
+                        plan.wantNah >= boundsNow.openFloorBig &&
+                        plan.wantNah < boundsNow.minFirstZapReadyBig &&
+                        boundsNow.minFirstZapReadyBig <= batchMaxNow &&
+                        boundsNow.minFirstZapReadyBig <= availCapNow
+                    ) {
+                        const extraNeeded = boundsNow.minFirstZapReadyBig - plan.wantNah;
+                        zapReadyFooterHtml = `<div class="txt-blue mt-2">💡 <strong>Opening a 0-Balance Pocket?</strong> Add +${K.formatNahInt(extraNeeded)} so you can zap right away while keeping your Pocket open:${renderSetAmountChipsRowHtml([{ amtBig: boundsNow.minFirstZapReadyBig, suffixLabel: "OPEN + ZAP-READY" }])}</div>`;
+                    }
+
                     prevBox.innerHTML = renderQuoteRowsHtml([
                         { label: "Credited to Pocket (after 3 blocks)", valueHtml: esc(K.formatNahInt(plan.wantNah)), valueClass: "txt-blue" },
                         { label: "Bitcoin Timechain nahs Change Returned", valueHtml: esc(K.formatNahInt(plan.changeNah)) },
                         { label: "Bitcoin Timechain Network Fee", valueHtml: esc(K.formatSatsInt(plan.feeSats)), isTotal: true }
-                    ]);
+                    ], zapReadyFooterHtml);
+                    if (zapReadyFooterHtml) bindSetAmountChips(prevBox, amtInp, () => updatePreview(true));
                     depBtn.disabled = false;
                 };
 
@@ -2713,7 +2758,7 @@
 
                     const coins = await P.fetchPocketTimechainCoins(false);
                     if ((coins.btc_fee_coins || []).length === 0 && Number(coins.cloud_unverified_fee_coins_count || 0) > 0) {
-                        const skippedTxt = K.formatSatsInt(coins.cloud_unverified_fee_sats || 0n);
+                        const skippedTxt = K.formatSatsInt(coins.cloud_unverified_fee_coins_count > 0 ? (coins.cloud_unverified_fee_sats || 0n) : 0n);
                         const altHint = sponsAvailNow
                             ? "switch to ⚡ PAY FEE IN nahs above"
                             : "send a small self-transfer in Cool Wallet at nahkahmotors.com so your plain sats change lands on output #1";
@@ -2828,6 +2873,7 @@
     }
 
     window.NahPayDrawers = Object.freeze({
+        BUILD_ID,
         getActiveDrawerMode,
         syncActiveDrawer,
         stopCameraStream,
