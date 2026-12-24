@@ -1,11 +1,11 @@
 // ============================================================================
-// NAH-PAY-APP.JS (v4.8): LAYER 3B — ROUTER, SHOP REGISTER COUNTER & BOOTLOADER
+// NAH-PAY-APP.JS (v4.9): LAYER 3B — ROUTER, SHOP REGISTER COUNTER & BOOTLOADER
 // Design Philosophy: Pure Whole-Number nahs • 0 Keys on Tablet • 1-Way DAG
 // Sections:
 //   1. Top-Level 4-Tab Router, Multi-Tab Zap Handoff & Counter Screen WakeLock
 //   2. Tab 4: Keyless Shop Register & Community Counter (Live 1-for-1 Check)
 //   3. Deep-Link & Hash Route Inspector, Event Delegation & App Bootloader
-// Load Order: keys (1) -> pocket (2) -> drawers (3A) -> app (3B)
+// Load Order: keys (1A) -> core (1B) -> pocket (2) -> drawers (3A) -> app (3B)
 // ============================================================================
 
 (function () {
@@ -57,8 +57,8 @@
     });
 
     function keys() {
-        if (!window.NahPayKeys) {
-            throw new Error("Wallet module (nah-pay-keys.js) has not finished loading — refresh the page.");
+        if (!window.NahPayKeys || typeof window.NahPayKeys.runSelfTest !== "function") {
+            throw new Error("Wallet modules (nah-pay-keys.js & nah-pay-core.js) have not finished loading — check index.html script tags and refresh.");
         }
         return window.NahPayKeys;
     }
@@ -219,7 +219,7 @@
     }
 
     function maybeBackgroundSyncUnlockedPocket(throttleMs = AUTO_SYNC_THROTTLE_MS) {
-        if (!window.NahPayKeys || !window.NahPayPocket || !window.NahPayDrawers) return;
+        if (!window.NahPayKeys || typeof window.NahPayKeys.runSelfTest !== "function" || !window.NahPayPocket || !window.NahPayDrawers) return;
         const K = keys();
         const P = pocket();
         const D = drawers();
@@ -343,10 +343,10 @@
 
     function renderPosMempoolBannerHtml({ headline, bodyHtml }) {
         return `
-            <div style="color:var(--zap-gold); font-family:var(--font-mono); font-size:11.5px; font-weight:700; margin-bottom:4px;">
+            <div style="color:var(--gold-orange); font-family:var(--font-mono); font-size:11.5px; font-weight:700; margin-bottom:4px;">
                 ${esc(headline)}
             </div>
-            <div style="font-weight:500; color:var(--champagne);">
+            <div style="font-weight:500; color:var(--gold-glint);">
                 ${bodyHtml}
             </div>
         `;
@@ -738,7 +738,7 @@
                             posActiveSale.baselineIds.add(tx.transfer_id);
                             continue;
                         }
-                        const txAmtBig = K.parseNonNegBigInt(tx.amount_nah, K.MAX_NAH_SUPPLY) ?? 0n;
+                        const txAmtBig = K.nahBig(tx.amount_nah);
                         const amtMatches = posActiveSale.isStatic ? (txAmtBig >= minTr) : (txAmtBig === posActiveSale.amountBig);
                         if (!amtMatches) {
                             posActiveSale.baselineIds.add(tx.transfer_id);
@@ -880,7 +880,7 @@
                                 verb: "CONFIRMED",
                                 headlineSuffix: " ON BITCOIN TIMECHAIN",
                                 matchCode: confirmedCode,
-                                detailHtml: `${esc(blkTxt)}${payerTxt} • <a href="https://mempool.space/tx/${esc(hit.txid)}" target="_blank" rel="noopener noreferrer" style="color:var(--champagne); text-decoration:underline;">View Tx ↗</a>`,
+                                detailHtml: `${esc(blkTxt)}${payerTxt} • <a href="https://mempool.space/tx/${esc(hit.txid)}" target="_blank" rel="noopener noreferrer" style="color:var(--gold-glint); text-decoration:underline;">View Tx ↗</a>`,
                                 singlePaidStatusText: `✓ Direct Bitcoin timechain payment confirmed (${blkTxt}).`,
                                 clearStaticMempool
                             });
@@ -947,7 +947,7 @@
             const isInstantPocket = String(tx.rail || "").trim().toUpperCase() === "POCKET_TO_POCKET";
             const railBadge = isInstantPocket
                 ? `<span style="color:var(--tone-ok); font-size:10.5px; font-weight:700; margin-left:4px;">⚡ INSTANT</span>`
-                : `<span style="background:var(--surface-vellum-chip); color:var(--tone-warn); border:1px solid var(--nah-orange-deep); border-radius:4px; padding:1px 5px; font-size:9.5px; font-weight:700; margin-left:4px;">⛓️ BITCOIN TIMECHAIN (CHECK BLOCK)</span>`;
+                : `<span style="background:var(--gold-tint); color:var(--tone-warn); border:1px solid var(--forge-orange); border-radius:4px; padding:1px 5px; font-size:9.5px; font-weight:700; margin-left:4px;">⛓️ BITCOIN TIMECHAIN (CHECK BLOCK)</span>`;
 
             rows.push(`
                 <div class="receipt-row flex-between" style="gap:8px;">
@@ -1142,7 +1142,7 @@
         }
         if (qrBox) {
             qrBox.style.display = "block";
-            P.scrollElementIntoViewSmooth(qrBox);
+            P.scrollElementIntoViewSmooth(qrBox, "start");
         }
 
         syncPosWakeLock().catch(() => {});
@@ -1168,7 +1168,7 @@
     }
 
     function onMerchantTabActivated() {
-        if (!window.NahPayKeys || !window.NahPayPocket) return;
+        if (!window.NahPayKeys || typeof window.NahPayKeys.runSelfTest !== "function" || !window.NahPayPocket) return;
         if (!posLoadedOnce && navigator.onLine !== false) {
             loadMerchantPosStation(activePosStationUrl, false);
         } else if (posActiveSale && !posPollTimer) {
@@ -1342,7 +1342,7 @@
                 }
                 if (nameInp) {
                     nameInp.value = (existingPeer && existingPeer.handle) || "";
-                    P.scrollElementIntoViewSmooth(nameInp);
+                    P.scrollElementIntoViewSmooth(nameInp, "nearest");
                     nameInp.focus();
                 }
             }],
@@ -1543,8 +1543,23 @@
         // 1. Bind all 4 tab switches synchronously first so navigation works immediately
         bindTabNavigationSync();
 
-        const K = keys();
-        const P = pocket();
+        let K;
+        let P;
+        try {
+            K = keys();
+            P = pocket();
+            drawers();
+        } catch (loadErr) {
+            bootCompleted = true;
+            openPayTab("tab-pocket", false);
+            const msgEl = byId("pocket-status-msg");
+            if (msgEl) {
+                msgEl.classList.add("notice-error");
+                msgEl.style.display = "block";
+                msgEl.textContent = `🚨 ${(loadErr && loadErr.message) || "Required nah pay script failed to load."}`;
+            }
+            return;
+        }
 
         P.initTactilePressEngine();
         activePosStationUrl = P.DEFAULT_STATION_URL;
