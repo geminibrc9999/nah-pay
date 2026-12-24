@@ -1,9 +1,9 @@
-// nah-pay-keys.js (v5.4) — Layer 1A: Secp256k1, BIP-340 Schnorr, Bech32m, URIs, QR SVG & BIP-86 AES-GCM Vault
+// nah-pay-keys.js (v5.5) — Layer 1A: Secp256k1, BIP-340 Schnorr, Bech32m, URIs, QR SVG & BIP-86 AES-GCM Vault
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "5.4";
+    const BUILD_ID = "5.5";
     const cipherApi = window.crypto;
 
     function assertCipherApiReady() {
@@ -40,7 +40,7 @@
     const MAX_DEPOSIT_MINER_FEE_SATS = 50000n;
 
     const MIN_RELAY_FEERATE_SAT_VB = 0.1;
-    const MAX_FEERATE_SAT_VB = 500;
+    const MAX_FEERATE_SAT_VB = 1000;
     const MIN_TIMECHAIN_CONFIRMATIONS = 3;
     const MAX_EXPLORER_TIP_DELTA_BLOCKS = 4;
     const MAX_DEPOSIT_PACKETS_PER_TX = 12;
@@ -76,7 +76,7 @@
     const BECH32M_CONST = 0x2bc830a3;
     const ALLOWED_URI_KEYS = new Set(["amount", "station", "rail", "memo"]);
     const MARKDOWN_ZAP_LINK_RE = /^\[[\s\S]+\]\(([^()\s]+)\)$/;
-    const EMBEDDED_NAH_TOKEN_RE = /https?:\/\/[^\s<>")\]]+#(?:nah|bitcoin)(?::|%3a)[^\s<>")\]]+|#?(?:nah|bitcoin)(?::|%3a)(?:\/\/)?[^\s<>")\]]+|(?:bc1|tb1|bcrt1)[a-z0-9]{11,87}/gi;
+    const EMBEDDED_NAH_TOKEN_RE = /https?:\/\/[^\s<>")\]]+#(?:nah|bitcoin)(?::|%3a)[^\s<>")\]]+|#?(?:nah|bitcoin)(?::|%3a)(?:\/\/|%2f%2f)?[^\s<>")\]]+|(?:bc1|tb1|bcrt1)[a-z0-9]{11,87}/gi;
     const EMBEDDED_BECH32_SCAN_RE = /(?:^|[^a-z0-9])((?:bc1|tb1|bcrt1)[a-z0-9]{11,87})/gi;
 
     const TAG_PREFIX_CACHE = new Map();
@@ -863,6 +863,13 @@
         try { return decodeURIComponent(s); } catch (e) { return s; }
     }
 
+    function normalizePercentEncodedScheme(rawStr) {
+        const s = String(rawStr ?? "").trim();
+        if (!/^(?:nah|bitcoin)%3a/i.test(s)) return s;
+        if (!s.includes("?")) return tryDecodePercentOnce(s);
+        return s.replace(/^(nah|bitcoin)%3a(?:%2f%2f)?/i, "$1:");
+    }
+
     function resolveWebQrBaseUrl(loc, cleanUri) {
         const defaultBase = "https://pay.nahkahmotors.com/";
         if (!loc || (loc.protocol !== "https:" && loc.protocol !== "http:")) return defaultBase;
@@ -883,7 +890,11 @@
     }
 
     function extractEmbeddedBech32Set(rawStr) {
-        const dec = tryDecodePercentOnce(String(rawStr ?? ""));
+        const raw = String(rawStr ?? "");
+        let dec = tryDecodePercentOnce(raw);
+        if (dec === raw && raw.includes("%")) {
+            dec = raw.replace(/%[0-7][0-9a-f]/gi, (m) => String.fromCharCode(parseInt(m.slice(1), 16)));
+        }
         const out = new Set();
         EMBEDDED_BECH32_SCAN_RE.lastIndex = 0;
         let m;
@@ -916,8 +927,7 @@
             try {
                 const u = new URL(s);
                 if (u.hash && u.hash.length > 1) {
-                    const h = u.hash.slice(1).trim();
-                    const decH = /^nah%3a/i.test(h) ? tryDecodePercentOnce(h) : h;
+                    const decH = normalizePercentEncodedScheme(u.hash.slice(1));
                     if (/^(?:nah:|bitcoin:|bc1|tb1|bcrt1|[13])/i.test(decH)) s = decH;
                 } else {
                     for (const k of ["uri", "qr", "nah"]) {
@@ -931,8 +941,7 @@
         }
 
         if (s.startsWith("#")) s = s.slice(1).trim();
-        if (/^(?:nah|bitcoin)%3a/i.test(s)) s = tryDecodePercentOnce(s);
-        return s.trim();
+        return normalizePercentEncodedScheme(s).trim();
     }
 
     const makeBareAddressDecodedUri = (cleanAddr) => ({
@@ -1310,7 +1319,7 @@
         const v7Uri = encodeNahPaymentUri({
             recipientAddress: "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr",
             stationUrl: "https://station.nahkahmotors.com",
-            memo: "SN (v5.4)"
+            memo: "SN (v5.5)"
         });
         if (buildQrMatrix(`https://pay.nahkahmotors.com/#${v7Uri}`).length < 45) {
             throw new Error("QR Version 7+ matrix self-test failed.");
@@ -1896,7 +1905,7 @@
             const safeUri = encodeNahPaymentUri({
                 recipientAddress: account.address,
                 stationUrl: "https://station.nahkahmotors.com",
-                memo: "SN (v5.4)"
+                memo: "SN (v5.5)"
             });
             const loopUri = encodeNahPaymentUri({
                 recipientAddress: account.address,
@@ -1914,8 +1923,17 @@
                 "https://station.nahkahmotors.com",
                 true
             );
-            if (safeUri.includes("(") || safeUri.includes(")") || decProse.memo !== "SN (v5.4)" || decProse.station_url !== "https://station.nahkahmotors.com") {
-                throw new Error("Embedded Markdown URI codec self-test failed.");
+            const decColon = decodeNahPaymentUri(
+                `100% backed: https://pay.nahkahmotors.com/#nah%3A${account.address}?station=https%3A%2F%2Fstation.nahkahmotors.com&memo=Coffee%20%26%20Tea`,
+                "https://station.nahkahmotors.com",
+                true
+            );
+            if (
+                safeUri.includes("(") || safeUri.includes(")") ||
+                decProse.memo !== "SN (v5.5)" || decProse.station_url !== "https://station.nahkahmotors.com" ||
+                decColon.memo !== "Coffee & Tea" || decColon.station_url !== "https://station.nahkahmotors.com"
+            ) {
+                throw new Error("Embedded Markdown & colon-encoded URI codec self-test failed.");
             }
             let multiRejected = false;
             try {
@@ -1927,7 +1945,7 @@
                 throw new Error("Multi-address ambiguity guard self-test failed.");
             }
 
-            const testDigest = await sha256(utf8Bytes("nah_pay_v54_selftest"));
+            const testDigest = await sha256(utf8Bytes("nah_pay_v55_selftest"));
             const sig64 = await signSchnorrBip340(testDigest, tweakedPriv32);
             if (!(await verifySchnorrHex(bytesToHex(sig64), testDigest, account.outputPubkeyHex))) {
                 throw new Error("BIP-340 Schnorr signature self-test failed.");
