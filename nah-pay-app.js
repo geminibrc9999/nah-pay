@@ -1,9 +1,9 @@
-// nah-pay-app.js (v5.2) — Layer 3B: 4-Tab Router, Multi-Tab Zap Handoff, Keyless Shop Register & Bootloader
+// nah-pay-app.js (v5.3) — Layer 3B: 4-Tab Router, Multi-Tab Zap Handoff, Keyless Shop Register & Bootloader
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "5.2";
+    const BUILD_ID = "5.3";
     const POS_POLL_MS = 2200;
     const POS_IDLE_POLL_MS = 5500;
     const POS_INFO_REFRESH_TTL_MS = 45000;
@@ -127,12 +127,13 @@
 
                 if (activeTabId !== "tab-pocket") openPayTab("tab-pocket", false);
 
-                const hasActiveDrawerOrTx = Boolean(D.getActiveDrawerMode() || P.isPocketActionBusy());
-                if (!hasActiveDrawerOrTx && P.getWalletStateSnap()) {
+                const canAutoRoute = D.canAutoRouteIncomingZap();
+                const hasBlockingRetryCard = !P.isPocketActionBusy() && !canAutoRoute;
+                if (canAutoRoute && P.getWalletStateSnap()) {
                     P.hidePocketNotice();
                     D.routeDecodedUriOrSend(dec.nah_uri, true);
                 } else {
-                    P.setPendingDeepLinkUri(dec.nah_uri, hasActiveDrawerOrTx);
+                    P.setPendingDeepLinkUri(dec.nah_uri, hasBlockingRetryCard);
                     P.renderPendingDeepLinkNotice(true);
                     if (!P.getWalletStateSnap() && navigator.onLine !== false) {
                         P.refreshPocketState(false).catch(() => {});
@@ -562,9 +563,7 @@
             posColdAddress = coldAddr;
             lastPosInfoFetchedAt = Date.now();
             posLoadedOnce = true;
-            if (P.canPersistPrivatePrefs() && bundle.urlBind.ok && health.proofsOk && !health.confirmedDeficit) {
-                P.writeStorageStr(P.POS_STATION_KEY, normUrl);
-            }
+            P.maybePersistVerifiedStation(P.POS_STATION_KEY, normUrl, bundle.urlBind, health);
 
             renderPosRegisterCard(true);
             await pollPosCounterState(false);
@@ -1185,14 +1184,16 @@
         if (!route.uri) return route;
 
         openPayTab("tab-pocket", false);
-        P.setPendingDeepLinkUri(route.uri);
+        const canAutoRoute = D.canAutoRouteIncomingZap();
+        const hasBlockingRetryCard = !P.isPocketActionBusy() && !canAutoRoute;
+        P.setPendingDeepLinkUri(route.uri, hasBlockingRetryCard);
         const hasLocalUnlockedPersonalSession = Boolean(
             P.getUnlockedAccount() && K.isSessionUnlocked() && !P.isColdRegisterUnlocked()
         );
         if (!hasLocalUnlockedPersonalSession) {
             broadcastLockedTabZapUri(route.uri);
         }
-        if (navigator.onLine !== false && P.maybeConsumePendingDeepLink(true)) {
+        if (navigator.onLine !== false && canAutoRoute && P.maybeConsumePendingDeepLink(true)) {
             return route;
         }
         if (hasLocalUnlockedPersonalSession && P.isPocketActionBusy()) {
