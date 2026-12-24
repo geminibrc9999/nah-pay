@@ -1,9 +1,9 @@
 // ============================================================================
-// NAH-PAY-POCKET.JS (v4.8): LAYER 2 — QR SVG, STATION POR GATE & POCKET UI
+// NAH-PAY-POCKET.JS (v4.9): LAYER 2 — QR SVG, STATION POR GATE & POCKET UI
 // Design Philosophy: Pure Whole-Number nahs • Everyday English • 1-Way DAG
-// Includes: ISO/IEC 18004 QR SVG Generator, Single-Pass /info + /state PoR
-//           Gate, Shared Status Formatter, Touch + Key Seed Pad & Zap Hub
-// Load Order: keys (1) -> pocket (2) -> drawers (3A) -> app (3B)
+// Includes: ISO/IEC 18004 QR SVG Generator, Unified /info + /state PoR Gate,
+//           Shared 5-Color Status Formatter, Touch + Key Seed Pad & Zap Hub
+// Load Order: keys (1A) -> core (1B) -> pocket (2) -> drawers (3A) -> app (3B)
 // ============================================================================
 
 (function () {
@@ -29,8 +29,8 @@
     const EVT_WITHDRAW_LOCK_CLEARED = "nahpay:withdraw-lock-cleared";
 
     function keys() {
-        if (!window.NahPayKeys) {
-            throw new Error("Wallet module (nah-pay-keys.js) has not finished loading — refresh the page.");
+        if (!window.NahPayKeys || typeof window.NahPayKeys.runSelfTest !== "function") {
+            throw new Error("Wallet modules (nah-pay-keys.js & nah-pay-core.js) have not finished loading — refresh the page.");
         }
         return window.NahPayKeys;
     }
@@ -366,7 +366,7 @@
         const v7Uri = K.encodeNahPaymentUri({
             recipientAddress: "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr",
             stationUrl: DEFAULT_STATION_URL,
-            memo: "SN (v4.8)"
+            memo: "SN (v4.9)"
         });
         if (buildQrMatrix(`https://pay.nahkahmotors.com/#${v7Uri}`).length < 45) {
             throw new Error("QR Version 7+ matrix self-test failed.");
@@ -451,11 +451,11 @@
         });
     }
 
-    function scrollElementIntoViewSmooth(elOrId) {
+    function scrollElementIntoViewSmooth(elOrId, blockMode = "start") {
         const el = typeof elOrId === "string" ? byId(elOrId) : elOrId;
         if (!el) return;
         setTimeout(() => {
-            try { el.scrollIntoView({ behavior: "smooth", block: "nearest" }); } catch (e) {}
+            try { el.scrollIntoView({ behavior: "smooth", block: blockMode }); } catch (e) {}
         }, 40);
     }
 
@@ -593,7 +593,7 @@
         const proofUrl = buildReceiptProofUrl(stationUrl, transferId);
         if (!proofUrl) return "";
         if (onDarkBg) {
-            return ` • <a href="${esc(proofUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--champagne); text-decoration:underline;">Receipt ↗</a>`;
+            return ` • <a href="${esc(proofUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--gold-glint); text-decoration:underline;">Receipt ↗</a>`;
         }
         return `<a href="${esc(proofUrl)}" target="_blank" rel="noopener noreferrer" class="receipt-proof-link" title="Open signed Station receipt">Receipt ↗</a>`;
     }
@@ -619,7 +619,7 @@
         el.classList.toggle("notice-error", Boolean(isError));
         el.style.display = "block";
         el.innerHTML = msg;
-        if (scrollPolicy === "always") scrollElementIntoViewSmooth(el);
+        if (scrollPolicy === "always") scrollElementIntoViewSmooth(el, "nearest");
     }
 
     function renderErrorNoticeHtml(msg) {
@@ -840,7 +840,7 @@
         }).join("");
     }
 
-    // --- 5. STATION TRANSPORT, ZAP BOUNDS, SINGLE-PASS POR GATE & SWITCHER ---
+    // --- 5. STATION TRANSPORT, ZAP BOUNDS, UNIFIED POR GATE & SWITCHER ---
     function getActivePocketStationUrl() {
         return activePocketStationUrl;
     }
@@ -908,8 +908,7 @@
         const K = keys();
         if (!infoObj || typeof infoObj !== "object" || infoObj.sponsored_withdraw_available === false) return false;
         const fs = infoObj.fee_schedule || {};
-        const perKsat = K.parseNonNegBigInt(fs.sponsored_nah_per_ksat, K.MAX_NAH_SUPPLY) ?? 0n;
-        if (perKsat <= 0n || String(infoObj.status || "").toUpperCase() === "LOW_FEE_SATS") return false;
+        if (K.nahBig(fs.sponsored_nah_per_ksat) <= 0n || String(infoObj.status || "").toUpperCase() === "LOW_FEE_SATS") return false;
         const maxRate = Number(fs.sponsored_max_feerate || 0);
         const curHalfHour = Number((infoObj.feerates_sat_vb && infoObj.feerates_sat_vb.half_hour_sat_vb) || 0);
         if (maxRate > 0 && curHalfHour > maxRate) return false;
@@ -1020,7 +1019,7 @@
         return `<div style="margin-top:6px;"><button type="button" class="zap-inline-btn" ${dataAttr}="${esc(urlBind.bindUrl)}">🔄 ${esc(btnLabel)} (${esc(formatShopChipLabel(urlBind.bindUrl))})</button></div>`;
     }
 
-    // Shared Station status formatter for Tab 3 (Pocket) and Tab 4 (Shop Register)
+    // Shared 5-color Station status formatter for Tab 3 (Pocket) and Tab 4 (Shop Register)
     function describeStationStatus({
         currentUrl,
         stationInfo,
@@ -1107,6 +1106,10 @@
         );
     }
 
+    function resolveStationBindUrl(stationInfo, urlBind) {
+        return (urlBind && urlBind.bindUrl) || String((stationInfo && stationInfo.public_url) || "").trim();
+    }
+
     function porVerifyOpts(bindUrl, reqStartMs = Date.now(), expectedLiabilityBig = undefined) {
         return {
             expectedLiabilityBig,
@@ -1170,6 +1173,37 @@
         return { proofsOk, equivocation, confirmedDeficit, explorerOfflineOnly, reserveHealthy, reason };
     }
 
+    async function evaluateVerifiedStationHealth({
+        stationInfo,
+        urlBind,
+        porCheck,
+        liabCheck = porCheck,
+        fallbackLiabBig = 0n,
+        porMetaOverride = null,
+        forceVaultRefresh = false,
+        nonBlockingVaultRefresh = false
+    }) {
+        const K = keys();
+        const infoLiab = K.parseNonNegBigInt(stationInfo && stationInfo.pocket_liabilities_nahs, K.MAX_NAH_SUPPLY);
+        const reqLiab = (liabCheck && liabCheck.ok)
+            ? liabCheck.totalLiabilitiesNah
+            : (infoLiab !== null ? infoLiab : fallbackLiabBig);
+        const vaultStatus = await getCachedOrFreshVaultTimechainStatus(
+            stationInfo.vault_address,
+            reqLiab,
+            Boolean(forceVaultRefresh),
+            Boolean(nonBlockingVaultRefresh)
+        );
+        const health = buildCombinedReserveHealth(
+            stationInfo,
+            urlBind,
+            porCheck,
+            vaultStatus,
+            porMetaOverride || (stationInfo && stationInfo.por_root)
+        );
+        return { vaultStatus, health };
+    }
+
     async function fetchAndVerifyStationBundle(stationUrl, forceVaultRefresh = false, requestStartedAtMs = Date.now()) {
         const K = keys();
         const normUrl = K.normalizeStationUrl(stationUrl, true);
@@ -1179,24 +1213,41 @@
         }
 
         const urlBind = K.inspectStationUrlBinding(normUrl, info.public_url);
-        const bindUrlForSig = urlBind.bindUrl || String(info.public_url || "").trim();
-        const rootProof = await K.verifyPorRootDetailed(info.por_root, info.station_pubkey_hex, info.vault_address, porVerifyOpts(bindUrlForSig, requestStartedAtMs));
-        const reqLiab = rootProof.ok ? rootProof.totalLiabilitiesNah : (K.parseNonNegBigInt(info.pocket_liabilities_nahs, K.MAX_NAH_SUPPLY) ?? 0n);
-        const vaultStatus = await getCachedOrFreshVaultTimechainStatus(info.vault_address, reqLiab, forceVaultRefresh, false);
-        const health = buildCombinedReserveHealth(info, urlBind, rootProof, vaultStatus, info.por_root);
+        const rootProof = await K.verifyPorRootDetailed(
+            info.por_root,
+            info.station_pubkey_hex,
+            info.vault_address,
+            porVerifyOpts(resolveStationBindUrl(info, urlBind), requestStartedAtMs)
+        );
+        const { vaultStatus, health } = await evaluateVerifiedStationHealth({
+            stationInfo: info,
+            urlBind,
+            porCheck: rootProof,
+            porMetaOverride: info.por_root,
+            forceVaultRefresh,
+            nonBlockingVaultRefresh: false
+        });
         return { info, urlBind, rootProof, vaultStatus, health };
     }
 
     async function verifyPosStateProof({ stationInfo, urlBind, coldAddress, stateSnap, requestStartedAtMs = Date.now(), nonBlockingVaultRefresh = true }) {
         const K = keys();
-        const bindUrl = (urlBind && urlBind.bindUrl) || String((stationInfo && stationInfo.public_url) || "").trim();
         const porProof = stateSnap && stateSnap.por_proof;
         const leafCheck = await K.verifyPorLeafProofDetailed(
-            porProof, coldAddress, stationInfo.station_pubkey_hex, stationInfo.vault_address, porVerifyOpts(bindUrl, requestStartedAtMs, 0n)
+            porProof,
+            coldAddress,
+            stationInfo.station_pubkey_hex,
+            stationInfo.vault_address,
+            porVerifyOpts(resolveStationBindUrl(stationInfo, urlBind), requestStartedAtMs, 0n)
         );
-        const reqLiab = leafCheck.ok ? leafCheck.totalLiabilitiesNah : (K.parseNonNegBigInt(stationInfo.pocket_liabilities_nahs, K.MAX_NAH_SUPPLY) ?? 0n);
-        const vaultStatus = await getCachedOrFreshVaultTimechainStatus(stationInfo.vault_address, reqLiab, false, Boolean(nonBlockingVaultRefresh));
-        const health = buildCombinedReserveHealth(stationInfo, urlBind, leafCheck, vaultStatus, porProof);
+        const { health } = await evaluateVerifiedStationHealth({
+            stationInfo,
+            urlBind,
+            porCheck: leafCheck,
+            porMetaOverride: porProof,
+            forceVaultRefresh: false,
+            nonBlockingVaultRefresh
+        });
         const allowCounterTap = Boolean((!urlBind || urlBind.ok) && health.proofsOk && !health.confirmedDeficit && stationInfo.indexer_synced !== false);
         return { health, allowCounterTap, reason: health.reason };
     }
@@ -1273,9 +1324,9 @@
         const vTc = pocketStationHealth && pocketStationHealth.vaultTimechain;
         const vaultBig = (vTc && vTc.reachable)
             ? (vTc.totalBackedVaultNah ?? vTc.confirmedVaultNah ?? 0n)
-            : (K.parseNonNegBigInt(pocketStationInfo.vault_nahs, K.MAX_NAH_SUPPLY) ?? 0n);
+            : K.nahBig(pocketStationInfo.vault_nahs);
         const newestPor = getNewestVerifiedPorMeta();
-        const owedBig = K.parseNonNegBigInt((newestPor && newestPor.por_total_liabilities_nah) ?? pocketStationInfo.pocket_liabilities_nahs, K.MAX_NAH_SUPPLY) ?? 0n;
+        const owedBig = K.nahBig((newestPor && newestPor.por_total_liabilities_nah) ?? pocketStationInfo.pocket_liabilities_nahs);
         const ppm = Number((pocketStationInfo.fee_schedule && pocketStationInfo.fee_schedule.send_fee_ppm) ?? 1);
 
         if (vEl) vEl.textContent = vaultBig.toLocaleString("en-US");
@@ -1959,12 +2010,10 @@
     function getLastPocketSyncAt() { return lastPocketSyncAt; }
 
     function getPocketBalanceBig(snapOverride = walletStateSnap) {
-        const K = keys();
-        return K.parseNonNegBigInt(
+        return keys().nahBig(
             (snapOverride && snapOverride.pocket_sync && snapOverride.pocket_sync.pocket_nahs) ??
-            (snapOverride && snapOverride.pocket_bounds && snapOverride.pocket_bounds.pocket_nahs) ?? 0,
-            K.MAX_NAH_SUPPLY
-        ) ?? 0n;
+            (snapOverride && snapOverride.pocket_bounds && snapOverride.pocket_bounds.pocket_nahs) ?? 0
+        );
     }
 
     function resolveQuotedPocketBalance(quoteObj) {
@@ -2135,7 +2184,9 @@
                         lockedFeeSats += fc.sats;
                     }
                 }
-                availDepositFee = rawFee.filter((fc) => !lockedFeeOps.has(fc.outpoint));
+                availDepositFee = rawFee.filter(
+                    (fc) => !lockedFeeOps.has(fc.outpoint) && !(base.nahPaginated && !seenHints.has(fc.outpoint))
+                );
             }
         }
 
@@ -2187,33 +2238,45 @@
                 }
 
                 const freshBind = K.inspectStationUrlBinding(myStUrl, freshInfo.public_url);
-                const freshBindUrl = freshBind.bindUrl || String(freshInfo.public_url || "").trim();
                 if (!isSameSignedPorRootEnvelope(freshInfo.por_root, stSnap && stSnap.por_proof)) {
-                    infoRootCheck = await K.verifyPorRootDetailed(freshInfo.por_root, freshInfo.station_pubkey_hex, freshInfo.vault_address, porVerifyOpts(freshBindUrl, reqStartMs));
+                    infoRootCheck = await K.verifyPorRootDetailed(
+                        freshInfo.por_root,
+                        freshInfo.station_pubkey_hex,
+                        freshInfo.vault_address,
+                        porVerifyOpts(resolveStationBindUrl(freshInfo, freshBind), reqStartMs)
+                    );
                 }
                 pocketStationInfo = freshInfo;
                 pocketUrlBinding = freshBind;
                 lastStationInfoVerifiedAt = Date.now();
             }
 
-            const bindUrl = (pocketUrlBinding && pocketUrlBinding.bindUrl) || String(pocketStationInfo.public_url || "").trim();
             const expBalBig = getPocketBalanceBig(stSnap);
             const leafProof = await K.verifyPorLeafProofDetailed(
-                stSnap && stSnap.por_proof, myAddr, pocketStationInfo.station_pubkey_hex, pocketStationInfo.vault_address, porVerifyOpts(bindUrl, reqStartMs, expBalBig)
+                stSnap && stSnap.por_proof,
+                myAddr,
+                pocketStationInfo.station_pubkey_hex,
+                pocketStationInfo.vault_address,
+                porVerifyOpts(resolveStationBindUrl(pocketStationInfo, pocketUrlBinding), reqStartMs, expBalBig)
             );
 
             const combinedProof = (infoRootCheck && !infoRootCheck.ok) ? infoRootCheck : leafProof;
-            const reqLiab = leafProof.ok ? leafProof.totalLiabilitiesNah : (K.parseNonNegBigInt(pocketStationInfo.pocket_liabilities_nahs, K.MAX_NAH_SUPPLY) ?? expBalBig);
-            const vaultTc = await getCachedOrFreshVaultTimechainStatus(pocketStationInfo.vault_address, reqLiab, Boolean(isManual), !isManual);
+            const { vaultStatus: vaultTc, health } = await evaluateVerifiedStationHealth({
+                stationInfo: pocketStationInfo,
+                urlBind: pocketUrlBinding,
+                porCheck: combinedProof,
+                liabCheck: leafProof,
+                fallbackLiabBig: expBalBig,
+                porMetaOverride: (stSnap && stSnap.por_proof) || pocketStationInfo.por_root,
+                forceVaultRefresh: Boolean(isManual),
+                nonBlockingVaultRefresh: !isManual
+            });
             if (mySeq !== pocketRefreshSeq || !isUnlockedFor(myAddr) || myStUrl !== activePocketStationUrl) return false;
 
             walletStateSnap = stSnap;
             walletProofStatus = combinedProof;
             lastPocketSyncAt = Date.now();
-            pocketStationHealth = {
-                ...buildCombinedReserveHealth(pocketStationInfo, pocketUrlBinding, combinedProof, vaultTc, (stSnap && stSnap.por_proof) || pocketStationInfo.por_root),
-                vaultTimechain: vaultTc
-            };
+            pocketStationHealth = { ...health, vaultTimechain: vaultTc };
 
             if (stSnap && Array.isArray(stSnap.recent_transfers)) harvestPeersFromTransfers(stSnap.recent_transfers, myAddr);
 
@@ -2263,7 +2326,7 @@
 
         if (porBox && pocketStationInfo) {
             const newestPor = getNewestVerifiedPorMeta();
-            const totLiab = K.parseNonNegBigInt((newestPor && newestPor.por_total_liabilities_nah) ?? pocketStationInfo.pocket_liabilities_nahs, K.MAX_NAH_SUPPLY) ?? 0n;
+            const totLiab = K.nahBig((newestPor && newestPor.por_total_liabilities_nah) ?? pocketStationInfo.pocket_liabilities_nahs);
             const porSeq = (newestPor && newestPor.por_seq) || 1;
             const vAddr = pocketStationInfo.vault_address;
 
@@ -2277,12 +2340,12 @@
             }
 
             porBox.innerHTML = `
-                <div style="color:var(--zap-gold); font-weight:700; margin-bottom:3px;">🛡️ Live 1-for-1 Reserve Proof #${esc(porSeq)}</div>
+                <div style="color:var(--gold-orange); font-weight:700; margin-bottom:3px;">🛡️ Live 1-for-1 Reserve Proof #${esc(porSeq)}</div>
                 <div>• Your Verified Balance: <strong style="color:var(--tone-dark-cyan);">${K.formatNahInt(balBig)}</strong></div>
                 <div>• Total Owed to All Pockets: <strong>${K.formatNahInt(totLiab)}</strong></div>
                 <div>• Bitcoin Timechain Vault: ${timechainVaultLine}</div>
                 <div style="margin-top:4px; word-break:break-all;">
-                    • Vault Address: <a href="https://mempool.space/address/${esc(vAddr)}" target="_blank" rel="noopener noreferrer" style="color:var(--zap-gold); text-decoration:underline;">${shortAddress(vAddr)} ↗</a>
+                    • Vault Address: <a href="https://mempool.space/address/${esc(vAddr)}" target="_blank" rel="noopener noreferrer" style="color:var(--gold-glint); text-decoration:underline;">${shortAddress(vAddr)} ↗</a>
                 </div>
                 <div style="margin-top:3px; color:${gate.severeAlert ? "var(--tone-dark-err)" : "var(--tone-dark-ok)"}; font-weight:700;">
                     ${esc(gate.reason || h.reason || "1-for-1 backed on the Bitcoin timechain")}
@@ -2292,13 +2355,13 @@
 
         if (subEl) {
             if (isColdRegisterUnlocked()) {
-                subEl.innerHTML = `<span style="color:var(--zap-gold);">❄️ Station Cold Register Address — open 🏪 MERCHANT for live Shop Register.</span>`;
+                subEl.innerHTML = `<span style="color:var(--gold-glint);">❄️ Station Cold Register Address — open 🏪 MERCHANT for live Shop Register.</span>`;
             } else if (!walletStateSnap) {
                 subEl.textContent = navigator.onLine === false ? "Reconnect to sync Pocket balance with your Station." : "Syncing Pocket balance with Station...";
             } else {
                 const { baseFloorBig, openFloorBig, minTapBig, minKeepOpenZapBig, minFirstZapReadyBig } = getPocketZapFloorBounds(pocketStationInfo);
-                const maxPartial = K.parseNonNegBigInt(walletStateSnap.pocket_bounds && walletStateSnap.pocket_bounds.max_partial_send_nah, K.MAX_NAH_SUPPLY) ?? 0n;
-                const maxSpend = K.parseNonNegBigInt(walletStateSnap.pocket_bounds && walletStateSnap.pocket_bounds.max_spendable_send_nah, K.MAX_NAH_SUPPLY) ?? 0n;
+                const maxPartial = K.nahBig(walletStateSnap.pocket_bounds && walletStateSnap.pocket_bounds.max_partial_send_nah);
+                const maxSpend = K.nahBig(walletStateSnap.pocket_bounds && walletStateSnap.pocket_bounds.max_spendable_send_nah);
 
                 if (balBig === 0n) {
                     subEl.textContent = minFirstZapReadyBig > openFloorBig
@@ -2349,7 +2412,7 @@
                         cards.push(`
                             <div class="pending-card flex-between">
                                 <div>
-                                    <strong style="color:var(--tone-accent);">📤 Bitcoin Timechain Withdrawal Confirming (-${K.formatNahInt(w.amount_nah)})</strong>
+                                    <strong style="color:var(--tone-warn);">📤 Bitcoin Timechain Withdrawal Confirming (-${K.formatNahInt(w.amount_nah)})</strong>
                                     <div style="font-size:10.5px; color:var(--tone-body);">To ${shortAddress(w.recipient_address)} • Confirming (3 blocks)</div>
                                 </div>
                                 <a href="https://mempool.space/tx/${esc(w.txid)}" target="_blank" rel="noopener noreferrer" class="zap-mini-btn" style="text-decoration:none;">Tx ↗</a>
@@ -2386,7 +2449,7 @@
                 const peerDisplay = peerHandle ? `${esc(peerHandle)} (${shortAddress(peerAddr)})` : shortAddress(peerAddr);
 
                 let sign = isSent ? "-" : "+";
-                let color = isSent ? "var(--tone-err)" : "var(--tone-ok)";
+                let color = isSent ? "var(--tone-warn)" : "var(--tone-ok)";
                 let actionDesc;
 
                 if (isDep) actionDesc = "📥 Bitcoin Timechain Top-Up Credited";
@@ -2395,7 +2458,7 @@
                 else if (isSent) actionDesc = `⚡ Zapped ${peerDisplay}`;
                 else actionDesc = `⚡ Received from ${peerDisplay}`;
 
-                const feeBig = K.parseNonNegBigInt(tx.operator_fee_nah ?? 0, K.MAX_NAH_SUPPLY) ?? 0n;
+                const feeBig = K.nahBig(tx.operator_fee_nah ?? 0);
                 const feeNote = (isSent && feeBig > 0n) ? ` • Fee: ${K.formatNahInt(feeBig)}` : "";
 
                 rows.push(`
