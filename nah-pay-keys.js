@@ -1,14 +1,27 @@
-// nah-pay-keys.js (v5.1) — Layer 1A: Secp256k1, BIP-340 Schnorr, Bech32m, URIs, QR SVG & BIP-86 AES-GCM Vault
+// nah-pay-keys.js (v5.2) — Layer 1A: Secp256k1, BIP-340 Schnorr, Bech32m, URIs, QR SVG & BIP-86 AES-GCM Vault
 
 (function () {
     "use strict";
 
+    const BUILD_ID = "5.2";
     const cipherApi = window.crypto;
 
     function assertCipherApiReady() {
         if (!cipherApi || !cipherApi.subtle || typeof cipherApi.getRandomValues !== "function") {
             throw new Error("Secure HTTPS Context Required: Browser cryptographic API is unavailable.");
         }
+    }
+
+    function assertBuildVersion(mod, modName) {
+        if (!mod || mod.BUILD_ID !== BUILD_ID) {
+            const got = (mod && mod.BUILD_ID) ? `v${mod.BUILD_ID}` : "an older cached file";
+            const err = new Error(
+                `Browser cache mismatch on ${modName} (${got} vs. v${BUILD_ID}) — hard-refresh this page (Cmd+Shift+R or Ctrl+F5) so all nah pay v${BUILD_ID} files load together.`
+            );
+            err.isBuildMismatch = true;
+            throw err;
+        }
+        return mod;
     }
 
     // --- 1. IMMUTABLE PROTOCOL, SECP256K1 & VAULT STORAGE CONSTANTS (v8.0 PARITY) ---
@@ -846,19 +859,27 @@
         return rawUri.replace(/\(/g, "%28").replace(/\)/g, "%29");
     }
 
+    function tryDecodePercentOnce(s) {
+        try { return decodeURIComponent(s); } catch (e) { return s; }
+    }
+
+    function resolveWebQrBaseUrl(loc, cleanUri) {
+        const defaultBase = "https://pay.nahkahmotors.com/";
+        if (!loc || (loc.protocol !== "https:" && loc.protocol !== "http:")) return defaultBase;
+        if (isLoopbackHost(loc.hostname || "")) {
+            const stMatch = /[?&]station=([^&#]+)/i.exec(cleanUri);
+            const uriTargetsLoop = Boolean(stMatch && stMatch[1] && isLoopbackStationUrl(tryDecodePercentOnce(stMatch[1])));
+            if (!uriTargetsLoop) return defaultBase;
+        }
+        const cleanPath = String(loc.pathname || "/").replace(/\/index\.html?$/i, "/");
+        return `${loc.origin}${cleanPath.startsWith("/") ? cleanPath : "/" + cleanPath}`;
+    }
+
     function encodeNahWebQrUrl(rawNahUri) {
         const cleanUri = String(rawNahUri ?? "").trim();
         let base = "https://pay.nahkahmotors.com/";
-        try {
-            if (window.location && (window.location.protocol === "https:" || window.location.protocol === "http:")) {
-                base = `${window.location.origin}${window.location.pathname || "/"}`;
-            }
-        } catch (e) {}
+        try { base = resolveWebQrBaseUrl(window.location, cleanUri); } catch (e) {}
         return `${base}#${cleanUri}`;
-    }
-
-    function tryDecodePercentOnce(s) {
-        try { return decodeURIComponent(s); } catch (e) { return s; }
     }
 
     function extractEmbeddedBech32Set(rawStr) {
@@ -1287,7 +1308,7 @@
         const v7Uri = encodeNahPaymentUri({
             recipientAddress: "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr",
             stationUrl: "https://station.nahkahmotors.com",
-            memo: "SN (v5.1)"
+            memo: "SN (v5.2)"
         });
         if (buildQrMatrix(`https://pay.nahkahmotors.com/#${v7Uri}`).length < 45) {
             throw new Error("QR Version 7+ matrix self-test failed.");
@@ -1873,14 +1894,25 @@
             const safeUri = encodeNahPaymentUri({
                 recipientAddress: account.address,
                 stationUrl: "https://station.nahkahmotors.com",
-                memo: "SN (v5.1)"
+                memo: "SN (v5.2)"
             });
+            const loopUri = encodeNahPaymentUri({
+                recipientAddress: account.address,
+                stationUrl: "http://127.0.0.1:8090"
+            });
+            if (
+                resolveWebQrBaseUrl({ protocol: "https:", hostname: "pay.nahkahmotors.com", origin: "https://pay.nahkahmotors.com", pathname: "/index.html" }, safeUri) !== "https://pay.nahkahmotors.com/" ||
+                resolveWebQrBaseUrl({ protocol: "http:", hostname: "localhost", origin: "http://localhost:8080", pathname: "/index.html" }, safeUri) !== "https://pay.nahkahmotors.com/" ||
+                resolveWebQrBaseUrl({ protocol: "http:", hostname: "127.0.0.1", origin: "http://127.0.0.1:8080", pathname: "/index.html" }, loopUri) !== "http://127.0.0.1:8080/"
+            ) {
+                throw new Error("Web QR base URL normalization self-test failed.");
+            }
             const decProse = decodeNahPaymentUri(
                 `Zap me on Stacker News: [⚡ Zap [100k] nahs](https://pay.nahkahmotors.com/#${safeUri}).`,
                 "https://station.nahkahmotors.com",
                 true
             );
-            if (safeUri.includes("(") || safeUri.includes(")") || decProse.memo !== "SN (v5.1)" || decProse.station_url !== "https://station.nahkahmotors.com") {
+            if (safeUri.includes("(") || safeUri.includes(")") || decProse.memo !== "SN (v5.2)" || decProse.station_url !== "https://station.nahkahmotors.com") {
                 throw new Error("Embedded Markdown URI codec self-test failed.");
             }
             let multiRejected = false;
@@ -1893,7 +1925,7 @@
                 throw new Error("Multi-address ambiguity guard self-test failed.");
             }
 
-            const testDigest = await sha256(utf8Bytes("nah_pay_v51_selftest"));
+            const testDigest = await sha256(utf8Bytes("nah_pay_v52_selftest"));
             const sig64 = await signSchnorrBip340(testDigest, tweakedPriv32);
             if (!(await verifySchnorrHex(bytesToHex(sig64), testDigest, account.outputPubkeyHex))) {
                 throw new Error("BIP-340 Schnorr signature self-test failed.");
@@ -1905,6 +1937,7 @@
     }
 
     window.NahPayKeys = Object.freeze({
+        BUILD_ID, assertBuildVersion,
         MAX_NAH_SUPPLY, MAX_SATS_SUPPLY, MIN_RELAY_FEERATE_SAT_VB, MAX_FEERATE_SAT_VB,
         MAX_DEPOSIT_PACKETS_PER_TX, MAX_USER_SAT_INPUTS_PER_WITHDRAW, HTTP_CEREMONY_TIMEOUT_MS,
         putBoundedLru, escapeHtml, utf8Bytes, truncateUtf8Str, isHexStr,
@@ -1923,7 +1956,7 @@
 
     // Ephemeral Layer-1 internal handoff consumed and deleted immediately by nah-pay-core.js
     window.__NahPayL1 = Object.freeze({
-        PROTOCOL_TAG_V, NAH_RUNE_BLOCK, NAH_RUNE_TX,
+        BUILD_ID, PROTOCOL_TAG_V, NAH_RUNE_BLOCK, NAH_RUNE_TX,
         INTERNAL_CARRIER_SATS, EXTERNAL_CARRIER_SATS, MIN_BTC_CHANGE_SATS,
         MIN_USER_SAT_UTXO, MAX_SAFE_MINER_FEE_SATS, MAX_DEPOSIT_MINER_FEE_SATS,
         MAX_EXPLORER_TIP_DELTA_BLOCKS,
