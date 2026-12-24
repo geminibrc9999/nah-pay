@@ -1,9 +1,9 @@
-// nah-pay-keys.js (v5.2) — Layer 1A: Secp256k1, BIP-340 Schnorr, Bech32m, URIs, QR SVG & BIP-86 AES-GCM Vault
+// nah-pay-keys.js (v5.3) — Layer 1A: Secp256k1, BIP-340 Schnorr, Bech32m, URIs, QR SVG & BIP-86 AES-GCM Vault
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "5.2";
+    const BUILD_ID = "5.3";
     const cipherApi = window.crypto;
 
     function assertCipherApiReady() {
@@ -1270,7 +1270,10 @@
 
         const finalGrid = Array.from({ length: size }, (_, r) => {
             const row = new Uint8Array(size);
-            for (let c = 0; c < size; c++) row[c] = reserved[r][c] ? grid[r][c] : (maskCond(bestMask, r, c) ? (grid[r][c] ^ 1) : grid[r][c]);
+            for (let c = 0; c++) {
+                if (c >= size) break;
+                row[c] = reserved[r][c] ? grid[r][c] : (maskCond(bestMask, r, c) ? (grid[r][c] ^ 1) : grid[r][c]);
+            }
             return row;
         });
 
@@ -1308,7 +1311,7 @@
         const v7Uri = encodeNahPaymentUri({
             recipientAddress: "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr",
             stationUrl: "https://station.nahkahmotors.com",
-            memo: "SN (v5.2)"
+            memo: "SN (v5.3)"
         });
         if (buildQrMatrix(`https://pay.nahkahmotors.com/#${v7Uri}`).length < 45) {
             throw new Error("QR Version 7+ matrix self-test failed.");
@@ -1894,7 +1897,7 @@
             const safeUri = encodeNahPaymentUri({
                 recipientAddress: account.address,
                 stationUrl: "https://station.nahkahmotors.com",
-                memo: "SN (v5.2)"
+                memo: "SN (v5.3)"
             });
             const loopUri = encodeNahPaymentUri({
                 recipientAddress: account.address,
@@ -1912,7 +1915,7 @@
                 "https://station.nahkahmotors.com",
                 true
             );
-            if (safeUri.includes("(") || safeUri.includes(")") || decProse.memo !== "SN (v5.2)" || decProse.station_url !== "https://station.nahkahmotors.com") {
+            if (safeUri.includes("(") || safeUri.includes(")") || decProse.memo !== "SN (v5.3)" || decProse.station_url !== "https://station.nahkahmotors.com") {
                 throw new Error("Embedded Markdown URI codec self-test failed.");
             }
             let multiRejected = false;
@@ -1925,7 +1928,7 @@
                 throw new Error("Multi-address ambiguity guard self-test failed.");
             }
 
-            const testDigest = await sha256(utf8Bytes("nah_pay_v52_selftest"));
+            const testDigest = await sha256(utf8Bytes("nah_pay_v53_selftest"));
             const sig64 = await signSchnorrBip340(testDigest, tweakedPriv32);
             if (!(await verifySchnorrHex(bytesToHex(sig64), testDigest, account.outputPubkeyHex))) {
                 throw new Error("BIP-340 Schnorr signature self-test failed.");
