@@ -1,9 +1,9 @@
-// nah-pay-pocket.js (v5.4) — Layer 2: Station Transport, Unified PoR Gate, Seed Pad, Dashboard & Zap Hub
+// nah-pay-pocket.js (v5.5) — Layer 2: Station Transport, Unified PoR Gate, Seed Pad, Dashboard & Zap Hub
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "5.4";
+    const BUILD_ID = "5.5";
     const K = window.NahPayKeys;
     if (!K || typeof K.runSelfTest !== "function" || typeof K.assertBuildVersion !== "function") {
         throw new Error("Wallet modules (nah-pay-keys.js & nah-pay-core.js) must load before nah-pay-pocket.js.");
@@ -1202,6 +1202,45 @@
         if (!pocketStationInfo && navigator.onLine !== false) {
             await connectPocketStation(activePocketStationUrl, true, false);
         }
+        if (
+            actionMode === "deposit" &&
+            navigator.onLine !== false &&
+            pocketStationInfo &&
+            (!pocketUrlBinding || pocketUrlBinding.ok) &&
+            pocketStationHealth &&
+            pocketStationHealth.explorerOfflineOnly &&
+            pocketStationHealth.proofsOk &&
+            !pocketStationHealth.confirmedDeficit &&
+            pocketStationInfo.indexer_synced !== false
+        ) {
+            const stAtStart = activePocketStationUrl;
+            const infoAtStart = pocketStationInfo;
+            const newestPor = getNewestVerifiedPorMeta();
+            const porCheck = (walletProofStatus && walletProofStatus.ok)
+                ? walletProofStatus
+                : {
+                    ok: true,
+                    equivocation: false,
+                    totalLiabilitiesNah: K.nahBig((newestPor && newestPor.por_total_liabilities_nah) ?? infoAtStart.pocket_liabilities_nahs),
+                    porSeq: Number((newestPor && newestPor.por_seq) || 1),
+                    reason: "Verified"
+                };
+            const { vaultStatus, health } = await evaluateVerifiedStationHealth({
+                stationInfo: infoAtStart,
+                urlBind: pocketUrlBinding,
+                porCheck,
+                porMetaOverride: newestPor || infoAtStart.por_root,
+                forceVaultRefresh: true,
+                nonBlockingVaultRefresh: false
+            });
+            if (activePocketStationUrl === stAtStart && pocketStationInfo === infoAtStart) {
+                pocketStationHealth = { ...health, vaultTimechain: vaultStatus };
+                renderStationTelemetryUi();
+                if (unlockedAccount && K.isSessionUnlocked()) {
+                    await renderPocketDashboardUi();
+                }
+            }
+        }
         const gate = getPocketStationGate();
         const allowed = actionMode === "withdraw" ? gate.allowWithdraw : (actionMode === "deposit" ? gate.allowDeposit : gate.allowSend);
         if (!allowed) {
@@ -1953,6 +1992,8 @@
         let availNah = rawNah;
         let availWithdrawFee = rawFee;
         let availDepositFee = rawFee;
+        const mergedConfirmingCoins = (base.confirmingCoins || []).slice();
+        let extraConfirmingNah = 0n;
         let lockedNahCnt = 0;
         let lockedNahTot = 0n;
         let lockedFeeCnt = 0;
@@ -1984,22 +2025,47 @@
             if (stCoins && typeof stCoins === "object") {
                 const stNahSet = new Set((stCoins.nah_coins || []).map((c) => String((c && c.outpoint) || "").toLowerCase()));
                 const stFeeSet = new Set((stCoins.btc_fee_coins || []).map((c) => String((c && c.outpoint) || "").toLowerCase()));
+                const stConfirmingMap = new Map();
+                for (const cc of (stCoins.confirming_coins || [])) {
+                    const op = String((cc && cc.outpoint) || "").toLowerCase();
+                    if (op) stConfirmingMap.set(op, Math.max(0, Math.floor(Number(cc.confirmations || 0))));
+                }
                 const syncMode = String((pocketStationInfo && pocketStationInfo.sync_mode) || "").toUpperCase();
                 const isExplorerBacked = syncMode !== "SOVEREIGN_NODE";
 
-                if (!isExplorerBacked || stNahSet.size > 0) {
+                if (!isExplorerBacked || stNahSet.size > 0 || rawNah.some((nc) => stConfirmingMap.has(nc.outpoint))) {
                     availNah = [];
                     for (const nc of rawNah) {
-                        if (stNahSet.has(nc.outpoint)) availNah.push(nc);
-                        else { lockedNahCnt++; lockedNahTot += nc.nah; }
+                        if (stNahSet.has(nc.outpoint)) {
+                            availNah.push(nc);
+                        } else if (stConfirmingMap.has(nc.outpoint)) {
+                            extraConfirmingNah += nc.nah;
+                        } else if (!isExplorerBacked || stNahSet.size > 0) {
+                            lockedNahCnt++;
+                            lockedNahTot += nc.nah;
+                        } else {
+                            availNah.push(nc);
+                        }
                     }
                 }
 
+                const seenConfOps = new Set(mergedConfirmingCoins.map((c) => String((c && c.outpoint) || "").toLowerCase()));
                 availWithdrawFee = [];
                 const lockedFeeOps = new Set();
                 for (const fc of rawFee) {
                     if (stFeeSet.has(fc.outpoint)) {
                         availWithdrawFee.push(fc);
+                    } else if (stConfirmingMap.has(fc.outpoint)) {
+                        if (!seenConfOps.has(fc.outpoint)) {
+                            seenConfOps.add(fc.outpoint);
+                            mergedConfirmingCoins.push({
+                                outpoint: fc.outpoint,
+                                txid: fc.txid,
+                                vout: fc.vout,
+                                sats: fc.sats,
+                                confirmations: stConfirmingMap.get(fc.outpoint) || 2
+                            });
+                        }
                     } else if (!seenHints.has(fc.outpoint)) {
                         continue;
                     } else if (isExplorerBacked && (await K.isOpenRunestoneOutpoint(fc.txid, fc.vout, fc.blockHeight))) {
@@ -2019,8 +2085,8 @@
 
         return {
             synced_tip: base.tipHeight, nah_coins: availNah, deposit_btc_fee_coins: availDepositFee,
-            btc_fee_coins: availWithdrawFee, confirming_coins: base.confirmingCoins || [],
-            incoming_confirming_nah: base.incomingConfirmingNah || 0n,
+            btc_fee_coins: availWithdrawFee, confirming_coins: mergedConfirmingCoins,
+            incoming_confirming_nah: (base.incomingConfirmingNah || 0n) + extraConfirmingNah,
             locked_nah_coins_count: lockedNahCnt, locked_nah_total: lockedNahTot,
             locked_btc_fee_coins_count: lockedFeeCnt, locked_btc_fee_sats: lockedFeeSats,
             cloud_unverified_fee_coins_count: cloudUnverifiedCnt, cloud_unverified_fee_sats: cloudUnverifiedSats
