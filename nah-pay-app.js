@@ -1,9 +1,9 @@
-// nah-pay-app.js (v6.2) — Layer 3B: 4-Tab Router, Deep-Link & Multi-Tab Zap Controller, Live Receive/Scan QR Drawers, Keyless Shop Register & Public Inspector
+// nah-pay-app.js (v6.3) — Layer 3B: 4-Tab Router, Deep-Link & Multi-Tab Zap Controller, Live Receive/Scan QR Drawers, Keyless Shop Register & Public Inspector
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "6.2";
+    const BUILD_ID = "6.3";
     const POS_POLL_MS = 2200;
     const POS_IDLE_POLL_MS = 5500;
     const RECV_POLL_MS = 2800;
@@ -264,8 +264,9 @@
     ) {
         const clean = K.normLower(rawAddr);
         if (!K.isValidP2trAddress(clean)) return "";
+        const stAttr = stationUrl ? ` data-inspect-station="${esc(stationUrl)}"` : "";
         const inspectHtml = allowInspect
-            ? ` <button type="button" class="zap-mini-btn" data-inspect-query="${esc(clean)}" title="Inspect this bc1p address on this Station">🔎 INSPECT</button>`
+            ? ` <button type="button" class="zap-mini-btn" data-inspect-query="${esc(clean)}"${stAttr} title="Inspect this bc1p address on this Station">🔎 INSPECT</button>`
             : "";
         const copyHtml = ` <button type="button" class="zap-mini-btn" data-copy-text="${esc(clean)}" title="Copy bc1p address">📋 COPY bc1p</button>`;
         if (!allowZap || clean === posColdAddress || !canZapCustomerFromRegister(clean)) {
@@ -1372,7 +1373,7 @@
             ? `
                 <div class="mono fs-xs break-all txt-ink mt-1">
                     🏛️ Hot Vault: <strong>${P.formatAddressHighlight(vaultAddr)}</strong>
-                    <button type="button" class="zap-mini-btn" data-inspect-query="${esc(vaultAddr)}">🔎 INSPECT</button>
+                    <button type="button" class="zap-mini-btn" data-inspect-query="${esc(vaultAddr)}" data-inspect-station="${esc(activePosStationUrl)}">🔎 INSPECT</button>
                     <button type="button" class="zap-mini-btn" data-copy-text="${esc(vaultAddr)}">📋 COPY</button>
                 </div>
             `
@@ -1730,7 +1731,6 @@
             stationUrl,
             emptyHtml: `No payments recorded yet for ${P.shortAddress(coldAddr)}.`,
             includeSeconds: true,
-            inspectableCodes: true,
             isStaleFn: isStale,
             describeTxFn: (tx) => {
                 const isInstantPocket = String(tx.rail || "").trim().toUpperCase() === "POCKET_TO_POCKET";
@@ -1755,8 +1755,8 @@
     function describeRailLabel(rawRail, isColdTarget = false) {
         const rail = String(rawRail || "").trim().toUpperCase();
         if (rail === "POCKET_DEPOSIT") return "📥 Bitcoin Timechain Top-Up Credited (3+ Confirmations)";
-        if (rail === "POCKET_WITHDRAW") return "📤 Bitcoin Timechain Withdrawal / Payout (Fee Paid in sats)";
-        if (rail === "SPONSORED_WITHDRAW") return "⚡ Bitcoin Timechain Withdrawal / Payout (0-sat, Fee Paid in nahs)";
+        if (rail === "POCKET_WITHDRAW") return "📤 Bitcoin Timechain Payout (Fee Paid in sats)";
+        if (rail === "SPONSORED_WITHDRAW") return "⚡ Bitcoin Timechain Payout (0 sats Needed — Fee Paid in nahs)";
         if (rail === "POCKET_TO_POCKET") {
             return isColdTarget
                 ? "🏪 Instant Counter Checkout (Queued for Cold Wallet Sweep)"
@@ -1765,9 +1765,14 @@
         return rail || "UNKNOWN";
     }
 
-    async function ensurePosStationLoadedForLookup() {
+    async function ensurePosStationLoadedForLookup(preferredStationUrl = "") {
         const stInp = byId("pos-station-input");
-        const wantUrl = (stInp && stInp.value.trim()) ? K.coerceStationInputUrl(stInp.value, true) : activePosStationUrl;
+        let wantUrl = activePosStationUrl;
+        if (preferredStationUrl) {
+            wantUrl = K.coerceStationInputUrl(preferredStationUrl, true);
+        } else if (stInp && stInp.value.trim()) {
+            wantUrl = K.coerceStationInputUrl(stInp.value, true);
+        }
         if (!posStationInfo || !posColdAddress || wantUrl !== activePosStationUrl) {
             const ok = await loadMerchantPosStation(wantUrl, false);
             if (!ok || !posStationInfo) {
@@ -1816,7 +1821,7 @@
         }
     }
 
-    async function runPosPublicLookup(overrideRawQuery = undefined, scrollResult = false) {
+    async function runPosPublicLookup(overrideRawQuery = undefined, scrollResult = false, preferredStationUrl = "") {
         const inp = byId("pos-lookup-input");
         const btn = byId("btn-pos-lookup");
         const clearBtn = byId("btn-pos-lookup-clear");
@@ -1863,14 +1868,15 @@
                     resEl.innerHTML = renderLookupDarkCard({
                         title: "⛓️ Bitcoin Timechain Self-Custody Address",
                         monoSubHtml: esc(parsed.address),
-                        bodyHtml: `<div>Station Pockets use Taproot (<span class="inline-code">bc1p...</span>) addresses — copy this <span class="inline-code">bc1q</span>, <span class="inline-code">1...</span>, or <span class="inline-code">3...</span> address to check direct Bitcoin timechain holdings on the sovereign explorer above.</div>`,
+                        bodyHtml: `<div>Station Pockets use modern Bitcoin (<span class="inline-code">bc1p...</span>) addresses — copy this <span class="inline-code">bc1q</span>, <span class="inline-code">1...</span>, or <span class="inline-code">3...</span> address to check direct Bitcoin timechain holdings on the sovereign explorer above.</div>`,
                         copyText: parsed.address,
                         copyLabel: "📋 COPY ADDRESS"
                     });
                     return;
                 }
 
-                const { stationUrl, stationInfo } = await ensurePosStationLoadedForLookup();
+                const lookupStationHint = preferredStationUrl || (parsed.kind === "receipt" ? parsed.stationUrl : "");
+                const { stationUrl, stationInfo } = await ensurePosStationLoadedForLookup(lookupStationHint);
                 if (myLookupSeq !== posLookupSeq) return;
 
                 if (parsed.kind === "match_code") {
@@ -1894,7 +1900,7 @@
                         parsed = { kind: "receipt", transferId: matchedTids[0], stationUrl: origRemoteStationUrl };
                     } else if (matchedTids.length > 1) {
                         const chipsHtml = matchedTids.map((tid) =>
-                            `<button type="button" class="zap-inline-btn" data-inspect-query="${esc(tid)}">🔎 ${esc(parsed.matchCode)} (${esc(tid.slice(0, 12))}...)</button>`
+                            `<button type="button" class="zap-inline-btn" data-inspect-query="${esc(tid)}" data-inspect-station="${esc(stationUrl)}">🔎 ${esc(parsed.matchCode)} (${esc(tid.slice(0, 12))}...)</button>`
                         ).join("");
                         resEl.innerHTML = `
                             ${remoteCodeBanner}
@@ -1958,17 +1964,17 @@
                                 <strong class="mono txt-blue">${esc(K.formatNahInt(amtBig))}</strong>
                             </div>
                             <div class="quote-row">
-                                <span>• Operator Fee:</span>
+                                <span>• Station Fee:</span>
                                 <strong class="mono">${esc(K.formatNahInt(opFeeBig))}</strong>
                             </div>
                             ${stSatsBig > 0n ? `
                                 <div class="quote-row">
-                                    <span>• Station Exit Fee:</span>
+                                    <span>• Exit Fee:</span>
                                     <strong class="mono">${esc(K.formatSatsInt(stSatsBig))}</strong>
                                 </div>
                             ` : ""}
                             <div class="quote-row">
-                                <span>• Settlement Rail:</span>
+                                <span>• Payment Method:</span>
                                 <strong>${esc(describeRailLabel(railUpper, isColdRecip))}</strong>
                             </div>
                             <div class="quote-row">
@@ -1976,7 +1982,7 @@
                                 <strong class="mono">${esc(P.formatLocalTime(rcpt.created_at, true))}</strong>
                             </div>
                             <div class="quote-row-total fs-xs break-all">
-                                <div>• <strong>Receipt ID:</strong> <span class="mono">${esc(tid)}</span> <button type="button" class="zap-mini-btn" data-copy-text="${esc(tid)}">📋 COPY ID</button>${rawJsonUrl ? ` <a href="${esc(rawJsonUrl)}" target="_blank" rel="noopener noreferrer" class="receipt-proof-link">Raw JSON ↗</a>` : ""}</div>
+                                <div>• <strong>Receipt ID:</strong> <span class="mono">${esc(tid)}</span> <button type="button" class="zap-mini-btn" data-copy-text="${esc(tid)}">📋 COPY ID</button>${rawJsonUrl ? ` <a href="${esc(rawJsonUrl)}" target="_blank" rel="noopener noreferrer" class="receipt-proof-link">Raw Receipt ↗</a>` : ""}</div>
                                 <div class="mt-2">• <strong>From${senderName ? ` (${esc(senderName)})` : ""}:</strong> <span class="mono">${P.formatAddressHighlight(senderClean)}</span>${renderPayerActionButtonsHtml(senderClean, stationUrl, { allowZap: true, allowInspect: true, onDarkBg: false })}</div>
                                 <div class="mt-2">• <strong>To${recipName ? ` (${esc(recipName)})` : ""}:</strong> <span class="mono">${P.formatAddressHighlight(recipClean)}</span>${renderPayerActionButtonsHtml(recipClean, stationUrl, { allowZap: !isColdRecip, allowInspect: true, onDarkBg: false })}</div>
                             </div>
@@ -2009,8 +2015,8 @@
                         bodyHtml: `
                             <div>• Vault Backing Balance: <strong class="txt-blue">${esc(K.formatNahInt(vaultBig))}</strong></div>
                             <div>• Total Owed to Active Pockets (${activePockets.toLocaleString("en-US")}): <strong class="txt-white">${esc(K.formatNahInt(liabBig))}</strong></div>
-                            <div>• Available Operator Surplus: <strong class="txt-gold">${esc(K.formatNahInt(surplusBig))}</strong></div>
-                            <div>• Plain sats Miner Fee Reserve: <strong class="txt-white">${esc(K.formatSatsInt(usableSats))}</strong>${memSats > 0n ? ` (+ ${esc(K.formatSatsInt(memSats))} confirming)` : ""}</div>
+                            <div>• Shop / Operator Surplus (Above 1-for-1 Backing): <strong class="txt-gold">${esc(K.formatNahInt(surplusBig))}</strong></div>
+                            <div>• Plain sats Fee Reserve: <strong class="txt-white">${esc(K.formatSatsInt(usableSats))}</strong>${memSats > 0n ? ` (+ ${esc(K.formatSatsInt(memSats))} confirming)` : ""}</div>
                             <div>• Total Swept to Cold Wallet: <strong class="txt-blue">${esc(K.formatNahInt(sweptNah))}</strong> + <strong>${esc(K.formatSatsInt(sweptSats))}</strong></div>
                             <div>• Signed Reserve Proof #${esc(porSeq)}: <strong>${esc(P.formatLocalTime(porRoot.por_root_ts, true))}</strong></div>
                         `,
@@ -2023,11 +2029,11 @@
                 if (cleanAddr === stSignAddr) {
                     resEl.innerHTML = renderLookupDarkCard({
                         prefixHtml: remoteBannerHtml,
-                        title: "🔑 Station BIP-340 Signing Public Key Address",
+                        title: "🔑 Station Receipt & Proof Signing Key",
                         monoSubHtml: P.formatAddressHighlight(stSignAddr),
                         bodyHtml: `
                             <div>
-                                This internal Station key (<span class="mono">${esc(stationInfo.station_pubkey_hex)}</span>) signs payment receipts and 1-for-1 reserve proofs. Customer reserves are held in the Station's Hot Vault (<button type="button" class="zap-mini-btn" data-inspect-query="${esc(vaultAddr)}">🔎 INSPECT HOT VAULT</button>).
+                                This internal cryptographic signing key (<span class="mono">${esc(stationInfo.station_pubkey_hex)}</span>) signs payment receipts and 1-for-1 reserve proofs. Customer reserves are held in the Station's Hot Vault (<button type="button" class="zap-mini-btn" data-inspect-query="${esc(vaultAddr)}" data-inspect-station="${esc(stationUrl)}">🔎 INSPECT HOT VAULT</button>).
                             </div>
                         `,
                         copyText: stSignAddr,
@@ -2105,11 +2111,11 @@
                         </div>
                         <div class="quote-row">
                             <span>• Pocket Balance on Station:</span>
-                            <strong class="mono txt-blue">${isColdReg ? "0 nahs (Direct Cold Sweep Target)" : esc(K.formatNahInt(balBig))}</strong>
+                            <strong class="mono txt-blue">${isColdReg ? "0 nahs (Shop Cold Wallet — Sales Sweep Automatically)" : esc(K.formatNahInt(balBig))}</strong>
                         </div>
                         ${!isColdReg ? `
                             <div class="quote-row">
-                                <span>• Pocket Step Counter:</span>
+                                <span>• Pocket Payment Step:</span>
                                 <strong class="mono">#${esc(nextNonce)}</strong>
                             </div>
                         ` : ""}
@@ -2122,7 +2128,7 @@
                             <strong class="mono">${esc(P.formatLocalTime(porProof.por_root_ts, true))}</strong>
                         </div>
                         <div class="quote-row quote-row-total fs-xs">
-                            <span>• Station Vault Backing:</span>
+                            <span>• Hot Vault Backing:</span>
                             <strong>${esc(vaultBackedTxt)} &ge; ${esc(K.formatNahInt(totLiabBig))} owed</strong>
                         </div>
                         ${settlementsHtml}
@@ -2140,7 +2146,6 @@
                     stationUrl,
                     emptyHtml: "No verified transactions recorded yet for this bc1p address on this Station.",
                     includeSeconds: true,
-                    inspectableCodes: true,
                     isStaleFn: () => (myLookupSeq !== posLookupSeq || stationUrl !== activePosStationUrl),
                     describeTxFn: (tx) => P.describeWalletTransferRow(tx, cleanAddr, {
                         coldAddress: posColdAddress,
@@ -2717,15 +2722,16 @@
                 if (stUrl) {
                     P.withButtonBusy(el, "🔄 LOADING...", async () => {
                         const ok = await loadMerchantPosStation(stUrl, true);
-                        if (ok && qVal) await runPosPublicLookup(qVal, true);
+                        if (ok && qVal) await runPosPublicLookup(qVal, true, stUrl);
                     });
                 }
             }],
             ["[data-inspect-query]", (el) => {
                 const qVal = el.getAttribute("data-inspect-query");
+                const stHint = el.getAttribute("data-inspect-station") || "";
                 if (qVal) {
                     if (activeTabId !== "tab-merchant") openPayTab("tab-merchant", true);
-                    runPosPublicLookup(qVal, true);
+                    runPosPublicLookup(qVal, true, stHint);
                 }
             }],
             ["[data-open-deposit]", () => D.openDepositDrawer()],
