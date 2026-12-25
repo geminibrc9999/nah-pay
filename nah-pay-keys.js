@@ -1,9 +1,9 @@
-// nah-pay-keys.js (v6.3) — Layer 1A: Secp256k1, BIP-340 Schnorr, Bech32m, URIs, Public Lookup Parser, QR SVG, PoR Verifiers & AES-GCM Vault
+// nah-pay-keys.js (v6.4) — Layer 1A: Secp256k1, BIP-340 Schnorr, Bech32m, URIs, Public Lookup Parser, QR SVG, PoR Verifiers & AES-GCM Vault
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "6.3";
+    const BUILD_ID = "6.4";
     const cipherApi = window.crypto;
 
     function assertCipherApiReady() {
@@ -116,7 +116,7 @@
         const cleaned = Array.from(String(val ?? ""))
             .map((ch) => {
                 const cp = ch.codePointAt(0) || 0;
-                return (cp >= 32 && cp !== 127) ? ch : " ";
+                return ((cp >= 32 && cp < 127) || cp >= 160) ? ch : " ";
             })
             .join("")
             .replace(/\s+/g, " ")
@@ -1120,16 +1120,15 @@
         const shortCodeMatch = SHORT_MATCH_CODE_RE.exec(cleaned);
         if (shortCodeMatch) return makeMatchCodeQuery(shortCodeMatch[1], shortCodeMatch[2]);
 
-        const addrCodeMatch = ADDR_THEN_CODE_RE.exec(cleaned);
-        if (addrCodeMatch) {
-            const paired = tryMakePairedCodeQuery(addrCodeMatch[1], addrCodeMatch[2], addrCodeMatch[3]);
-            if (paired) return paired;
-        }
-
-        const codeAddrMatch = CODE_THEN_ADDR_RE.exec(cleaned);
-        if (codeAddrMatch) {
-            const paired = tryMakePairedCodeQuery(codeAddrMatch[3], codeAddrMatch[1], codeAddrMatch[2]);
-            if (paired) return paired;
+        for (const [re, addrIdx, p1Idx, p2Idx] of [
+            [ADDR_THEN_CODE_RE, 1, 2, 3],
+            [CODE_THEN_ADDR_RE, 3, 1, 2]
+        ]) {
+            const m = re.exec(cleaned);
+            if (m) {
+                const paired = tryMakePairedCodeQuery(m[addrIdx], m[p1Idx], m[p2Idx]);
+                if (paired) return paired;
+            }
         }
 
         if (/^bc1q[a-z0-9]{11,87}$/i.test(cleaned) || /^[13][a-km-zA-HJ-NP-Z1-9]{24,35}$/.test(cleaned)) {
@@ -1998,12 +1997,11 @@
     }
 
     function isValidVaultEnvelope(v) {
+        if (!v || typeof v !== "object" || Number(v.v) !== 1) return false;
+        const iters = Number(v.iterations);
         return Boolean(
-            v && typeof v === "object" &&
-            Number(v.v) === 1 &&
-            Number.isInteger(Number(v.iterations)) &&
-            Number.isInteger(Number(v.iterations)) &&
-            Number(v.iterations) >= 100000 && Number(v.iterations) <= 10000000 &&
+            Number.isInteger(iters) &&
+            iters >= 100000 && iters <= 10000000 &&
             isHexStr(v.salt, 64) &&
             isHexStr(v.iv, 24) &&
             typeof v.ct === "string" && v.ct.length >= 32 && isEvenHexStr(v.ct)
@@ -2291,7 +2289,7 @@
 
         const DEF_ST = "https://station.nahkahmotors.com";
         const VEC_ADDR = "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr";
-        const safeUri = encodeNahPaymentUri({ recipientAddress: VEC_ADDR, stationUrl: DEF_ST, memo: "SN (v6.3)" });
+        const safeUri = encodeNahPaymentUri({ recipientAddress: VEC_ADDR, stationUrl: DEF_ST, memo: "SN (v6.4)" });
         if (buildQrMatrix(`https://pay.nahkahmotors.com/#${safeUri}`).length < 45) {
             throw new Error("QR Version 7+ matrix self-test failed.");
         }
@@ -2336,7 +2334,7 @@
             syncBoundUriTracker(trTest, { isUri: false, address: cachedNumsColdAddress }, null);
             if (
                 safeUri.includes("(") || safeUri.includes(")") ||
-                decProse.memo !== "SN (v6.3)" || !decProse.is_local_station ||
+                decProse.memo !== "SN (v6.4)" || !decProse.is_local_station ||
                 decAngle.station_url !== DEF_ST || decBarePunct.recipient_address !== VEC_ADDR ||
                 decPassthrough.is_local_station || decPassthrough.station_url !== DEF_ST ||
                 decColon.memo !== "Coffee & Tea!" || decColon.station_url !== DEF_ST ||
@@ -2369,7 +2367,7 @@
             try { decodeNahPaymentUri(`${VEC_ADDR} ${cachedNumsColdAddress}`, DEF_ST, true); } catch (e) { multiRejected = true; }
             if (!multiRejected) throw new Error("Multi-address ambiguity guard self-test failed.");
 
-            const testDigest = await sha256(utf8Bytes("nah_pay_v63_selftest"));
+            const testDigest = await sha256(utf8Bytes("nah_pay_v64_selftest"));
             const sig64 = await signSchnorrBip340(testDigest, tweakedPriv32);
             if (!(await verifySchnorrHex(bytesToHex(sig64), testDigest, account.outputPubkeyHex))) {
                 throw new Error("BIP-340 Schnorr signature self-test failed.");
