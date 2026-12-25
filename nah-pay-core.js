@@ -1,9 +1,9 @@
-// nah-pay-core.js (v5.7) — Layer 1B: SegWit Wire, Runestones, Dual-Explorer Tracer, L1 Vault Verifier & Tx Builders
+// nah-pay-core.js (v5.8) — Layer 1B: SegWit Wire, Runestones, Dual-Explorer Tracer, L1 Vault Verifier & Tx Builders
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "5.7";
+    const BUILD_ID = "5.8";
     const baseKeysApi = window.NahPayKeys;
     const L1 = window.__NahPayL1;
     if (!baseKeysApi || !L1) {
@@ -296,17 +296,20 @@
         return 0;
     }
 
-    async function fetchCachedJson(cacheMap, cacheKey, ttlMs, url, {
+    async function fetchCachedResource(cacheMap, cacheKey, ttlMs, url, {
         timeoutMs = 8500,
+        parseBody = null,
         isValid = null,
         maxEntries = TX_CACHE_MAX,
         notFoundTtlMs = 0,
         isNotFoundBody = null,
+        emptyValue = null,
         onNetError = null
     } = {}) {
         const entry = cacheMap.get(cacheKey);
         if (entry) {
-            const effTtl = (entry.val && entry.val.notFound && notFoundTtlMs > 0) ? notFoundTtlMs : ttlMs;
+            const isNf = Boolean(entry.val && typeof entry.val === "object" && entry.val.notFound);
+            const effTtl = (isNf && notFoundTtlMs > 0) ? notFoundTtlMs : ttlMs;
             if ((Date.now() - entry.at) <= effTtl) return entry.val;
             cacheMap.delete(cacheKey);
         }
@@ -319,10 +322,15 @@
             }
             if (!res.ok) {
                 if (typeof onNetError === "function") onNetError();
-                return null;
+                return emptyValue;
             }
-            const data = await res.json();
-            if (data && typeof data === "object") {
+            const data = parseBody ? (await parseBody(res)) : (await res.json());
+            if (parseBody) {
+                if (!isValid || isValid(data)) {
+                    writeTimedCache(cacheMap, cacheKey, data, maxEntries);
+                    return data;
+                }
+            } else if (data && typeof data === "object") {
                 if (notFoundTtlMs > 0 && isNotFoundBody && isNotFoundBody(data)) {
                     const nf = { notFound: true };
                     writeTimedCache(cacheMap, cacheKey, nf, maxEntries);
@@ -333,11 +341,9 @@
                     return data;
                 }
             }
-            if (typeof onNetError === "function") onNetError();
-        } catch (e) {
-            if (typeof onNetError === "function") onNetError();
-        }
-        return null;
+        } catch (e) {}
+        if (typeof onNetError === "function") onNetError();
+        return emptyValue;
     }
 
     async function fetchCachedTipHeight(slotKey, force, loaderFn, errMsg) {
@@ -377,30 +383,27 @@
     async function fetchMempoolTx(txid, onNetError = null) {
         const clean = cleanHex64(txid);
         return clean
-            ? await fetchCachedJson(MEMPOOL_TX_CACHE, clean, TX_CACHE_TTL_MS, `${MEMPOOL_API_BASE}/tx/${clean}`, { timeoutMs: 9000, onNetError })
+            ? await fetchCachedResource(MEMPOOL_TX_CACHE, clean, TX_CACHE_TTL_MS, `${MEMPOOL_API_BASE}/tx/${clean}`, { timeoutMs: 9000, onNetError })
             : null;
     }
 
     async function fetchMempoolTxHex(txid, onNetError = null) {
         const clean = cleanHex64(txid);
-        if (!clean) return "";
-        const cached = readTimedCache(MEMPOOL_HEX_CACHE, clean, TX_CACHE_TTL_MS);
-        if (cached) return cached;
-        try {
-            const hex = normLower(await fetchTextWithTimeout(`${MEMPOOL_API_BASE}/tx/${clean}/hex`, {}, 9000));
-            if (isEvenHexStr(hex)) {
-                writeTimedCache(MEMPOOL_HEX_CACHE, clean, hex, TX_CACHE_MAX);
-                return hex;
-            }
-        } catch (e) {}
-        if (typeof onNetError === "function") onNetError();
-        return "";
+        return clean
+            ? await fetchCachedResource(MEMPOOL_HEX_CACHE, clean, TX_CACHE_TTL_MS, `${MEMPOOL_API_BASE}/tx/${clean}/hex`, {
+                timeoutMs: 9000,
+                parseBody: async (res) => normLower(await res.text()),
+                isValid: isEvenHexStr,
+                emptyValue: "",
+                onNetError
+            })
+            : "";
     }
 
     async function fetchMempoolTxStatus(txid, onNetError = null) {
         const clean = cleanHex64(txid);
         return clean
-            ? await fetchCachedJson(MEMPOOL_STATUS_CACHE, clean, STATUS_CACHE_TTL_MS, `${MEMPOOL_API_BASE}/tx/${clean}/status`, { timeoutMs: 8000, onNetError })
+            ? await fetchCachedResource(MEMPOOL_STATUS_CACHE, clean, STATUS_CACHE_TTL_MS, `${MEMPOOL_API_BASE}/tx/${clean}/status`, { timeoutMs: 8000, onNetError })
             : null;
     }
 
@@ -408,7 +411,7 @@
         const clean = cleanHex64(txid);
         const vo = Number(vout);
         if (!clean || !Number.isInteger(vo) || vo < 0) return null;
-        return await fetchCachedJson(
+        return await fetchCachedResource(
             MEMPOOL_OUTSPEND_CACHE,
             `${clean}:${vo}`,
             STATUS_CACHE_TTL_MS,
@@ -420,7 +423,7 @@
     async function fetchNahIndexerTx(txid, onNetError = null) {
         const clean = cleanHex64(txid);
         if (!clean) return null;
-        return await fetchCachedJson(
+        return await fetchCachedResource(
             NAH_TX_CACHE,
             clean,
             TX_CACHE_TTL_MS,
@@ -438,7 +441,7 @@
     async function fetchNahAddressCached(address, onNetError = null) {
         const normAddr = normalizeExplorerAddress(address);
         if (!normAddr) return null;
-        return await fetchCachedJson(
+        return await fetchCachedResource(
             NAH_ADDR_CACHE,
             normAddr,
             ADDR_CACHE_TTL_MS,
@@ -2329,6 +2332,14 @@
                 btcFeeCoins: [],
                 feerateSatVb: 1.0
             });
+            const depFullNahWithBtcChg = planPocketDepositTx({
+                userAddress: account.address,
+                vaultAddress: getNumsColdAddress(),
+                amountNah: 200000n,
+                nahCoins: [{ outpoint: `${"11".repeat(32)}:1`, txid: "11".repeat(32), vout: 1, nah: 200000n, sats: 546n }],
+                btcFeeCoins: [{ outpoint: `${"22".repeat(32)}:0`, txid: "22".repeat(32), vout: 0, sats: 10000n }],
+                feerateSatVb: 1.0
+            });
             const depWithBtcChg = planPocketDepositTx({
                 userAddress: account.address,
                 vaultAddress: getNumsColdAddress(),
@@ -2339,6 +2350,7 @@
             });
             if (
                 !depNoBtcChg.ok || depNoBtcChg.outputs.length !== 2 || depNoBtcChg.feeSats !== 216n ||
+                !depFullNahWithBtcChg.ok || canVoutCarryRunestoneNah(depFullNahWithBtcChg.outputs, 2) ||
                 !depWithBtcChg.ok || depWithBtcChg.outputs.length !== 4 || depWithBtcChg.changeNah !== 150000n
             ) {
                 throw new Error("Deposit transaction planner self-test failed.");
