@@ -1,9 +1,9 @@
-// nah-pay-app.js (v5.7) — Layer 3B: 4-Tab Router, Deep-Link & Multi-Tab Zap Controller, Read-Only QR Drawers & Keyless Shop Register
+// nah-pay-app.js (v5.8) — Layer 3B: 4-Tab Router, Deep-Link & Multi-Tab Zap Controller, Read-Only QR Drawers & Keyless Shop Register
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "5.7";
+    const BUILD_ID = "5.8";
     const POS_POLL_MS = 2200;
     const POS_IDLE_POLL_MS = 5500;
     const POS_UNSYNCED_INFO_REFRESH_MS = 10000;
@@ -103,8 +103,8 @@
     const isPosSaleAwaitingTaps = (sale = posActiveSale) => Boolean(sale && (sale.isStatic || !sale.paid));
 
     // --- 1. UNIFIED #nah: DEEP-LINK CONTROLLER, MULTI-TAB HANDOFF & 4-TAB ROUTER ---
-    function decodeSafeIncomingNahUri(rawInput) {
-        const dec = K.decodeNahPaymentUri(rawInput, P.getActivePocketStationUrl(), true);
+    function decodeSafeIncomingNahUri(rawOrDecoded) {
+        const dec = K.decodeNahPaymentUri(rawOrDecoded, P.getActivePocketStationUrl(), true);
         const forbiddenErr = K.getForbiddenRecipientReason(dec.recipient_address, P.getPocketStationInfo());
         if (forbiddenErr) throw new Error(forbiddenErr);
         return dec;
@@ -126,18 +126,32 @@
         } catch (e) {}
     }
 
-    function routeDecodedUriOrSend(rawVal, scrollToDrawer = false) {
-        if (P.isPocketActionBusy()) return;
-        const val = String(rawVal || "").trim();
-        if (!val) return;
+    function canOpenDrawerForDecodedUri(dec) {
+        if (!dec || P.isPocketActionBusy() || D.isDrawerGateInFlight()) return false;
+        if (!P.getUnlockedAccount() || !K.isSessionUnlocked() || P.isColdRegisterUnlocked()) return false;
+        const gate = P.getPocketStationGate();
+        if (P.isTimechainRailPreference(dec.preferred_rail)) {
+            return Boolean(P.getPocketStationInfo() && gate.allowWithdraw);
+        }
+        if (!dec.is_local_station && dec.station_url) {
+            return navigator.onLine !== false;
+        }
+        return Boolean(gate.allowSend);
+    }
+
+    async function routeDecodedUriOrSend(rawOrDecoded, scrollToDrawer = false) {
+        if (P.isPocketActionBusy() || D.isDrawerGateInFlight() || !rawOrDecoded) return false;
         try {
-            const dec = decodeSafeIncomingNahUri(val);
+            const dec = decodeSafeIncomingNahUri(rawOrDecoded);
             const wdPromise = D.tryRouteTimechainUriToWithdraw(dec, scrollToDrawer);
-            if (wdPromise) { wdPromise.catch(() => {}); return; }
-            D.openSendDrawer(dec.nah_uri, true, scrollToDrawer).catch(() => {});
-            return;
-        } catch (e) {}
-        D.openSendDrawer(val, true, scrollToDrawer).catch(() => {});
+            if (wdPromise) return Boolean(await wdPromise);
+            return Boolean(await D.openSendDrawer(dec, true, scrollToDrawer));
+        } catch (e) {
+            if (typeof rawOrDecoded === "string" && rawOrDecoded.trim()) {
+                return Boolean(await D.openSendDrawer(rawOrDecoded.trim(), true, scrollToDrawer));
+            }
+            return false;
+        }
     }
 
     function renderPendingDeepLinkNotice(scrollIntoView = false) {
@@ -191,9 +205,14 @@
         }
 
         if (P.getUnlockedAccount() && K.isSessionUnlocked()) {
+            const gate = P.getPocketStationGate();
+            const isLocalZap = !isRemoteStation && !P.isTimechainRailPreference(dec.preferred_rail);
+            const gatePauseNote = (isLocalZap && P.getPocketStationInfo() && !gate.allowSend && gate.reason)
+                ? `<div class="fs-xs txt-purple mt-2">🛡️ ${esc(gate.reason)}</div>`
+                : "";
             P.setNoticeBox(
                 "pocket-status-msg",
-                `⚡ <strong>Zap Link Ready:</strong> Pay${amtTxt}${memoTxt}${addrFullHtml}${remoteStationNote}<div class="chip-row"><button type="button" class="zap-inline-btn" data-retry-deeplink="1">⚡ OPEN ZAP &amp; SYNC NOW</button>${switchStationBtn}${copyAddrBtn}${dismissBtn}</div>`,
+                `⚡ <strong>Zap Link Ready:</strong> Pay${amtTxt}${memoTxt}${addrFullHtml}${remoteStationNote}${gatePauseNote}<div class="chip-row"><button type="button" class="zap-inline-btn" data-retry-deeplink="1">⚡ OPEN ZAP &amp; SYNC NOW</button>${switchStationBtn}${copyAddrBtn}${dismissBtn}</div>`,
                 false,
                 scrollPolicy
             );
@@ -213,46 +232,78 @@
     }
 
     function maybeConsumePendingDeepLink(keepPocketHash = true, forceManual = false) {
-        if (
-            !pendingDeepLinkUri ||
-            (!forceManual && (pendingDeepLinkDeferAuto || !D.canAutoRouteIncomingZap())) ||
-            !P.getUnlockedAccount() ||
-            !K.isSessionUnlocked() ||
-            !P.getWalletStateSnap() ||
-            P.isColdRegisterUnlocked() ||
-            P.isPocketActionBusy()
-        ) {
+        if (!pendingDeepLinkUri) return false;
+        if (!forceManual && (pendingDeepLinkDeferAuto || !D.canAutoRouteIncomingZap())) {
             return false;
         }
-        try {
-            const dec = K.decodeNahPaymentUri(pendingDeepLinkUri, P.getActivePocketStationUrl(), true);
-            if (K.getForbiddenRecipientReason(dec.recipient_address, P.getPocketStationInfo())) {
-                renderPendingDeepLinkNotice(true);
-                return true;
-            }
-        } catch (e) {}
+        if (!P.getUnlockedAccount() || !K.isSessionUnlocked() || P.isColdRegisterUnlocked()) {
+            return false;
+        }
 
-        const uri = pendingDeepLinkUri;
+        let dec;
+        try {
+            dec = K.decodeNahPaymentUri(pendingDeepLinkUri, P.getActivePocketStationUrl(), true);
+        } catch (e) {
+            setPendingDeepLinkUri("");
+            return false;
+        }
+        if (K.getForbiddenRecipientReason(dec.recipient_address, P.getPocketStationInfo())) {
+            renderPendingDeepLinkNotice(true);
+            return true;
+        }
+
+        const isRemoteCrossStation = Boolean(!dec.is_local_station && dec.station_url && !P.isTimechainRailPreference(dec.preferred_rail));
+        if (!P.getWalletStateSnap() && !(forceManual && isRemoteCrossStation)) {
+            return false;
+        }
+        if (!canOpenDrawerForDecodedUri(dec)) {
+            return false;
+        }
+
+        const savedUri = pendingDeepLinkUri;
         setPendingDeepLinkUri("");
-        clearAddressBarDeepLink(keepPocketHash);
         P.hidePocketNotice();
         if (activeTabId !== "tab-pocket") openPayTab("tab-pocket", false);
-        routeDecodedUriOrSend(uri, true);
+
+        routeDecodedUriOrSend(dec, true).then((opened) => {
+            if (opened) {
+                clearAddressBarDeepLink(keepPocketHash);
+            } else if (!pendingDeepLinkUri) {
+                setPendingDeepLinkUri(savedUri, true);
+                renderPendingDeepLinkNotice(false);
+            }
+        }).catch(() => {
+            if (!pendingDeepLinkUri) {
+                setPendingDeepLinkUri(savedUri, true);
+                renderPendingDeepLinkNotice(false);
+            }
+        });
         return true;
     }
 
     async function retryPendingDeepLinkNow() {
-        if (P.isPocketActionBusy()) return false;
+        if (P.isPocketActionBusy() || D.isDrawerGateInFlight()) return false;
         if (!pendingDeepLinkUri || !P.getUnlockedAccount() || !K.isSessionUnlocked() || P.isColdRegisterUnlocked()) {
             renderPendingDeepLinkNotice(true);
             return false;
         }
-        pendingDeepLinkDeferAuto = false;
-        if (!P.getWalletStateSnap()) {
-            const ok = await P.refreshPocketState(true);
-            if (!ok || !P.getWalletStateSnap()) return false;
+        let dec;
+        try {
+            dec = decodeSafeIncomingNahUri(pendingDeepLinkUri);
+        } catch (e) {
+            renderPendingDeepLinkNotice(true);
+            return false;
         }
-        return maybeConsumePendingDeepLink(true, true);
+        pendingDeepLinkDeferAuto = false;
+        if (!P.getWalletStateSnap() || !canOpenDrawerForDecodedUri(dec)) {
+            await P.refreshPocketState(true);
+            if (!pendingDeepLinkUri) return true;
+        }
+        const consumed = maybeConsumePendingDeepLink(true, true);
+        if (!consumed && pendingDeepLinkUri) {
+            renderPendingDeepLinkNotice(true);
+        }
+        return consumed;
     }
 
     function broadcastLockedTabZapUri(nahUri) {
@@ -529,9 +580,9 @@
             }
             try {
                 const dec = decodeSafeIncomingNahUri(val);
-                D.closePocketDrawer(false);
+                if (!D.closePocketDrawer(false)) return false;
                 P.hidePocketNotice();
-                routeDecodedUriOrSend(dec.nah_uri, true);
+                routeDecodedUriOrSend(dec, true).catch(() => {});
                 return true;
             } catch (err) {
                 if (fromCamera) {
@@ -864,6 +915,13 @@
         return item || "";
     }
 
+    function renderPosPayerCopyBtnHtml(rawAddr) {
+        const clean = K.normLower(rawAddr);
+        return K.isValidP2trAddress(clean)
+            ? ` <button type="button" class="zap-mini-btn" data-copy-text="${esc(clean)}" title="Copy payer bc1p address">📋 COPY bc1p</button>`
+            : "";
+    }
+
     const nextPosPollDelay = () => (!posActiveSale ? 0 : (isPosSaleAwaitingTaps() ? POS_POLL_MS : POS_IDLE_POLL_MS));
     const showPosNotice = (htmlMsg, isError = true) => P.setNoticeBox("pos-status-msg", htmlMsg, isError, "always");
     const hidePosNotice = () => P.setNoticeBox("pos-status-msg", "");
@@ -998,6 +1056,13 @@
         showPosNotice(noticeHtml);
     }
 
+    function resetPosOnStationKeyOrVaultChange() {
+        resetPosOnIdentityChange(
+            `<span class="txt-purple fw-700">🚨 Station signing key or Vault address changed — tap LOAD REGISTER above to verify.</span>`,
+            "🚨 <strong>Security Alert:</strong> This Station's signing key or Hot Vault address changed — tap <strong>LOAD REGISTER</strong> above and re-check your Cold Wallet address before ringing up sales."
+        );
+    }
+
     function resetPosOnColdAddressChange() {
         resetPosOnIdentityChange(
             `<span class="txt-purple fw-700">⚠️ Station Cold Wallet address changed — tap LOAD REGISTER above to refresh.</span>`,
@@ -1005,22 +1070,24 @@
         );
     }
 
-    function applyFreshPosStationInfo(freshInfo, stationUrl, expectedColdAddr) {
-        if (!freshInfo) return true;
-        if (P.hasStationIdentityChanged(posStationInfo, freshInfo)) {
-            resetPosOnIdentityChange(
-                `<span class="txt-purple fw-700">🚨 Station signing key or Vault address changed — tap LOAD REGISTER above to verify.</span>`,
-                "🚨 <strong>Security Alert:</strong> This Station's signing key or Hot Vault address changed — tap <strong>LOAD REGISTER</strong> above and re-check your Cold Wallet address before ringing up sales."
-            );
+    function applyFreshPosStationInfo(freshInfo, stationUrl, expectedColdAddr, stateSnap = null) {
+        if (P.hasStationIdentityChanged(posStationInfo, freshInfo) || P.hasStationIdentityChanged(posStationInfo, stateSnap)) {
+            resetPosOnStationKeyOrVaultChange();
             return false;
         }
-        if (P.getStationColdAddress(freshInfo) !== expectedColdAddr) {
+        if (freshInfo) {
+            if (P.getStationColdAddress(freshInfo) !== expectedColdAddr) {
+                resetPosOnColdAddressChange();
+                return false;
+            }
+            posStationInfo = freshInfo;
+            posUrlBinding = K.inspectStationUrlBinding(stationUrl, freshInfo.public_url);
+            lastPosInfoFetchedAt = Date.now();
+        }
+        if (stateSnap && stateSnap.is_cold_register === false) {
             resetPosOnColdAddressChange();
             return false;
         }
-        posStationInfo = freshInfo;
-        posUrlBinding = K.inspectStationUrlBinding(stationUrl, freshInfo.public_url);
-        lastPosInfoFetchedAt = Date.now();
         return true;
     }
 
@@ -1216,16 +1283,13 @@
             describeTxFn: (tx) => {
                 const isInstantPocket = String(tx.rail || "").trim().toUpperCase() === "POCKET_TO_POCKET";
                 const senderClean = K.normLower(tx && tx.sender_address);
-                const copyPayerBtn = K.isValidP2trAddress(senderClean)
-                    ? ` <button type="button" class="zap-mini-btn" data-copy-text="${esc(senderClean)}" title="Copy payer bc1p address">📋 COPY bc1p</button>`
-                    : "";
                 return {
                     sign: "+",
                     amountClass: isInstantPocket ? "txt-blue" : "txt-gold",
                     badgeHtml: isInstantPocket
                         ? ` <span class="txt-blue fs-xs fw-700">⚡ INSTANT</span>`
                         : `<span class="rail-badge-tc">⛓️ BITCOIN TIMECHAIN (CHECK BLOCK)</span>`,
-                    subHtml: `<span class="txt-muted">From: ${P.shortAddress(senderClean)}</span>${copyPayerBtn}`
+                    subHtml: `<span class="txt-muted">From: ${P.shortAddress(senderClean)}</span>${renderPosPayerCopyBtnHtml(senderClean)}`
                 };
             }
         });
@@ -1266,13 +1330,9 @@
                 shouldRefreshInfo: shouldRefreshPosInfo
             });
             if (pollUrl !== activePosStationUrl || pollCold !== posColdAddress || !posStationInfo) return;
+            if (!st || typeof st !== "object") throw new Error("Invalid Station register state response.");
 
-            if (!applyFreshPosStationInfo(freshInfo, pollUrl, pollCold)) return;
-
-            if (st && st.is_cold_register === false) {
-                resetPosOnColdAddressChange();
-                return;
-            }
+            if (!applyFreshPosStationInfo(freshInfo, pollUrl, pollCold, st)) return;
 
             const pollPubkey = posStationInfo.station_pubkey_hex;
             const posProof = await P.verifyPosStateProof({
@@ -1344,9 +1404,11 @@
 
                         if (rail === "POCKET_TO_POCKET") {
                             posActiveSale.baselineIds.add(tx.transfer_id);
+                            const senderClean = K.normLower(tx.sender_address);
+                            const payerHtml = `${P.shortAddress(senderClean)}${renderPosPayerCopyBtnHtml(senderClean)}`;
                             const payerDetail = posActiveSale.isStatic
-                                ? `Signed Receipt Verified • Payer: ${P.shortAddress(tx.sender_address)} • ${esc(P.formatLocalTime(tx.created_at))}${proofLink}`
-                                : `Signed Receipt Verified • Payer: ${P.shortAddress(tx.sender_address)}${proofLink}`;
+                                ? `Signed Receipt Verified • Payer: ${payerHtml} • ${esc(P.formatLocalTime(tx.created_at))}${proofLink}`
+                                : `Signed Receipt Verified • Payer: ${payerHtml}${proofLink}`;
                             recordPosSalePayment({
                                 sale: posActiveSale,
                                 amountBig: txAmtBig,
@@ -1448,7 +1510,9 @@
 
                             const cpLow = K.normLower(hit.counterparty);
                             const payerTxt = cpLow
-                                ? (cpLow === cleanVault ? " • Via Station Vault Payout" : ` • Payer: ${P.shortAddress(cpLow)}`)
+                                ? (cpLow === cleanVault
+                                    ? " • Via Station Vault Payout"
+                                    : ` • Payer: ${P.shortAddress(cpLow)}${renderPosPayerCopyBtnHtml(cpLow)}`)
                                 : "";
                             const blkTxt = Number(hit.blockHeight || 0) > 0 ? `Block #${Number(hit.blockHeight).toLocaleString("en-US")}` : "Confirmed";
                             const clearStaticMempool = Boolean(
@@ -1597,6 +1661,7 @@
             snap = stateBundle.stSnap;
             freshInfo = stateBundle.freshInfo;
             coldBaseline = baselineRes;
+            if (!snap || typeof snap !== "object") throw new Error("Invalid Station register state response.");
         } catch (err) {
             showPosNotice(`⚠️ Cannot create a live Payment QR while unable to reach <strong>${esc(launchUrl)}</strong> — check your internet connection and try again.`);
             return;
@@ -1607,12 +1672,7 @@
         }
 
         if (mySaleSeq !== posSaleSeq || launchUrl !== activePosStationUrl || launchCold !== posColdAddress) return;
-        if (!applyFreshPosStationInfo(freshInfo, launchUrl, launchCold)) return;
-
-        if (snap && snap.is_cold_register === false) {
-            resetPosOnColdAddressChange();
-            return;
-        }
+        if (!applyFreshPosStationInfo(freshInfo, launchUrl, launchCold, snap)) return;
 
         const livePosProof = await P.verifyPosStateProof({
             stationInfo: posStationInfo,
@@ -1811,10 +1871,10 @@
                 const box = byId(el.getAttribute("data-copy-box") || "");
                 if (box) P.copyTextWithFeedback(box.textContent || "", el, el.getAttribute("data-copied-label") || "✓ COPIED!");
             }],
-            ["[data-retry-deeplink]", () => {
-                if (P.isPocketActionBusy()) return;
+            ["[data-retry-deeplink]", (el) => {
+                if (P.isPocketActionBusy() || D.isDrawerGateInFlight()) return;
                 P.touchActivity();
-                retryPendingDeepLinkNow();
+                P.withButtonBusy(el, "⏳ SYNCING...", () => retryPendingDeepLinkNow(), "⚡ OPEN ZAP & SYNC NOW");
             }],
             ["[data-dismiss-deeplink]", () => {
                 if (P.isPocketActionBusy()) return;
@@ -1841,28 +1901,10 @@
             ["[data-zap-addr]", (el) => {
                 const zapTarget = el.getAttribute("data-zap-addr");
                 if (zapTarget && P.getUnlockedAccount() && !P.isPocketActionBusy()) {
-                    routeDecodedUriOrSend(zapTarget, true);
+                    routeDecodedUriOrSend(zapTarget, true).catch(() => {});
                 }
             }],
-            ["[data-name-peer]", (el) => {
-                if (P.isPocketActionBusy()) return;
-                const peerAddr = K.normLower(el.getAttribute("data-name-peer"));
-                const existingPeer = P.findSavedPeer(peerAddr);
-                const addrInp = byId("zap-peer-addr-input");
-                const nameInp = byId("zap-peer-name-input");
-                if (addrInp) {
-                    addrInp.value = peerAddr;
-                    addrInp.dataset.stationUrl = (existingPeer && existingPeer.stationUrl) || "";
-                    addrInp.dataset.stationBoundAddr = peerAddr;
-                }
-                if (nameInp) {
-                    const existingHandle = (existingPeer && existingPeer.handle) || "";
-                    nameInp.value = existingHandle;
-                    nameInp.dataset.autoMemo = existingHandle ? "1" : "";
-                    P.scrollElementIntoViewSmooth(nameInp, "nearest");
-                    nameInp.focus();
-                }
-            }],
+            ["[data-name-peer]", (el) => P.prefillZapPeerForm(el.getAttribute("data-name-peer"))],
             ["[data-remove-peer]", (el) => {
                 if (!P.isPocketActionBusy()) P.removeSavedZapPeer(el.getAttribute("data-remove-peer"));
             }]
@@ -1996,42 +2038,7 @@
         bindClick("btn-act-deposit", D.openDepositDrawer);
         bindClick("btn-act-withdraw", () => D.openWithdrawDrawer("", "", "", "", false, false));
 
-        const peerAddrInp = byId("zap-peer-addr-input");
-        const peerNameInp = byId("zap-peer-name-input");
-        if (peerNameInp) {
-            peerNameInp.oninput = () => {
-                P.touchActivity();
-                peerNameInp.dataset.autoMemo = "";
-            };
-        }
-        if (peerAddrInp) {
-            peerAddrInp.oninput = () => {
-                P.touchActivity();
-                const parsed = K.tryParseNahInput(peerAddrInp.value, P.getActivePocketStationUrl(), false);
-                if (parsed.isUri && parsed.decoded) {
-                    peerAddrInp.value = parsed.decoded.recipient_address;
-                    peerAddrInp.dataset.stationUrl = parsed.decoded.station_url || "";
-                    peerAddrInp.dataset.stationBoundAddr = parsed.decoded.recipient_address;
-                    if (peerNameInp) {
-                        const incomingMemo = K.truncateUtf8Str(parsed.decoded.memo || "", 28);
-                        if (!peerNameInp.value.trim() || peerNameInp.dataset.autoMemo === "1") {
-                            peerNameInp.value = incomingMemo;
-                            peerNameInp.dataset.autoMemo = incomingMemo ? "1" : "";
-                        }
-                    }
-                } else if (peerAddrInp.dataset.stationBoundAddr && K.normLower(peerAddrInp.value) !== peerAddrInp.dataset.stationBoundAddr) {
-                    peerAddrInp.dataset.stationUrl = "";
-                    peerAddrInp.dataset.stationBoundAddr = "";
-                    if (peerNameInp && peerNameInp.dataset.autoMemo === "1") {
-                        peerNameInp.value = "";
-                        peerNameInp.dataset.autoMemo = "";
-                    }
-                }
-            };
-        }
-        bindClick("btn-add-zap-peer", P.handleAddZapPeerForm);
-        P.bindEnterKey("zap-peer-addr-input", P.handleAddZapPeerForm);
-        P.bindEnterKey("zap-peer-name-input", P.handleAddZapPeerForm);
+        P.bindZapPeerFormInputs();
         bindClick("btn-refresh-zap-board", () => { P.touchActivity(); P.refreshZapBoard(true); });
         bindClick("btn-board-checkin", D.handleBoardCheckIn);
 
@@ -2097,7 +2104,7 @@
             !D || D.BUILD_ID !== BUILD_ID
         ) {
             renderBuildMismatchFallback(
-                `Your browser loaded a mix of cached and updated script files — tap below (or hard-refresh with Cmd+Shift+R / Ctrl+F5) to load nah pay v${esc(BUILD_ID)} cleanly.`
+                `Your browser loaded a mix of cached and updated script files — tap below (or hard-refresh with Cmd+Shift+R / Ctrl+F5) to load nah pay v${BUILD_ID} cleanly.`
             );
             return;
         }
