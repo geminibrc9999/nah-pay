@@ -1,4 +1,4 @@
-<!-- index.html (v6.3) — 4-Tab nah pay Shell (Why nah pay, Zaps, Pocket & Keyless Shop Register + Public Inspector) -->
+<!-- index.html (v6.4) — 4-Tab nah pay Shell (Why nah pay, Zaps, Pocket & Keyless Shop Register + Public Inspector) -->
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -14,7 +14,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anton&family=IBM+Plex+Mono:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
-    <link rel="stylesheet" href="nah-pay.css?v=63">
+    <link rel="stylesheet" href="nah-pay.css?v=64">
 </head>
 <body>
     <div class="mainframe">
@@ -362,8 +362,8 @@
             <div class="terminal-card">
 
                 <div class="holo-core intro-hero">
-                    <div class="hero-kicker">⚡ COMMUNITY MICRO-TIPPING ON THE BITCOIN TIMECHAIN</div>
-                    <h2 class="hero-headline">Zap Anyone on Your Station in a Blink.</h2>
+                    <div class="hero-kicker">⚡ MICRO-TIPPING ON THE BITCOIN TIMECHAIN</div>
+                    <h2 class="hero-headline">Zap Anyone in a Blink.</h2>
                     <p class="hero-sub">
                         Reward great posts, split a cafe tab, or tip a creator in whole-number <strong class="txt-blue">nahs</strong>—with <strong class="txt-gold-raw">0%–0.0001%</strong> fees.
                     </p>
@@ -390,9 +390,9 @@
                 </div>
 
                 <div class="card-cream">
-                    <h2 class="section-heading">3. Paste Your <span class="inline-code">#nah:</span> Zap Link on Stacker News, Forums, or Bios</h2>
+                    <h2 class="section-heading">3. Paste Your <span class="inline-code">#nah:</span> Zap Link</h2>
                     <p class="prose">
-                        Open <strong>🔐 POCKET</strong> in a <strong>normal browser tab</strong> (not a Private tab, so your password-locked Pocket stays saved on your device), unlock your Pocket, and tap <strong>📲 MY ZAP LINK &amp; QR</strong> to copy a direct link or a 1-tap Markdown zap button:
+                        Open <strong>🔐 POCKET</strong> in a <strong>normal browser tab</strong> (not a Private tab, so your password-locked Pocket stays saved on your device), unlock your Pocket, and tap <strong>📲 MY ZAP LINK &amp; QR</strong> to copy a direct link or a 1-tap zap button:
                     </p>
                     <div class="uri-banner">https://pay.nahkahmotors.com/#nah:bc1p...?station=https%3A%2F%2Fstation.nahkahmotors.com</div>
                     <p class="prose fs-md">
@@ -409,7 +409,7 @@
                         <span class="mono fs-xs txt-white">station.nahkahmotors.com</span>
                     </div>
                     <div class="tier-title txt-white">
-                        4. Current Default Settings on Genesis Station #1
+                        4. Default Settings on Genesis Station #1
                     </div>
                     <p class="prose fs-md">
                         By default, <span class="inline-code">pay.nahkahmotors.com</span> connects to <strong>Genesis Station #1</strong> (<span class="inline-code code-wrap">https://station.nahkahmotors.com</span>), running the standard <span class="inline-code">nah_back v8.0</span> settings. At early Satflow and UniSat market rates (roughly <span class="inline-code">1,000–1,000,000 nahs</span> per <span class="inline-code">sat</span>), the <span class="inline-code">100,000-nah</span> opening minimum costs well under a cent—just enough to prevent empty-account spam while keeping everyday zaps tiny:
@@ -689,7 +689,7 @@
                         <span class="pill-badge pill-green mb-0">0 WALLET KEYS ON TABLET</span>
                     </div>
                     <p class="prose fs-md mb-3">
-                        Enter your Station web address, check that your Cold Wallet's first and last 6 characters match your paper backup, and show an exact-price QR or a reusable Static Counter / Tip Jar QR.
+                        Enter your Station web address, and show an exact-price QR or a reusable Static Counter / Tip Jar QR.
                     </p>
 
                     <div class="station-bar">
@@ -776,7 +776,7 @@
             <div class="terminal-card pos-setup-card">
                 <h2 class="section-heading">⚙️ Launch Your Own Station</h2>
                 <p class="prose fs-md">
-                    Any shop or community can use <strong>pay.nahkahmotors.com</strong> as its wallet and counter register screen while running the lightweight Station software (<span class="inline-code">nah_back v8.0</span>, ~25 MB memory):
+                    Any shop can use <strong>pay.nahkahmotors.com</strong> as its wallet and counter register screen while running the lightweight Station software (<span class="inline-code">nah_back v8.0</span>, ~25 MB memory):
                 </p>
 
                 <div class="tier-grid">
@@ -830,9 +830,9 @@
             </div>
 
             <div class="terminal-card pos-setup-card">
-                <h2 class="section-heading">⚡ Tune <span class="inline-code">nah_station.env</span> for Community Zaps or Retail</h2>
+                <h2 class="section-heading">⚡ Tune it for Community Zaps or Retail</h2>
                 <p class="prose fs-md">
-                    <strong>Genesis Station #1</strong> (<span class="inline-code">station.nahkahmotors.com</span>) keeps the conservative out-of-the-box defaults (<span class="inline-code">100,000 nahs</span> to open a new Pocket, <span class="inline-code">100 nahs</span> minimum zap once open, <span class="inline-code">20</span> small zaps/min). If you host your own Station for an online forum, podcast, or coffee shop, open <span class="inline-code code-wrap">/opt/nah-core/nah_station.env</span> and update the settings below—your running Station applies saved edits automatically within <strong>20 seconds with no restart</strong>:
+                    <strong>Genesis Station #1</strong> (<span class="inline-code">station.nahkahmotors.com</span>) uses conservative defaults to block spam. On your own Station, open <span class="inline-code code-wrap">/opt/nah-core/nah_station.env</span> to change any rule below—saved edits apply live within <strong>20 seconds with no restart</strong>:
                 </p>
 
                 <div class="env-spec-stack mb-3">
@@ -842,7 +842,7 @@
                             <span class="env-val-badges">Default: <strong>100000</strong> &rarr; Zap Hub: <span class="env-val-hub">1</span></span>
                         </div>
                         <p class="env-spec-desc">
-                            Minimum <span class="inline-code">nahs</span> required to open a brand-new <span class="inline-code">0</span>-balance Pocket (and minimum remaining balance unless emptying to <span class="inline-code">0</span>). Setting <span class="inline-code">1</span> lets a newcomer with <span class="inline-code">0 nahs</span> receive a <span class="inline-code">1-nah</span> first welcome zap right away.
+                            Smallest balance needed to open a new Pocket (and smallest balance to keep unless emptying to <span class="inline-code">0</span>). Set to <span class="inline-code">1</span> so a new user with <span class="inline-code">0 nahs</span> can receive a <span class="inline-code">1-nah</span> first tip right away.
                         </p>
                     </div>
 
@@ -852,7 +852,7 @@
                             <span class="env-val-badges">Default: <strong>100</strong> &rarr; Zap Hub: <span class="env-val-hub">1</span></span>
                         </div>
                         <p class="env-spec-desc">
-                            Smallest local Pocket-to-Pocket zap or counter QR payment allowed. Setting <span class="inline-code">1</span> enables single-<span class="inline-code">nah</span> zaps and multi-way reward splits.
+                            Smallest local zap or counter payment allowed. Set to <span class="inline-code">1</span> to allow single-<span class="inline-code">nah</span> tips and multi-way reward splits.
                         </p>
                     </div>
 
@@ -862,27 +862,17 @@
                             <span class="env-val-badges">Default: <strong>1</strong> &rarr; Zap Hub: <span class="env-val-hub">0</span></span>
                         </div>
                         <p class="env-spec-desc">
-                            Local zap fee per <span class="inline-code">1,000,000 nahs</span> (<span class="inline-code">1</span> charges <span class="inline-code">0.0001%</span>, rounded up to at least <span class="inline-code">1 nah</span>; <span class="inline-code">0</span> makes local zaps and counter checkouts completely free).
+                            Local payment fee per <span class="inline-code">1,000,000 nahs</span>. Default <span class="inline-code">1</span> charges <span class="inline-code">0.0001%</span> (rounded up to at least <span class="inline-code">1 nah</span>); set to <span class="inline-code">0</span> to make local zaps and counter checkouts free.
                         </p>
                     </div>
 
                     <div class="env-spec-item">
                         <div class="env-spec-top">
-                            <span class="box-title code-wrap">POCKET_MICRO_TX_LIMIT_PER_MIN</span>
-                            <span class="env-val-badges">Default: <strong>20</strong> &rarr; Zap Hub: <span class="env-val-hub">600</span></span>
+                            <span class="box-title code-wrap">POCKET_MICRO_TX_LIMIT_PER_MIN &amp; WALLET_TX_LIMIT_PER_MIN</span>
+                            <span class="env-val-badges">Default: <strong>20</strong> / <strong>60</strong> &rarr; Zap Hub: <span class="env-val-hub">600 / 1200</span></span>
                         </div>
                         <p class="env-spec-desc">
-                            Per-wallet speed limit (zaps/minute) for small zaps below <span class="inline-code">POCKET_MICRO_TX_THRESHOLD_NAH</span> (<span class="inline-code">10000</span>). Raise up to <span class="inline-code">10000</span>/min for rapid-fire forum thread zapping.
-                        </p>
-                    </div>
-
-                    <div class="env-spec-item">
-                        <div class="env-spec-top">
-                            <span class="box-title code-wrap">WALLET_TX_LIMIT_PER_MIN</span>
-                            <span class="env-val-badges">Default: <strong>60</strong> &rarr; Zap Hub: <span class="env-val-hub">1200</span></span>
-                        </div>
-                        <p class="env-spec-desc">
-                            Overall transfers/minute per wallet (also scales network request limits automatically so busy community threads do not get slowed down).
+                            Maximum zaps per minute from one Pocket (for small tips under <span class="inline-code">10,000 nahs</span>, and for all payments overall—up to <span class="inline-code">10,000</span>/min). Raising to <span class="inline-code">600</span> and <span class="inline-code">1200</span> lets busy comment threads zap rapidly without hitting speed limits.
                         </p>
                     </div>
 
@@ -892,7 +882,7 @@
                             <span class="env-val-badges">Default: <strong>100000</strong> &rarr; Zap Hub: <span class="env-val-hub">500000</span></span>
                         </div>
                         <p class="env-spec-desc">
-                            Maximum simultaneous open Pockets on your Station (up to <span class="inline-code">50,000,000</span>). Keep plenty of headroom—above 80% capacity, the new-Pocket opening minimum doubles automatically to block spam.
+                            Maximum number of open Pockets allowed on your Station at once (up to <span class="inline-code">50,000,000</span>). Once more than 80% of these spots fill up, your Station automatically starts doubling the minimum needed to open a new Pocket so spam bots cannot grab the last spots—setting <span class="inline-code">500000</span> keeps plenty of open spots for everyone.
                         </p>
                     </div>
 
@@ -902,7 +892,7 @@
                             <span class="env-val-badges">Default: <strong>100000</strong> / <strong>330</strong></span>
                         </div>
                         <p class="env-spec-desc">
-                            Minimum <span class="inline-code">nahs</span> to withdraw onto the Bitcoin timechain (full-Pocket withdrawals to your own address below that minimum also work when paying the fee in <span class="inline-code">sats</span>), plus the <span class="inline-code">sats</span> exit fee (<span class="inline-code">0</span> or <span class="inline-code">330..50000</span>) added to your Vault's fee reserve.
+                            Smallest partial withdrawal to the Bitcoin timechain (emptying a Pocket to <span class="inline-code">0</span> works at any balance when paying the fee in <span class="inline-code">sats</span>), plus the <span class="inline-code">sats</span> exit fee (<span class="inline-code">0</span>, or <span class="inline-code">330</span> to <span class="inline-code">50,000 sats</span>) added back to your Hot Vault's fee reserve.
                         </p>
                     </div>
 
@@ -912,7 +902,7 @@
                             <span class="env-val-badges">Default: <strong>0 (off)</strong> &rarr; Optional</span>
                         </div>
                         <p class="env-spec-desc">
-                            Leave at <span class="inline-code">0</span> so Bitcoin timechain withdrawals pay network fees in the user's own <span class="inline-code">sats</span> (protecting your Vault's <span class="inline-code">sats</span>), or set a price in <span class="inline-code">nahs</span> per <span class="inline-code">1,000 sats</span> (e.g. <span class="inline-code">1000000</span>) to offer optional <span class="inline-code">nahs</span>-paid withdrawals when Bitcoin timechain network fees are at or below <span class="inline-code">SPONSORED_MAX_FEERATE</span> (<span class="inline-code">25.0</span> sats/vB fee speed).
+                            Leave at <span class="inline-code">0</span> so users pay Bitcoin network fees in their own <span class="inline-code">sats</span> when withdrawing. Or set a price in <span class="inline-code">nahs</span> per <span class="inline-code">1,000 sats</span> (such as <span class="inline-code">1000000</span>) to let users pay withdrawal fees in <span class="inline-code">nahs</span> when Bitcoin network fees are calm (<span class="inline-code">25.0</span> sats/vB fee speed or lower by default).
                         </p>
                     </div>
                 </div>
@@ -958,7 +948,7 @@ COLD_SWEEP_MAX_FEERATE=5.0</div>
                         <span class="step-num">STEP 1</span><strong>Save to Home Screen:</strong> Open <strong>pay.nahkahmotors.com/#merchant</strong> on your shop tablet or phone and tap <strong>Add to Home Screen</strong>.
                     </div>
                     <div class="step-item">
-                        <span class="step-num">STEP 2</span><strong>Check Your Cold Wallet Address:</strong> Enter your Station web address at the top of this tab and tap <strong>LOAD REGISTER</strong>. Match the highlighted <strong>first 6 and last 6 characters</strong> of your Cold Wallet address against your paper backup.
+                        <span class="step-num">STEP 2</span><strong>Load Your Register:</strong> Enter your Station web address at the top of this tab and tap <strong>LOAD REGISTER</strong> to confirm your Cold Wallet address is ready.
                     </div>
                     <div class="step-item">
                         <span class="step-num">STEP 3</span><strong>Ring Up Sales or Print a Counter Sign:</strong> Tap <strong>📲 SHOW PAYMENT QR</strong> for an exact bill (or <strong>🪧 STATIC COUNTER QR</strong> where buyers enter the amount). Phone cameras can scan <strong>🌐 PHONE CAMERA QR</strong> straight from the lock screen. Local Pocket taps flash green <strong>PAID</strong> with a <span class="inline-code">#XXX-XXX</span> Receipt Code; direct Bitcoin timechain payments show an amber waiting notice and turn green once confirmed in a block.
@@ -983,10 +973,10 @@ COLD_SWEEP_MAX_FEERATE=5.0</div>
 
     </div>
 
-    <script data-cfasync="false" src="nah-pay-keys.js?v=63" defer></script>
-    <script data-cfasync="false" src="nah-pay-core.js?v=63" defer></script>
-    <script data-cfasync="false" src="nah-pay-pocket.js?v=63" defer></script>
-    <script data-cfasync="false" src="nah-pay-drawers.js?v=63" defer></script>
-    <script data-cfasync="false" src="nah-pay-app.js?v=63" defer></script>
+    <script data-cfasync="false" src="nah-pay-keys.js?v=64" defer></script>
+    <script data-cfasync="false" src="nah-pay-core.js?v=64" defer></script>
+    <script data-cfasync="false" src="nah-pay-pocket.js?v=64" defer></script>
+    <script data-cfasync="false" src="nah-pay-drawers.js?v=64" defer></script>
+    <script data-cfasync="false" src="nah-pay-app.js?v=64" defer></script>
 </body>
 </html>
