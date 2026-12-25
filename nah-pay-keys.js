@@ -1,9 +1,9 @@
-// nah-pay-keys.js (v6.2) — Layer 1A: Secp256k1, BIP-340 Schnorr, Bech32m, URIs, Public Lookup Parser, QR SVG, PoR Verifiers & AES-GCM Vault
+// nah-pay-keys.js (v6.3) — Layer 1A: Secp256k1, BIP-340 Schnorr, Bech32m, URIs, Public Lookup Parser, QR SVG, PoR Verifiers & AES-GCM Vault
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "6.2";
+    const BUILD_ID = "6.3";
     const cipherApi = window.crypto;
 
     function assertCipherApiReady() {
@@ -1205,6 +1205,14 @@
         reason
     });
 
+    const porErrResult = (err, fallbackMsg) => makePorResult(
+        false,
+        (err && err.message) || fallbackMsg,
+        0n,
+        0,
+        Boolean(err && err.isEquivocation)
+    );
+
     async function porNodeHash(depth, leftHash32, leftSumBig, rightHash32, rightSumBig) {
         return await taggedHash(
             POR_NODE_HASH_TAG,
@@ -1390,7 +1398,7 @@
             const env = await verifyPorRootEnvelope(porMeta, stationPubkeyHex, vaultAddress, opts);
             return makePorResult(true, "Verified", env.totalLiabilitiesBig, env.porSeq, false);
         } catch (err) {
-            return makePorResult(false, (err && err.message) || "Station reserve proof check failed.", 0n, 0, Boolean(err && err.isEquivocation));
+            return porErrResult(err, "Station reserve proof check failed.");
         }
     }
 
@@ -1483,7 +1491,7 @@
             }
             return makePorResult(true, "Verified", env.totalLiabilitiesBig, env.porSeq, false);
         } catch (err) {
-            return fail((err && err.message) || "Reserve proof check failed.", Boolean(err && err.isEquivocation));
+            return porErrResult(err, "Reserve proof check failed.");
         }
     }
 
@@ -1994,6 +2002,7 @@
             v && typeof v === "object" &&
             Number(v.v) === 1 &&
             Number.isInteger(Number(v.iterations)) &&
+            Number.isInteger(Number(v.iterations)) &&
             Number(v.iterations) >= 100000 && Number(v.iterations) <= 10000000 &&
             isHexStr(v.salt, 64) &&
             isHexStr(v.iv, 24) &&
@@ -2282,7 +2291,7 @@
 
         const DEF_ST = "https://station.nahkahmotors.com";
         const VEC_ADDR = "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr";
-        const safeUri = encodeNahPaymentUri({ recipientAddress: VEC_ADDR, stationUrl: DEF_ST, memo: "SN (v6.2)" });
+        const safeUri = encodeNahPaymentUri({ recipientAddress: VEC_ADDR, stationUrl: DEF_ST, memo: "SN (v6.3)" });
         if (buildQrMatrix(`https://pay.nahkahmotors.com/#${safeUri}`).length < 45) {
             throw new Error("QR Version 7+ matrix self-test failed.");
         }
@@ -2327,7 +2336,7 @@
             syncBoundUriTracker(trTest, { isUri: false, address: cachedNumsColdAddress }, null);
             if (
                 safeUri.includes("(") || safeUri.includes(")") ||
-                decProse.memo !== "SN (v6.2)" || !decProse.is_local_station ||
+                decProse.memo !== "SN (v6.3)" || !decProse.is_local_station ||
                 decAngle.station_url !== DEF_ST || decBarePunct.recipient_address !== VEC_ADDR ||
                 decPassthrough.is_local_station || decPassthrough.station_url !== DEF_ST ||
                 decColon.memo !== "Coffee & Tea!" || decColon.station_url !== DEF_ST ||
@@ -2360,7 +2369,7 @@
             try { decodeNahPaymentUri(`${VEC_ADDR} ${cachedNumsColdAddress}`, DEF_ST, true); } catch (e) { multiRejected = true; }
             if (!multiRejected) throw new Error("Multi-address ambiguity guard self-test failed.");
 
-            const testDigest = await sha256(utf8Bytes("nah_pay_v62_selftest"));
+            const testDigest = await sha256(utf8Bytes("nah_pay_v63_selftest"));
             const sig64 = await signSchnorrBip340(testDigest, tweakedPriv32);
             if (!(await verifySchnorrHex(bytesToHex(sig64), testDigest, account.outputPubkeyHex))) {
                 throw new Error("BIP-340 Schnorr signature self-test failed.");
