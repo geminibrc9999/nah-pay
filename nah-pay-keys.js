@@ -1,9 +1,9 @@
-// nah-pay-keys.js (v6.1) — Layer 1A: Secp256k1, BIP-340 Schnorr, Bech32m, URIs, Public Lookup Parser, QR SVG, PoR Verifiers & AES-GCM Vault
+// nah-pay-keys.js (v6.2) — Layer 1A: Secp256k1, BIP-340 Schnorr, Bech32m, URIs, Public Lookup Parser, QR SVG, PoR Verifiers & AES-GCM Vault
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "6.1";
+    const BUILD_ID = "6.2";
     const cipherApi = window.crypto;
 
     function assertCipherApiReady() {
@@ -76,9 +76,11 @@
     const RECEIPT_URL_RE = /^(https?:\/\/[^\s?#]+?)\/(?:station\/v1\/)?receipt\/([0-9a-f]{32})\/?$/i;
     const STATE_OR_PROOF_URL_RE = /^(https?:\/\/[^\s?#]+?)\/(?:station\/v1\/)?(?:state|por\/proof)\/(bc1p[a-z0-9]{11,87})\/?$/i;
     const EXPLORER_TX_URL_RE = /\/tx\/([0-9a-f]{64})(?:[/?#]|$)/i;
-    const SHORT_MATCH_CODE_RE = /^(?:(?:receipt(?:\s+code)?|match\s+code|code)\s*[:=-]?\s*)?#?([0-9a-f]{3})[\s-]?([0-9a-f]{3})$/i;
-    const ADDR_THEN_CODE_RE = /^([^\s,|]+)[\s,|]+(?:(?:receipt(?:\s+code)?|match\s+code|code)\s*[:=-]?\s*)?#?([0-9a-f]{3})[\s-]?([0-9a-f]{3})$/i;
-    const CODE_THEN_ADDR_RE = /^(?:(?:receipt(?:\s+code)?|match\s+code|code)\s*[:=-]?\s*)?#?([0-9a-f]{3})[\s-]?([0-9a-f]{3})[\s,|]+([^\s,|]+)$/i;
+
+    const MATCH_CODE_BODY_SRC = "(?:(?:receipt(?:\\s+code)?|match\\s+code|code)\\s*[:=-]?\\s*)?#?([0-9a-f]{3})[\\s-]?([0-9a-f]{3})";
+    const SHORT_MATCH_CODE_RE = new RegExp(`^${MATCH_CODE_BODY_SRC}$`, "i");
+    const ADDR_THEN_CODE_RE = new RegExp(`^([^\\s,|]+)[\\s,|]+${MATCH_CODE_BODY_SRC}$`, "i");
+    const CODE_THEN_ADDR_RE = new RegExp(`^${MATCH_CODE_BODY_SRC}[\\s,|]+([^\\s,|]+)$`, "i");
 
     const TAG_PREFIX_CACHE = new Map();
     const P2TR_DECODE_CACHE = new Map();
@@ -236,15 +238,13 @@
         return Number(big);
     }
 
-    function formatNahInt(val) {
+    function formatUnitInt(val, singular, plural) {
         const big = parseNonNegBigInt(val) ?? 0n;
-        return `${big.toLocaleString("en-US")} ${big === 1n ? "nah" : "nahs"}`;
+        return `${big.toLocaleString("en-US")} ${big === 1n ? singular : plural}`;
     }
 
-    function formatSatsInt(val) {
-        const big = parseNonNegBigInt(val) ?? 0n;
-        return `${big.toLocaleString("en-US")} ${big === 1n ? "sat" : "sats"}`;
-    }
+    const formatNahInt = (val) => formatUnitInt(val, "nah", "nahs");
+    const formatSatsInt = (val) => formatUnitInt(val, "sat", "sats");
 
     function formatReceiptMatchCode(transferId) {
         const clean = String(transferId ?? "").trim().toUpperCase();
@@ -336,12 +336,7 @@
     }
 
     const pointMul = (scalar, affinePt = [GX, GY]) => (affinePt ? toAffine(jacMul(scalar, affinePt[0], affinePt[1])) : null);
-
-    function pointAdd(a1, a2) {
-        if (!a1) return a2;
-        if (!a2) return a1;
-        return toAffine(jacAdd([a1[0], a1[1], 1n], [a2[0], a2[1], 1n]));
-    }
+    const pointAdd = (a1, a2) => (!a1 ? a2 : (!a2 ? a1 : toAffine(jacAdd([a1[0], a1[1], 1n], [a2[0], a2[1], 1n]))));
 
     function liftX(x32Bytes) {
         if (!(x32Bytes instanceof Uint8Array) || x32Bytes.length !== 32) return null;
@@ -349,8 +344,7 @@
         if (x >= P) return null;
         const c = mod(mod(x * x) * x + 7n);
         const y = modPow(c, SQRT_EXP, P);
-        if (mod(y * y) !== c) return null;
-        return [x, (y & 1n) === 0n ? y : (P - y)];
+        return mod(y * y) === c ? [x, (y & 1n) === 0n ? y : (P - y)] : null;
     }
 
     function evenYKeypair(priv32, errMsg = "Invalid signing key.") {
@@ -625,7 +619,7 @@
             return null;
         }
 
-        const parseGroupList = (part) => {
+        const parseGroups = (part) => {
             if (part === "") return [];
             const nums = [];
             for (const g of part.split(":")) {
@@ -638,11 +632,11 @@
         const halves = h.split("::");
         if (halves.length > 2) return null;
         if (halves.length === 1) {
-            const words = parseGroupList(halves[0]);
+            const words = parseGroups(halves[0]);
             return (words && words.length === 8) ? words : null;
         }
-        const left = parseGroupList(halves[0]);
-        const right = parseGroupList(halves[1]);
+        const left = parseGroups(halves[0]);
+        const right = parseGroups(halves[1]);
         if (!left || !right) return null;
         const missing = 8 - (left.length + right.length);
         return missing >= 1 ? [...left, ...new Array(missing).fill(0), ...right] : null;
@@ -740,10 +734,10 @@
         return `${scheme}//${fmtHost}${portPart}${basePath}`;
     }
 
-    function normalizeOptionalStationUrl(rawUrl, allowLoopbackHttp = false) {
+    const normalizeOptionalStationUrl = (rawUrl, allowLoopbackHttp = false) => {
         const s = String(rawUrl ?? "").trim();
         return s ? normalizeStationUrl(s, allowLoopbackHttp) : "";
-    }
+    };
 
     function coerceStationInputUrl(rawUrl, allowLoopbackHttp = true) {
         let s = String(rawUrl ?? "").trim();
@@ -809,15 +803,14 @@
         return rawUri.replace(/\(/g, "%28").replace(/\)/g, "%29");
     }
 
-    function tryDecodePercentOnce(s) {
+    const tryDecodePercentOnce = (s) => {
         try { return decodeURIComponent(s); } catch (e) { return s; }
-    }
+    };
 
     function normalizePercentEncodedScheme(rawStr) {
         const s = String(rawStr ?? "").trim();
         if (!/^(?:nah|bitcoin)%3a/i.test(s)) return s;
-        if (!s.includes("?")) return tryDecodePercentOnce(s);
-        return s.replace(/^(nah|bitcoin)%3a(?:%2f%2f)?/i, "$1:");
+        return s.includes("?") ? s.replace(/^(nah|bitcoin)%3a(?:%2f%2f)?/i, "$1:") : tryDecodePercentOnce(s);
     }
 
     function resolveWebQrBaseUrl(loc, cleanUri) {
@@ -856,16 +849,15 @@
 
     function stripOuterUriWrappers(rawStr) {
         let s = String(rawStr ?? "").trim();
-        const WRAP_PAIRS = [["<", ">"], ["\"", "\""], ["'", "'"], ["(", ")"]];
+        const PAIRS = [["<", ">"], ["\"", "\""], ["'", "'"], ["(", ")"]];
         let changed = true;
         while (changed && s.length > 2) {
             changed = false;
-            const trimmedPunct = s.replace(/^([<"'(\[][\s\S]+?[>"')\]])[.,;:!?]+$/, "$1");
-            if (trimmedPunct !== s) s = trimmedPunct;
-            for (const [openCh, closeCh] of WRAP_PAIRS) {
-                if (s.startsWith(openCh) && s.endsWith(closeCh)) {
+            s = s.replace(/^([<"'(\[][\s\S]+?[>"')\]])[.,;:!?]+$/, "$1");
+            for (const [o, c] of PAIRS) {
+                if (s.startsWith(o) && s.endsWith(c)) {
                     const inner = s.slice(1, -1).trim();
-                    if (openCh === "(" && (inner.includes("(") || inner.includes(")"))) continue;
+                    if (o === "(" && (inner.includes("(") || inner.includes(")"))) continue;
                     s = inner;
                     changed = true;
                     break;
@@ -879,22 +871,28 @@
         let out = String(rawStr ?? "").trim();
         while (out.length > 0) {
             const last = out[out.length - 1];
-            if (last === ">" && !out.includes("<")) { out = out.slice(0, -1); continue; }
-            if (last === ")" && (out.split(")").length > out.split("(").length)) { out = out.slice(0, -1); continue; }
-            if (last === "]" && (out.split("]").length > out.split("[").length)) { out = out.slice(0, -1); continue; }
-            if ((last === "\"" || last === "'") && out.indexOf(last) === out.length - 1) { out = out.slice(0, -1); continue; }
+            if (
+                (last === ">" && !out.includes("<")) ||
+                (last === ")" && out.split(")").length > out.split("(").length) ||
+                (last === "]" && out.split("]").length > out.split("[").length) ||
+                ((last === "\"" || last === "'") && out.indexOf(last) === out.length - 1)
+            ) {
+                out = out.slice(0, -1);
+                continue;
+            }
             break;
         }
         if (!/[.,;:!?]$/.test(out)) return out;
         const qIdx = out.indexOf("?");
         if (qIdx < 0) return out.replace(/[.,;:!?]+$/g, "");
         const qs = out.slice(qIdx + 1);
-        const lastAmp = qs.lastIndexOf("&");
-        const lastPair = lastAmp >= 0 ? qs.slice(lastAmp + 1) : qs;
+        const lastPair = qs.slice(qs.lastIndexOf("&") + 1);
         const eqIdx = lastPair.indexOf("=");
         const lastKey = (eqIdx >= 0 ? lastPair.slice(0, eqIdx) : lastPair).trim().toLowerCase();
         return lastKey === "memo" ? out : out.replace(/[.,;:!?]+$/g, "");
     }
+
+    const stripUriWrappersAndPunct = (rawStr) => stripTrailingUriPunctuation(stripOuterUriWrappers(rawStr));
 
     function unwrapNahPaymentInput(rawInput) {
         let s = stripOuterUriWrappers(rawInput);
@@ -905,9 +903,7 @@
             s = stripOuterUriWrappers(mdMatch[1]);
         } else if (!/^(?:https?:\/\/|#?(?:nah|bitcoin)(?::|%3a)|bc1|tb1|bcrt1|[13][a-km-zA-HJ-NP-Z1-9]{24,35})/i.test(s) || /\s/.test(s)) {
             if (extractEmbeddedBech32Set(s).size === 1) {
-                const tokens = (s.match(EMBEDDED_NAH_TOKEN_RE) || [])
-                    .map((t) => stripTrailingUriPunctuation(t))
-                    .filter(Boolean);
+                const tokens = (s.match(EMBEDDED_NAH_TOKEN_RE) || []).map(stripTrailingUriPunctuation).filter(Boolean);
                 const bestTok = tokens.find((t) => /^https?:\/\//i.test(t) || t.includes("?"))
                     || tokens.find((t) => /^#?(?:nah|bitcoin)/i.test(t))
                     || tokens[0];
@@ -916,7 +912,6 @@
         }
 
         s = stripTrailingUriPunctuation(s);
-
         if (/^https?:\/\//i.test(s)) {
             try {
                 const u = new URL(s);
@@ -961,13 +956,19 @@
             const amtBig = parseNonNegBigInt(rawInput.amount_nah_big ?? rawInput.amount_nah ?? 0, MAX_NAH_SUPPLY) ?? 0n;
             const prefRail = truncateUtf8Str(rawInput.preferred_rail || "", 32).toUpperCase();
             const memo = truncateUtf8Str(rawInput.memo || "", 80);
+            const canReuseUri = rawInput.recipient_address === cleanR &&
+                (rawInput.station_url || "") === stUrl &&
+                rawInput.amount_nah_big === amtBig &&
+                (rawInput.preferred_rail || "") === prefRail &&
+                (rawInput.memo || "") === memo &&
+                rawInput.nah_uri.startsWith(`nah:${cleanR}`);
             return makeDecodedNahUri(cleanR, {
                 amountBig: amtBig,
                 stationUrl: stUrl,
                 preferredRail: prefRail,
                 memo,
                 isLocal: !stUrl || (locUrl && stUrl === locUrl),
-                nahUri: encodeNahPaymentUri({
+                nahUri: canReuseUri ? rawInput.nah_uri : encodeNahPaymentUri({
                     recipientAddress: cleanR,
                     amountNah: amtBig,
                     stationUrl: stUrl,
@@ -986,8 +987,7 @@
         }
 
         if (/^bitcoin:/i.test(unwrapped)) {
-            const body = unwrapped.slice(8).replace(/^\/+/, "");
-            const [bAddr, bQs = ""] = body.split("?");
+            const [bAddr, bQs = ""] = unwrapped.slice(8).replace(/^\/+/, "").split("?");
             if (bQs && /(?:^|&)amount=/i.test(bQs)) {
                 throw new Error("That is a BTC-priced bitcoin: QR — scan a nah: QR or paste the bc1p address and enter whole-number nahs.");
             }
@@ -1080,7 +1080,7 @@
     }
 
     function parsePublicLookupQuery(rawInput, localStationUrl = "", allowLoopbackHttp = true) {
-        const cleaned = stripTrailingUriPunctuation(stripOuterUriWrappers(rawInput));
+        const cleaned = stripUriWrappersAndPunct(rawInput);
         if (!cleaned) {
             throw new Error("Paste a bc1p... address, #nah: link, #XXX-XXX Receipt Code, or 32-character Receipt ID to inspect.");
         }
@@ -1088,75 +1088,56 @@
         const tryNormOptUrl = (rawU) => {
             try { return normalizeOptionalStationUrl(rawU, allowLoopbackHttp); } catch (e) { return ""; }
         };
+        const tryMakePairedCodeQuery = (rawAddr, p1, p2) => {
+            try {
+                const dec = decodeNahPaymentUri(rawAddr, localStationUrl, allowLoopbackHttp);
+                return makeMatchCodeQuery(p1, p2, dec.recipient_address, dec.station_url || "");
+            } catch (e) {
+                return null;
+            }
+        };
 
         const rcptUrlMatch = RECEIPT_URL_RE.exec(cleaned);
         if (rcptUrlMatch) {
-            return {
-                kind: "receipt",
-                transferId: rcptUrlMatch[2].toLowerCase(),
-                stationUrl: tryNormOptUrl(rcptUrlMatch[1])
-            };
+            return { kind: "receipt", transferId: rcptUrlMatch[2].toLowerCase(), stationUrl: tryNormOptUrl(rcptUrlMatch[1]) };
         }
 
         const stateUrlMatch = STATE_OR_PROOF_URL_RE.exec(cleaned);
         if (stateUrlMatch && isValidP2trAddress(stateUrlMatch[2])) {
-            return {
-                kind: "address",
-                address: stateUrlMatch[2].toLowerCase(),
-                stationUrl: tryNormOptUrl(stateUrlMatch[1])
-            };
+            return { kind: "address", address: stateUrlMatch[2].toLowerCase(), stationUrl: tryNormOptUrl(stateUrlMatch[1]) };
         }
 
         const hexCand = cleaned
             .replace(/^(?:(?:transfer|receipt|tx|transaction)(?:\s+id)?\s*[:=#-]?\s*)/i, "")
             .replace(/^0x/i, "")
             .trim();
-        if (isHexStr(hexCand, 32)) {
-            return { kind: "receipt", transferId: hexCand.toLowerCase(), stationUrl: "" };
-        }
-        if (isHexStr(hexCand, 64)) {
-            return { kind: "txid", txid: hexCand.toLowerCase() };
-        }
+        if (isHexStr(hexCand, 32)) return { kind: "receipt", transferId: hexCand.toLowerCase(), stationUrl: "" };
+        if (isHexStr(hexCand, 64)) return { kind: "txid", txid: hexCand.toLowerCase() };
 
         const txUrlMatch = EXPLORER_TX_URL_RE.exec(cleaned);
-        if (txUrlMatch) {
-            return { kind: "txid", txid: txUrlMatch[1].toLowerCase() };
-        }
+        if (txUrlMatch) return { kind: "txid", txid: txUrlMatch[1].toLowerCase() };
 
         const shortCodeMatch = SHORT_MATCH_CODE_RE.exec(cleaned);
-        if (shortCodeMatch) {
-            return makeMatchCodeQuery(shortCodeMatch[1], shortCodeMatch[2]);
-        }
+        if (shortCodeMatch) return makeMatchCodeQuery(shortCodeMatch[1], shortCodeMatch[2]);
 
         const addrCodeMatch = ADDR_THEN_CODE_RE.exec(cleaned);
         if (addrCodeMatch) {
-            try {
-                const dec = decodeNahPaymentUri(addrCodeMatch[1], localStationUrl, allowLoopbackHttp);
-                return makeMatchCodeQuery(addrCodeMatch[2], addrCodeMatch[3], dec.recipient_address, dec.station_url || "");
-            } catch (e) {}
+            const paired = tryMakePairedCodeQuery(addrCodeMatch[1], addrCodeMatch[2], addrCodeMatch[3]);
+            if (paired) return paired;
         }
 
         const codeAddrMatch = CODE_THEN_ADDR_RE.exec(cleaned);
         if (codeAddrMatch) {
-            try {
-                const dec = decodeNahPaymentUri(codeAddrMatch[3], localStationUrl, allowLoopbackHttp);
-                return makeMatchCodeQuery(codeAddrMatch[1], codeAddrMatch[2], dec.recipient_address, dec.station_url || "");
-            } catch (e) {}
+            const paired = tryMakePairedCodeQuery(codeAddrMatch[3], codeAddrMatch[1], codeAddrMatch[2]);
+            if (paired) return paired;
         }
 
         if (/^bc1q[a-z0-9]{11,87}$/i.test(cleaned) || /^[13][a-km-zA-HJ-NP-Z1-9]{24,35}$/.test(cleaned)) {
-            return {
-                kind: "l1_address",
-                address: /^bc1/i.test(cleaned) ? cleaned.toLowerCase() : cleaned
-            };
+            return { kind: "l1_address", address: /^bc1/i.test(cleaned) ? cleaned.toLowerCase() : cleaned };
         }
 
         const dec = decodeNahPaymentUri(cleaned, localStationUrl, allowLoopbackHttp);
-        return {
-            kind: "address",
-            address: dec.recipient_address,
-            stationUrl: dec.station_url || ""
-        };
+        return { kind: "address", address: dec.recipient_address, stationUrl: dec.station_url || "" };
     }
 
     function tryParseNahInput(rawInput, localStationUrl = "", strictUri = false) {
@@ -1188,9 +1169,7 @@
         return { isUri: false, decoded: null, address: candLow, rawAddress: candLow };
     }
 
-    function createBoundUriTracker({ boundAddr = "", destStation = "", memo = "" } = {}) {
-        return { boundAddr, destStation, memo };
-    }
+    const createBoundUriTracker = ({ boundAddr = "", destStation = "", memo = "" } = {}) => ({ boundAddr, destStation, memo });
 
     function syncBoundUriTracker(tracker, parsed, recipInp, {
         keepLocalStation = false,
@@ -1746,18 +1725,6 @@
         return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${total} ${total}" shape-rendering="crispEdges" role="img" aria-label="Payment QR code"><rect width="${total}" height="${total}" fill="#ffffff"/><g fill="#000000">${rects.join("")}</g></svg>`;
     }
 
-    function runQrSelfTest() {
-        const v7Uri = encodeNahPaymentUri({
-            recipientAddress: "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr",
-            stationUrl: "https://station.nahkahmotors.com",
-            memo: "SN (v6.1)"
-        });
-        if (buildQrMatrix(`https://pay.nahkahmotors.com/#${v7Uri}`).length < 45) {
-            throw new Error("QR Version 7+ matrix self-test failed.");
-        }
-        return true;
-    }
-
     // --- 6. TIMEOUT TRANSPORT, VERIFIED BIP-39 WORDLIST & BIP-86 AES-GCM VAULT ---
     async function requestRawWithTimeout(url, opts = {}, timeoutMs = 10000) {
         const ctrl = new AbortController();
@@ -1798,7 +1765,6 @@
     ];
 
     const isWordlistReady = () => Array.isArray(WORDLIST) && WORDLIST.length === 2048;
-    const isValidBip39Word = (word) => Boolean(WORDLIST_INDEX && WORDLIST_INDEX.has(normLower(word)));
     const cleanAlphaPrefix = (rawPrefix) => String(rawPrefix ?? "").toLowerCase().replace(/[^a-z]/g, "");
 
     async function ensureWordlistReady() {
@@ -1967,11 +1933,7 @@
         if (/^(.)\1+$/.test(s) || /^(01234567|12345678|123456789|87654321|password|qwertyui|bitcoin1)/i.test(s)) {
             return { valid: false, score: 1, label: "Too Common / Unsafe", tone: "err", hint: "Avoid simple sequences or repeated characters." + spaceWarn };
         }
-        let variety = 0;
-        if (/[a-z]/.test(s)) variety++;
-        if (/[A-Z]/.test(s)) variety++;
-        if (/[0-9]/.test(s)) variety++;
-        if (/[^a-zA-Z0-9]/.test(s)) variety++;
+        const variety = (/[a-z]/.test(s) ? 1 : 0) + (/[A-Z]/.test(s) ? 1 : 0) + (/[0-9]/.test(s) ? 1 : 0) + (/[^a-zA-Z0-9]/.test(s) ? 1 : 0);
         if (s.length >= 12 && variety >= 3) {
             return { valid: true, score: 3, label: "🛡️ Strong Pocket Password", tone: "ok", hint: "Password-locked on this device." + spaceWarn };
         }
@@ -2080,6 +2042,16 @@
         } catch (e) {}
     }
 
+    function activateVaultSessionRam(aesKey, ivBytes, ctBytes) {
+        const nowMs = Date.now();
+        setGuardState(0, 0);
+        sessionAesKey = aesKey;
+        sessionVaultIv = new Uint8Array(ivBytes);
+        sessionVaultCt = new Uint8Array(ctBytes);
+        sessionExpiresAt = nowMs + SESSION_IDLE_MS;
+        tabHiddenAt = document.hidden ? nowMs : 0;
+    }
+
     function lockSessionRamKey() {
         sessionAesKey = null;
         zeroize(sessionVaultIv, sessionVaultCt);
@@ -2113,10 +2085,7 @@
         const now = Date.now();
         const safeMargin = Math.max(0, Number(marginMs) || 0);
         if ((now + safeMargin) > sessionExpiresAt) return false;
-        if (document.hidden && tabHiddenAt > 0 && (now - tabHiddenAt + safeMargin) > BACKGROUND_LOCK_MS) {
-            return false;
-        }
-        return true;
+        return !(document.hidden && tabHiddenAt > 0 && (now - tabHiddenAt + safeMargin) > BACKGROUND_LOCK_MS);
     }
 
     function refreshSessionTimeout(onAutoLock) {
@@ -2186,13 +2155,7 @@
                     )
                 );
 
-                const nowMs = Date.now();
-                sessionAesKey = aesKey;
-                sessionVaultIv = new Uint8Array(iv);
-                sessionVaultCt = new Uint8Array(ctBytes);
-                sessionExpiresAt = nowMs + SESSION_IDLE_MS;
-                tabHiddenAt = document.hidden ? nowMs : 0;
-                setGuardState(0, 0);
+                activateVaultSessionRam(aesKey, iv, ctBytes);
 
                 let persisted = false;
                 if (persistToStorage) {
@@ -2257,14 +2220,7 @@
 
                 const aesKey = await deriveVaultAesKey(pwdBytes, salt, Number(vaultObj.iterations), ["decrypt"]);
                 const { account } = await decryptVaultAndDerive(aesKey, iv, ct, false);
-
-                const nowMs = Date.now();
-                setGuardState(0, 0);
-                sessionAesKey = aesKey;
-                sessionVaultIv = new Uint8Array(iv);
-                sessionVaultCt = new Uint8Array(ct);
-                sessionExpiresAt = nowMs + SESSION_IDLE_MS;
-                tabHiddenAt = document.hidden ? nowMs : 0;
+                activateVaultSessionRam(aesKey, iv, ct);
                 return account;
             } catch (err) {
                 const nextFailures = guard.failures + 1;
@@ -2323,28 +2279,25 @@
         assertCipherApiReady();
         await ensureNumsColdAddress();
         await getEmptyPorSubtreeHashes();
-        runQrSelfTest();
+
+        const DEF_ST = "https://station.nahkahmotors.com";
+        const VEC_ADDR = "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr";
+        const safeUri = encodeNahPaymentUri({ recipientAddress: VEC_ADDR, stationUrl: DEF_ST, memo: "SN (v6.2)" });
+        if (buildQrMatrix(`https://pay.nahkahmotors.com/#${safeUri}`).length < 45) {
+            throw new Error("QR Version 7+ matrix self-test failed.");
+        }
 
         if (
             formatNahInt(1n) !== "1 nah" || formatNahInt(2n) !== "2 nahs" ||
             formatSatsInt(1n) !== "1 sat" || formatSatsInt(2n) !== "2 sats" ||
-            normLower("  BC1PABC  ") !== "bc1pabc" ||
-            cleanHex64("AA".repeat(32)) !== "aa".repeat(32)
-        ) {
-            throw new Error("Unit & string formatter self-test failed.");
-        }
-        if (
-            !isRestrictedNonPublicHost("::ffff:7f00:1", false) ||
-            !isRestrictedNonPublicHost("64:ff9b::a9fe:a9fe", false) ||
-            !isRestrictedNonPublicHost("2002:0a00:0001::1", false) ||
-            !isRestrictedNonPublicHost("shop.localhost", true) ||
-            !isLoopbackHost("localhost") ||
+            normLower("  BC1PABC  ") !== "bc1pabc" || cleanHex64("AA".repeat(32)) !== "aa".repeat(32) ||
+            !["64:ff9b::a9fe:a9fe", "::ffff:7f00:1", "2002:0a00:0001::1"].every((ip) => isRestrictedNonPublicHost(ip, false)) ||
+            !isRestrictedNonPublicHost("shop.localhost", true) || !isLoopbackHost("localhost") ||
             isRestrictedNonPublicHost("2606:4700:4700::1111", false) ||
             coerceStationInputUrl("[::1]:8090", true) !== "http://[::1]:8090" ||
-            canSwitchToStationUrl("http://127.0.0.1:8090", "https://station.nahkahmotors.com") ||
-            !canSwitchToStationUrl("https://station.nahkahmotors.com", "https://station.nahkahmotors.com")
+            canSwitchToStationUrl("http://127.0.0.1:8090", DEF_ST) || !canSwitchToStationUrl(DEF_ST, DEF_ST)
         ) {
-            throw new Error("IPv6/SSRF & URL guard self-test failed.");
+            throw new Error("Formatter, IPv6/SSRF & URL guard self-test failed.");
         }
 
         const vecBytes = utf8Bytes("abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about");
@@ -2352,18 +2305,9 @@
         try {
             const { account, tweakedPriv32: priv } = await deriveTweakedTaprootKeyMaterial(vecBytes, true);
             tweakedPriv32 = priv;
-            if (account.address !== "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr") {
-                throw new Error("BIP-86 Taproot derivation vector self-test failed.");
-            }
-            const safeUri = encodeNahPaymentUri({
-                recipientAddress: account.address,
-                stationUrl: "https://station.nahkahmotors.com",
-                memo: "SN (v6.1)"
-            });
-            const loopUri = encodeNahPaymentUri({
-                recipientAddress: account.address,
-                stationUrl: "http://127.0.0.1:8090"
-            });
+            if (account.address !== VEC_ADDR) throw new Error("BIP-86 Taproot derivation vector self-test failed.");
+
+            const loopUri = encodeNahPaymentUri({ recipientAddress: VEC_ADDR, stationUrl: "http://127.0.0.1:8090" });
             if (
                 resolveWebQrBaseUrl({ protocol: "https:", hostname: "pay.nahkahmotors.com", origin: "https://pay.nahkahmotors.com", pathname: "/index.html" }, safeUri) !== "https://pay.nahkahmotors.com/" ||
                 resolveWebQrBaseUrl({ protocol: "http:", hostname: "localhost", origin: "http://localhost:8080", pathname: "/index.html" }, safeUri) !== "https://pay.nahkahmotors.com/" ||
@@ -2371,99 +2315,67 @@
             ) {
                 throw new Error("Web QR base URL normalization self-test failed.");
             }
-            const decProse = decodeNahPaymentUri(
-                `Zap me on Stacker News: [⚡ Zap [100k] nahs](https://pay.nahkahmotors.com/#${safeUri}).`,
-                "https://station.nahkahmotors.com",
-                true
-            );
-            const decAngle = decodeNahPaymentUri(
-                `<https://pay.nahkahmotors.com/#nah:${account.address}?station=https%3A%2F%2Fstation.nahkahmotors.com>.`,
-                "https://station.nahkahmotors.com",
-                true
-            );
-            const decBarePunct = decodeNahPaymentUri(`${account.address}.`, "https://station.nahkahmotors.com", true);
+
+            const decProse = decodeNahPaymentUri(`Zap me on Stacker News: [⚡ Zap [100k] nahs](https://pay.nahkahmotors.com/#${safeUri}).`, DEF_ST, true);
+            const decAngle = decodeNahPaymentUri(`<https://pay.nahkahmotors.com/#nah:${VEC_ADDR}?station=https%3A%2F%2Fstation.nahkahmotors.com>.`, DEF_ST, true);
+            const decBarePunct = decodeNahPaymentUri(`${VEC_ADDR}.`, DEF_ST, true);
             const decPassthrough = decodeNahPaymentUri(decProse, "https://other.example.com", true);
-            const decColon = decodeNahPaymentUri(
-                `100% backed: https://pay.nahkahmotors.com/#nah%3A${account.address}?station=https%3A%2F%2Fstation.nahkahmotors.com&memo=Coffee%20%26%20Tea!`,
-                "https://station.nahkahmotors.com",
-                true
-            );
+            const decColon = decodeNahPaymentUri(`100% backed: https://pay.nahkahmotors.com/#nah%3A${VEC_ADDR}?station=https%3A%2F%2Fstation.nahkahmotors.com&memo=Coffee%20%26%20Tea!`, DEF_ST, true);
             const trTest = createBoundUriTracker();
-            syncBoundUriTracker(trTest, tryParseNahInput(safeUri, "https://station.nahkahmotors.com", true), null, { keepLocalStation: true });
+            syncBoundUriTracker(trTest, tryParseNahInput(safeUri, DEF_ST, true), null, { keepLocalStation: true });
             const keptLocalSt = trTest.destStation;
             syncBoundUriTracker(trTest, { isUri: false, address: cachedNumsColdAddress }, null);
             if (
                 safeUri.includes("(") || safeUri.includes(")") ||
-                decProse.memo !== "SN (v6.1)" || !decProse.is_local_station ||
-                decAngle.station_url !== "https://station.nahkahmotors.com" ||
-                decBarePunct.recipient_address !== account.address ||
-                decPassthrough.is_local_station || decPassthrough.station_url !== "https://station.nahkahmotors.com" ||
-                decColon.memo !== "Coffee & Tea!" || decColon.station_url !== "https://station.nahkahmotors.com" ||
-                keptLocalSt !== "https://station.nahkahmotors.com" || trTest.boundAddr !== "" || trTest.destStation !== ""
+                decProse.memo !== "SN (v6.2)" || !decProse.is_local_station ||
+                decAngle.station_url !== DEF_ST || decBarePunct.recipient_address !== VEC_ADDR ||
+                decPassthrough.is_local_station || decPassthrough.station_url !== DEF_ST ||
+                decColon.memo !== "Coffee & Tea!" || decColon.station_url !== DEF_ST ||
+                keptLocalSt !== DEF_ST || trTest.boundAddr !== "" || trTest.destStation !== ""
             ) {
-                throw new Error("Embedded Markdown, autolink punctuation, URI passthrough & bound tracker self-test failed.");
+                throw new Error("URI decoding & bound tracker self-test failed.");
             }
 
             const sampleTid = "a1b2c3d4e5f60718293a4b5c6d7e8f90";
             const sampleTxid = "99".repeat(32);
-            const lkRcpt = parsePublicLookupQuery(`Receipt ID: ${sampleTid.toUpperCase()}`);
-            const lkRcptUrl = parsePublicLookupQuery(`<https://station.nahkahmotors.com/station/v1/receipt/${sampleTid}>.`);
-            const lkCode = parsePublicLookupQuery("#a1b-2c3");
-            const lkCodeBare = parsePublicLookupQuery("A1B2C3");
-            const lkCodeBanner = parsePublicLookupQuery("RECEIPT CODE #A1B-2C3");
-            const lkCodePair = parsePublicLookupQuery(`${account.address} a1b2c3`);
-            const lkCodePairRev = parsePublicLookupQuery(`#a1b-2c3 https://pay.nahkahmotors.com/#nah:${account.address}?station=https%3A%2F%2Fstation.nahkahmotors.com`, "https://station.nahkahmotors.com");
-            const lkTxid = parsePublicLookupQuery(sampleTxid);
-            const lkAddr = parsePublicLookupQuery(safeUri, "https://station.nahkahmotors.com");
-            const lkLegacy = parsePublicLookupQuery("1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa");
-            if (
-                lkRcpt.kind !== "receipt" || lkRcpt.transferId !== sampleTid ||
-                lkRcptUrl.kind !== "receipt" || lkRcptUrl.transferId !== sampleTid || lkRcptUrl.stationUrl !== "https://station.nahkahmotors.com" ||
-                lkCode.kind !== "match_code" || lkCode.matchCode !== "#A1B-2C3" || lkCode.prefixHex !== "a1b2c3" || lkCode.hintAddress !== "" ||
-                lkCodeBare.kind !== "match_code" || lkCodeBare.matchCode !== "#A1B-2C3" || lkCodeBare.prefixHex !== "a1b2c3" ||
-                lkCodeBanner.kind !== "match_code" || lkCodeBanner.matchCode !== "#A1B-2C3" ||
-                lkCodePair.kind !== "match_code" || lkCodePair.hintAddress !== account.address || lkCodePair.prefixHex !== "a1b2c3" ||
-                lkCodePairRev.kind !== "match_code" || lkCodePairRev.hintAddress !== account.address || lkCodePairRev.stationUrl !== "https://station.nahkahmotors.com" ||
-                lkTxid.kind !== "txid" || lkTxid.txid !== sampleTxid ||
-                lkAddr.kind !== "address" || lkAddr.address !== account.address || lkAddr.stationUrl !== "https://station.nahkahmotors.com" ||
-                lkLegacy.kind !== "l1_address" || lkLegacy.address !== "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa"
-            ) {
-                throw new Error("Public lookup query parser self-test failed.");
+            const lookupCases = [
+                [`Receipt ID: ${sampleTid.toUpperCase()}`, (r) => r.kind === "receipt" && r.transferId === sampleTid],
+                [`<${DEF_ST}/station/v1/receipt/${sampleTid}>.`, (r) => r.kind === "receipt" && r.transferId === sampleTid && r.stationUrl === DEF_ST],
+                ["#a1b-2c3", (r) => r.kind === "match_code" && r.matchCode === "#A1B-2C3" && r.prefixHex === "a1b2c3" && !r.hintAddress],
+                ["A1B2C3", (r) => r.kind === "match_code" && r.matchCode === "#A1B-2C3" && r.prefixHex === "a1b2c3"],
+                ["RECEIPT CODE #A1B-2C3", (r) => r.kind === "match_code" && r.matchCode === "#A1B-2C3"],
+                [`${VEC_ADDR} a1b2c3`, (r) => r.kind === "match_code" && r.hintAddress === VEC_ADDR && r.prefixHex === "a1b2c3"],
+                [`#a1b-2c3 https://pay.nahkahmotors.com/#nah:${VEC_ADDR}?station=https%3A%2F%2Fstation.nahkahmotors.com`, (r) => r.kind === "match_code" && r.hintAddress === VEC_ADDR && r.stationUrl === DEF_ST],
+                [sampleTxid, (r) => r.kind === "txid" && r.txid === sampleTxid],
+                [safeUri, (r) => r.kind === "address" && r.address === VEC_ADDR && r.stationUrl === DEF_ST],
+                ["1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa", (r) => r.kind === "l1_address" && r.address === "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa"]
+            ];
+            for (const [qStr, checkFn] of lookupCases) {
+                if (!checkFn(parsePublicLookupQuery(qStr, DEF_ST))) {
+                    throw new Error("Public lookup query parser self-test failed.");
+                }
             }
 
             let multiRejected = false;
-            try {
-                decodeNahPaymentUri(`${account.address} ${cachedNumsColdAddress}`, "https://station.nahkahmotors.com", true);
-            } catch (e) {
-                multiRejected = true;
-            }
-            if (!multiRejected) {
-                throw new Error("Multi-address ambiguity guard self-test failed.");
-            }
+            try { decodeNahPaymentUri(`${VEC_ADDR} ${cachedNumsColdAddress}`, DEF_ST, true); } catch (e) { multiRejected = true; }
+            if (!multiRejected) throw new Error("Multi-address ambiguity guard self-test failed.");
 
-            const testDigest = await sha256(utf8Bytes("nah_pay_v61_selftest"));
+            const testDigest = await sha256(utf8Bytes("nah_pay_v62_selftest"));
             const sig64 = await signSchnorrBip340(testDigest, tweakedPriv32);
             if (!(await verifySchnorrHex(bytesToHex(sig64), testDigest, account.outputPubkeyHex))) {
                 throw new Error("BIP-340 Schnorr signature self-test failed.");
             }
 
             const rcptDigest = await taggedProtocolDigest(
-                PAYMENT_RECEIPT_DOMAIN_TAG,
-                "receipt",
-                sampleTid, account.address, cachedNumsColdAddress,
+                PAYMENT_RECEIPT_DOMAIN_TAG, "receipt",
+                sampleTid, VEC_ADDR, cachedNumsColdAddress,
                 "100000", "1", "0", "POCKET_TO_POCKET", "1700001000"
             );
-            const rcptSigHex = bytesToHex(await signSchnorrBip340(rcptDigest, tweakedPriv32));
             const sampleRcpt = {
-                transfer_id: sampleTid,
-                sender_address: account.address,
-                recipient_address: cachedNumsColdAddress,
-                amount_nah: 100000,
-                operator_fee_nah: 1,
-                station_fee_sats: 0,
-                rail: "POCKET_TO_POCKET",
-                created_at: 1700001000,
-                receipt_sig_hex: rcptSigHex
+                transfer_id: sampleTid, sender_address: VEC_ADDR, recipient_address: cachedNumsColdAddress,
+                amount_nah: 100000, operator_fee_nah: 1, station_fee_sats: 0,
+                rail: "POCKET_TO_POCKET", created_at: 1700001000,
+                receipt_sig_hex: bytesToHex(await signSchnorrBip340(rcptDigest, tweakedPriv32))
             };
             const rcptOk1 = await verifyPaymentReceipt(sampleRcpt, account.outputPubkeyHex);
             const rcptOk2 = await verifyPaymentReceipt(sampleRcpt, account.outputPubkeyHex);
@@ -2474,14 +2386,14 @@
                 throw new Error("Receipt verification & memoization self-test failed.");
             }
 
-            const r1 = recordAndCheckPorSeq(account.outputPubkeyHex, account.address, "", { por_seq: 1 }, 0, 0n, "aa".repeat(32), 1700001000);
-            const r2 = recordAndCheckPorSeq(account.outputPubkeyHex, account.address, "", { por_seq: 1 }, 0, 0n, "bb".repeat(32), 1700001060);
-            const r3 = recordAndCheckPorSeq(account.outputPubkeyHex, account.address, "", { por_seq: 2 }, 0, 0n, "cc".repeat(32), 1700001100);
-            const rMissing = recordAndCheckPorSeq(account.outputPubkeyHex, account.address, "", {}, 0, 0n, "dd".repeat(32), 1700001110);
-            const rInvert = recordAndCheckPorSeq(account.outputPubkeyHex, account.address, "", { por_seq: 1 }, 0, 0n, "ee".repeat(32), 1700001300);
-            POR_SEQ_TRACKER.delete(`${account.address}#1`);
-            POR_SEQ_TRACKER.delete(`${account.address}#2`);
-            POR_SEQ_MONO_TRACKER.delete(`${account.outputPubkeyHex}|${account.address}|`);
+            const r1 = recordAndCheckPorSeq(account.outputPubkeyHex, VEC_ADDR, "", { por_seq: 1 }, 0, 0n, "aa".repeat(32), 1700001000);
+            const r2 = recordAndCheckPorSeq(account.outputPubkeyHex, VEC_ADDR, "", { por_seq: 1 }, 0, 0n, "bb".repeat(32), 1700001060);
+            const r3 = recordAndCheckPorSeq(account.outputPubkeyHex, VEC_ADDR, "", { por_seq: 2 }, 0, 0n, "cc".repeat(32), 1700001100);
+            const rMissing = recordAndCheckPorSeq(account.outputPubkeyHex, VEC_ADDR, "", {}, 0, 0n, "dd".repeat(32), 1700001110);
+            const rInvert = recordAndCheckPorSeq(account.outputPubkeyHex, VEC_ADDR, "", { por_seq: 1 }, 0, 0n, "ee".repeat(32), 1700001300);
+            POR_SEQ_TRACKER.delete(`${VEC_ADDR}#1`);
+            POR_SEQ_TRACKER.delete(`${VEC_ADDR}#2`);
+            POR_SEQ_MONO_TRACKER.delete(`${account.outputPubkeyHex}|${VEC_ADDR}|`);
             if (!r1.ok || !r2.ok || !r3.ok || rMissing.ok || rInvert.ok || !rInvert.equivocation) {
                 throw new Error("PoR sequence & timestamp-inversion tracker self-test failed.");
             }
@@ -2495,7 +2407,7 @@
         BUILD_ID, assertBuildVersion, SESSION_IDLE_MS,
         MAX_NAH_SUPPLY, MAX_SATS_SUPPLY, MIN_RELAY_FEERATE_SAT_VB, MAX_FEERATE_SAT_VB,
         MAX_DEPOSIT_PACKETS_PER_TX, MAX_USER_SAT_INPUTS_PER_WITHDRAW, HTTP_CEREMONY_TIMEOUT_MS,
-        putBoundedLru, escapeHtml, normLower, utf8Bytes, truncateUtf8Str, isHexStr, cleanHex64,
+        putBoundedLru, escapeHtml, normLower, truncateUtf8Str, isHexStr, cleanHex64,
         cmpBigAsc, cmpBigDesc, parseNonNegBigInt, nahBig, parseStrictNahAmount, computeOperatorFeeNah,
         toJsonSafeInt, formatNahInt, formatSatsInt, formatReceiptMatchCode,
         isValidP2trAddress, getForbiddenRecipientReason, explainInvalidRecipientAddress,
@@ -2505,8 +2417,8 @@
         parsePublicLookupQuery, tryParseNahInput, createBoundUriTracker, syncBoundUriTracker,
         verifyPaymentReceipt, verifyPorRootDetailed, verifyPorLeafProofDetailed,
         buildQrSvgHtml, requestRawWithTimeout,
-        ensureWordlistReady, isWordlistReady, isValidBip39Word, matchBip39WordsByPrefix, getValidNextBip39Letters,
-        sanitizeSeedWords, validateMnemonic, evaluatePasswordStrength, hasStoredVault,
+        ensureWordlistReady, isWordlistReady, matchBip39WordsByPrefix, getValidNextBip39Letters,
+        validateMnemonic, evaluatePasswordStrength, hasStoredVault,
         isSessionUnlocked, isSessionReadyForBackgroundHandoff, refreshSessionTimeout,
         lockSessionRamKey, wipeStoredVaultAndSession, importAndEncryptTaprootWallet, unlockStoredTaprootWallet,
         buildSignedStationAuth
