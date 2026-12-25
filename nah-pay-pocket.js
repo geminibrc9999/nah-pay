@@ -1,9 +1,9 @@
-// nah-pay-pocket.js (v5.5) — Layer 2: Station Transport, Unified PoR Gate, Seed Pad, Dashboard & Zap Hub
+// nah-pay-pocket.js (v5.6) — Layer 2: Station Transport, Unified PoR Gate, Seed Pad, Dashboard & Zap Hub
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "5.5";
+    const BUILD_ID = "5.6";
     const K = window.NahPayKeys;
     if (!K || typeof K.runSelfTest !== "function" || typeof K.assertBuildVersion !== "function") {
         throw new Error("Wallet modules (nah-pay-keys.js & nah-pay-core.js) must load before nah-pay-pocket.js.");
@@ -435,6 +435,22 @@
             pendingDeepLinkDeferAuto = false;
             return;
         }
+
+        const forbiddenErr = K.getForbiddenRecipientReason(dec.recipient_address, pocketStationInfo);
+        if (forbiddenErr) {
+            pendingDeepLinkUri = "";
+            pendingDeepLinkAcked = false;
+            pendingDeepLinkDeferAuto = false;
+            clearAddressBarDeepLink(true);
+            setNoticeBox(
+                "pocket-status-msg",
+                `⚠️ <strong>Invalid Zap / Payment Link:</strong> ${esc(forbiddenErr)}`,
+                true,
+                scrollIntoView ? "always" : "none"
+            );
+            return;
+        }
+
         const amtTxt = dec.amount_nah_big > 0n ? ` for <strong>${K.formatNahInt(dec.amount_nah_big)}</strong>` : "";
         const memoTxt = dec.memo ? ` (<em>${esc(dec.memo)}</em>)` : "";
         const addrFullHtml = `<div class="mono fs-xs fw-700 break-all mt-2">${formatAddressHighlight(dec.recipient_address)}</div>`;
@@ -508,6 +524,14 @@
         ) {
             return false;
         }
+        try {
+            const dec = K.decodeNahPaymentUri(pendingDeepLinkUri, activePocketStationUrl, true);
+            if (K.getForbiddenRecipientReason(dec.recipient_address, pocketStationInfo)) {
+                renderPendingDeepLinkNotice(true);
+                return true;
+            }
+        } catch (e) {}
+
         const uri = pendingDeepLinkUri;
         pendingDeepLinkUri = "";
         pendingDeepLinkAcked = false;
@@ -1103,6 +1127,7 @@
     async function connectPocketStation(rawUrl, isBootAuto = false, isManualSwitch = false) {
         const inp = byId("pocket-station-input");
         const subEl = byId("pocket-station-sub");
+        const connectBtn = byId("btn-pocket-connect");
         if (isPocketActionBusy()) {
             if (inp && pocketStationInfo) inp.value = activePocketStationUrl;
             if (isManualSwitch) {
@@ -1121,7 +1146,9 @@
             return false;
         }
 
-        if (inFlightConnect && inFlightConnect.url === normUrl && !isManualSwitch) return await inFlightConnect.promise;
+        if (inFlightConnect && inFlightConnect.url === normUrl && (!isManualSwitch || inFlightConnect.isManual)) {
+            return await inFlightConnect.promise;
+        }
 
         const mySeq = ++pocketConnectSeq;
         const reqStartMs = Date.now();
@@ -1135,15 +1162,14 @@
             renderSavedShopsBar();
         }
         if (subEl) subEl.textContent = `Connecting to ${formatShopChipLabel(normUrl)} & checking live 1-for-1 Bitcoin timechain Vault proof...`;
+        if (!isBootAuto && connectBtn) {
+            connectBtn.disabled = true;
+            connectBtn.textContent = "CHECKING...";
+        }
 
         const taskPromise = (async () => {
             try {
-                const bundle = await withButtonBusy(
-                    isBootAuto ? null : "btn-pocket-connect",
-                    "CHECKING...",
-                    () => fetchAndVerifyStationBundle(normUrl, isManualSwitch, reqStartMs),
-                    "SWITCH STATION"
-                );
+                const bundle = await fetchAndVerifyStationBundle(normUrl, Boolean(isManualSwitch), reqStartMs);
                 if (!bundle || mySeq !== pocketConnectSeq || isPocketActionBusy()) return false;
 
                 if (stationChanged) {
@@ -1190,11 +1216,15 @@
                 }
                 return false;
             } finally {
+                if (mySeq === pocketConnectSeq && connectBtn) {
+                    connectBtn.disabled = false;
+                    connectBtn.textContent = "SWITCH STATION";
+                }
                 if (inFlightConnect && inFlightConnect.seq === mySeq) inFlightConnect = null;
             }
         })();
 
-        inFlightConnect = { seq: mySeq, url: normUrl, promise: taskPromise };
+        inFlightConnect = { seq: mySeq, url: normUrl, isManual: Boolean(isManualSwitch), promise: taskPromise };
         return await taskPromise;
     }
 
@@ -1330,6 +1360,20 @@
         if (uPwd) uPwd.value = "";
     }
 
+    function resetZapPeerFormInputs() {
+        const peerAddrInp = byId("zap-peer-addr-input");
+        const peerNameInp = byId("zap-peer-name-input");
+        if (peerAddrInp) {
+            peerAddrInp.value = "";
+            peerAddrInp.dataset.stationUrl = "";
+            peerAddrInp.dataset.stationBoundAddr = "";
+        }
+        if (peerNameInp) {
+            peerNameInp.value = "";
+            peerNameInp.dataset.autoMemo = "";
+        }
+    }
+
     function clearUnlockedPocketDom() {
         dashboardRenderSeq++;
         const addrEl = byId("pocket-addr-display");
@@ -1339,8 +1383,6 @@
         const porBox = byId("pocket-por-box");
         const pendBox = byId("pocket-pending-box");
         const histEl = byId("pocket-history-list");
-        const peerAddrInp = byId("zap-peer-addr-input");
-        const peerNameInp = byId("zap-peer-name-input");
 
         if (addrEl) addrEl.textContent = "...";
         if (balEl) balEl.textContent = "0 nahs";
@@ -1349,8 +1391,7 @@
         if (porBox) { porBox.style.display = "none"; porBox.innerHTML = ""; }
         if (pendBox) { pendBox.style.display = "none"; pendBox.innerHTML = ""; }
         if (histEl) histEl.textContent = "No Pocket payments yet on this Station.";
-        if (peerAddrInp) { peerAddrInp.value = ""; peerAddrInp.dataset.stationUrl = ""; peerAddrInp.dataset.stationBoundAddr = ""; }
-        if (peerNameInp) peerNameInp.value = "";
+        resetZapPeerFormInputs();
     }
 
     function resetUnlockedSessionState() {
@@ -2467,8 +2508,7 @@
         const handle = K.truncateUtf8Str((nameInp && nameInp.value) || memoName || "", 28);
         rememberZapPeer(cleanAddr, handle, stUrl || activePocketStationUrl, true);
 
-        addrInp.value = ""; addrInp.dataset.stationUrl = ""; addrInp.dataset.stationBoundAddr = "";
-        if (nameInp) nameInp.value = "";
+        resetZapPeerFormInputs();
         clearTransientPocketNotice();
     }
 
@@ -2620,6 +2660,6 @@
         checkPocketDebitFeasibility, getLivePocketCooldowns, checkExpiredPreparedLock,
         cancelPreparedWithdrawal, fetchPocketTimechainCoins, refreshPocketState,
         loadSavedZapPeersFromStorage, findSavedPeer, findSavedPeerHandle, rememberZapPeer,
-        handleAddZapPeerForm, removeSavedZapPeer, refreshZapBoard, prepareBoardCheckInUri
+        resetZapPeerFormInputs, handleAddZapPeerForm, removeSavedZapPeer, refreshZapBoard, prepareBoardCheckInUri
     });
 })();
