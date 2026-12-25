@@ -1,9 +1,9 @@
-// nah-pay-core.js (v6.3) — Layer 1B: SegWit Wire, Runestones, Dual-Explorer Tracer, Fast-Path Timechain Vault Verifier & Tx Builders
+// nah-pay-core.js (v6.4) — Layer 1B: SegWit Wire, Runestones, Dual-Explorer Tracer, Fast-Path Timechain Vault Verifier & Tx Builders
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "6.3";
+    const BUILD_ID = "6.4";
     const baseKeysApi = window.NahPayKeys;
     const L1 = window.__NahPayL1;
     if (!baseKeysApi || !L1) {
@@ -111,6 +111,7 @@
 
     const sumCoinSats = (coins) => sumBigBy(coins, (c) => c.sats);
     const sumOutValues = (outs) => sumBigBy(outs, (o) => o.value);
+    const cmpNonZeroVoutThenSatsDesc = (a, b) => ((a.vout === 0) - (b.vout === 0)) || cmpBigDesc(a.sats, b.sats);
 
     function readTimedCache(map, key, ttlMs) {
         const entry = map.get(key);
@@ -1510,7 +1511,7 @@
         }
 
         if (paginatedFeeCandidates.length > 0) {
-            paginatedFeeCandidates.sort((a, b) => ((a.vout === 0) - (b.vout === 0)) || cmpBigDesc(a.sats, b.sats));
+            paginatedFeeCandidates.sort(cmpNonZeroVoutThenSatsDesc);
             const feeTracer = createTxTracer(snap.effNahTip);
             for (const cand of paginatedFeeCandidates.slice(0, MAX_PAGINATED_FEE_PROBES)) {
                 const tr = await feeTracer.traceOutpointNah(cand.txid, cand.vout, MAX_VAULT_MEMPOOL_DEPTH);
@@ -1927,7 +1928,7 @@
         const amtBig = BigInt(amountNah);
 
         if (userSpkHex === vaultSpkHex || recipSpkHex === vaultSpkHex) {
-            throw new Error("Withdrawal user or recipient address cannot match the Station Hot Vault address.");
+            throw new Error("Withdrawal user or recipient address cannot match the Hot Vault address.");
         }
 
         const feeMap = new Map((selectedFeeCoins || []).map((c) => [`${c.txid}:${c.vout}`, c]));
@@ -1949,7 +1950,7 @@
                 userIndices.push(i);
                 userInSats += satsVal;
             } else {
-                if (seenVaultOps.has(op)) throw new Error(`Prepared withdrawal spends duplicate Station Vault coin ${op}.`);
+                if (seenVaultOps.has(op)) throw new Error(`Prepared withdrawal spends duplicate Hot Vault coin ${op}.`);
                 seenVaultOps.add(op);
                 vaultTasks.push({ index: i, rawIn, op });
             }
@@ -2422,7 +2423,7 @@
             }, account.address, 950102);
 
             const sortProbe = [mkCoin("a1", 0, 9000n), mkCoin("b2", 1, 3000n), mkCoin("c3", 2, 7000n)];
-            sortProbe.sort((a, b) => ((a.vout === 0) - (b.vout === 0)) || cmpBigDesc(a.sats, b.sats));
+            sortProbe.sort(cmpNonZeroVoutThenSatsDesc);
 
             const mockVaultOp = `${"44".repeat(32)}:1`;
             const snapFastHit = extractPrevoutFromVaultSnap({ mpMap: new Map([[mockVaultOp, { sats: 330n }]]) }, mockVaultOp);
