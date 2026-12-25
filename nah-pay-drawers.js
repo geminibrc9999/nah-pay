@@ -1,9 +1,9 @@
-// nah-pay-drawers.js (v5.7) — Layer 3A: Drawer Shell, GET Quote Runner & Signed Ceremonies (Send, Top-Up & Withdraw)
+// nah-pay-drawers.js (v5.8) — Layer 3A: Drawer Shell, GET Quote Runner & Signed Ceremonies (Send, Top-Up & Withdraw)
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "5.7";
+    const BUILD_ID = "5.8";
     const K = window.NahPayKeys;
     const P = window.NahPayPocket;
     if (!K || typeof K.runSelfTest !== "function" || typeof K.assertBuildVersion !== "function" || !P) {
@@ -32,6 +32,8 @@
     let withdrawQuoteSeq = 0;
 
     const getActiveDrawerMode = () => activeDrawerMode;
+    const isDrawerGateInFlight = () => drawerGateInFlight;
+    const hasPendingSignedRetry = () => typeof activeDrawerHasRetryFn === "function" && Boolean(activeDrawerHasRetryFn());
 
     function setActiveDrawerHooks({ onSync = undefined, onClose = undefined, hasRetry = undefined } = {}) {
         if (onSync !== undefined) activeDrawerSyncFn = onSync;
@@ -47,9 +49,17 @@
         }
     }
 
+    function confirmDiscardPendingRetry(isForced = false) {
+        if (isForced || !hasPendingSignedRetry()) return true;
+        const msg = activeDrawerMode === "withdraw"
+            ? "You have a signed withdrawal waiting to confirm with this Station. Closing this drawer discards that signature while your prepared lock is still active.\n\nDiscard signed withdrawal and close?"
+            : "You have a signed top-up transaction waiting to send to this Station.\n\nDiscard signed top-up and close?";
+        return confirm(msg);
+    }
+
     function canAutoRouteIncomingZap() {
         if (P.isPocketActionBusy() || drawerGateInFlight) return false;
-        if (typeof activeDrawerHasRetryFn === "function" && activeDrawerHasRetryFn()) return false;
+        if (hasPendingSignedRetry()) return false;
         return true;
     }
 
@@ -85,35 +95,6 @@
         const liveAmtBig = K.parseStrictNahAmount(amtInp.value);
         if (liveCleanR !== quoteObj.recipientAddr || liveAmtBig !== expectedAmtBig) return false;
         return !checkBalance || P.getPocketBalanceBig() === quoteObj.quotedPocketBal;
-    }
-
-    function createBoundUriTracker({ boundAddr = "", destStation = "", memo = "" } = {}) {
-        return { boundAddr, destStation, memo };
-    }
-
-    function syncBoundUriTracker(tracker, parsed, recipInp, {
-        shouldAdoptUri = null,
-        onAdoptUri = null,
-        onClearBound = null
-    } = {}) {
-        if (parsed.isUri && parsed.decoded) {
-            const dec = parsed.decoded;
-            if (typeof shouldAdoptUri === "function" && !shouldAdoptUri(dec)) return false;
-            if (recipInp) recipInp.value = dec.recipient_address;
-            tracker.boundAddr = dec.recipient_address;
-            tracker.memo = dec.memo || "";
-            tracker.destStation = (!dec.is_local_station && dec.station_url) ? dec.station_url : "";
-            if (typeof onAdoptUri === "function") onAdoptUri(dec, tracker);
-            return true;
-        }
-        const curClean = parsed.address || K.normLower(recipInp && recipInp.value);
-        if (tracker.boundAddr && curClean !== tracker.boundAddr) {
-            tracker.boundAddr = "";
-            tracker.destStation = "";
-            tracker.memo = "";
-            if (typeof onClearBound === "function") onClearBound(tracker);
-        }
-        return false;
     }
 
     function setQuoteErrorHtml(boxEl, innerHtml, trailingHtml = "") {
@@ -197,11 +178,13 @@
         const isForced = forceArg === true || Boolean(
             forceArg && typeof forceArg === "object" && forceArg.type === P.EVT_TEARDOWN_DRAWERS
         );
-        if (!isForced && P.isPocketActionBusy()) return;
+        if (!isForced && P.isPocketActionBusy()) return false;
+        if (!confirmDiscardPendingRetry(isForced)) return false;
         resetDrawerTimersAndSeqs(isForced);
         activeDrawerMode = "";
         const box = byId("pocket-drawer-box");
         if (box) { box.style.display = "none"; box.innerHTML = ""; }
+        return true;
     }
 
     function toggleCloseDrawerIfOpen(mode, forceOpen = false) {
@@ -218,6 +201,8 @@
         if (P.isPocketActionBusy() || drawerGateInFlight) return null;
         P.touchActivity();
         if (!P.getUnlockedAccount() || toggleCloseDrawerIfOpen(mode, forceOpen)) return null;
+        if (!confirmDiscardPendingRetry(false)) return null;
+        activeDrawerHasRetryFn = null;
         if (gateMode) {
             drawerGateInFlight = true;
             try {
@@ -237,6 +222,7 @@
         const forceOpen = isObj ? Boolean(opts.forceOpen) : Boolean(opts);
         P.touchActivity();
         if (toggleCloseDrawerIfOpen(mode, forceOpen)) return null;
+        if (!confirmDiscardPendingRetry(false)) return null;
 
         resetDrawerTimersAndSeqs(false);
         activeDrawerMode = mode;
@@ -733,36 +719,46 @@
     }
 
     async function openSendDrawer(prefillRaw = "", forceOpen = false, scrollToDrawer = false) {
+        let prefillDec = null;
+        if (prefillRaw) {
+            try {
+                prefillDec = K.decodeNahPaymentUri(prefillRaw, P.getActivePocketStationUrl(), true);
+            } catch (e) {
+                prefillDec = null;
+            }
+        }
+        if (prefillDec) {
+            const wdPromise = tryRouteTimechainUriToWithdraw(prefillDec, scrollToDrawer);
+            if (wdPromise) return await wdPromise;
+        }
+
+        const isRemotePrefill = Boolean(prefillDec && !prefillDec.is_local_station && prefillDec.station_url);
         const shouldForceOpen = Boolean(forceOpen || prefillRaw);
         const acc = await prepareAuthenticatedDrawer("send", {
-            gateMode: "send",
+            gateMode: isRemotePrefill ? "cross_station" : "send",
             forceOpen: shouldForceOpen
         });
-        if (!acc) return;
+        if (!acc) return false;
 
         const body = openDrawerShell("send", "⚡ ZAP / PAY WHOLE-NUMBER nahs", true);
-        if (!body) return;
+        if (!body) return false;
 
         const activeStationUrl = P.getActivePocketStationUrl();
         const stInfo = P.getPocketStationInfo();
 
         let initAddr = "";
         let initAmt = "";
-        const uriTracker = createBoundUriTracker();
+        const uriTracker = K.createBoundUriTracker();
 
-        if (prefillRaw) {
-            try {
-                const dec = K.decodeNahPaymentUri(prefillRaw, activeStationUrl, true);
-                const wdPromise = tryRouteTimechainUriToWithdraw(dec, scrollToDrawer);
-                if (wdPromise) { await wdPromise; return; }
-                initAddr = dec.recipient_address;
-                uriTracker.boundAddr = dec.recipient_address;
-                if (dec.amount_nah_big > 0n) initAmt = dec.amount_nah_big.toLocaleString("en-US");
-                uriTracker.memo = dec.memo || "";
-                if (!dec.is_local_station && dec.station_url) uriTracker.destStation = dec.station_url;
-            } catch (e) {
-                initAddr = prefillRaw;
-            }
+        if (prefillDec) {
+            const dec = K.decodeNahPaymentUri(prefillDec, activeStationUrl, true);
+            initAddr = dec.recipient_address;
+            uriTracker.boundAddr = dec.recipient_address;
+            if (dec.amount_nah_big > 0n) initAmt = dec.amount_nah_big.toLocaleString("en-US");
+            uriTracker.memo = dec.memo || "";
+            if (!dec.is_local_station && dec.station_url) uriTracker.destStation = dec.station_url;
+        } else if (typeof prefillRaw === "string" && prefillRaw) {
+            initAddr = prefillRaw;
         }
 
         const minTapBig = P.getPolicyBound(stInfo, "min_transfer_nah", 1n);
@@ -909,7 +905,7 @@
                 quoteEl,
                 onParseFail: () => { syncActivePresetChip(); hideCrossBox(); },
                 getPrefixText: (cleanAddr, parsed, curInfo) => {
-                    syncBoundUriTracker(uriTracker, parsed, recipInp, {
+                    K.syncBoundUriTracker(uriTracker, parsed, recipInp, {
                         shouldAdoptUri: (dec) => !P.isTimechainRailPreference(dec.preferred_rail),
                         onAdoptUri: (dec) => {
                             if (dec.amount_nah_big > 0n) {
@@ -985,7 +981,9 @@
                         tcBtn.onclick = () => openWithdrawDrawer(cleanR, amtInp.value, remoteStation, "", true, true, uriTracker.memo).catch(() => {});
                     }
                     if (quoteEl) {
-                        quoteEl.innerHTML = `Choose <strong>SWITCH STATION</strong> (if you hold a Pocket there) or <strong>PAY ON BITCOIN TIMECHAIN</strong> (to pay directly to their <span class="inline-code">bc1p</span> address).`;
+                        quoteEl.innerHTML = tcCrossBtn
+                            ? `Choose <strong>SWITCH STATION</strong> (if you hold a Pocket there) or <strong>PAY ON BITCOIN TIMECHAIN</strong> (to pay directly to their <span class="inline-code">bc1p</span> address).`
+                            : `Tap <strong>SWITCH STATION</strong> above to connect to <strong>${esc(P.formatShopChipLabel(remoteStation))}</strong>, or copy their <span class="inline-code">bc1p</span> address above to pay from Cool Wallet.`;
                     }
                     return;
                 }
@@ -1305,6 +1303,7 @@
                 }
             }, 90);
         }
+        return true;
     }
 
     // --- 3. CEREMONY 2: TOP UP POCKET FROM BITCOIN TIMECHAIN (LIVE CHECK + ZAP-READY CHIP + RETRY) ---
@@ -1355,11 +1354,11 @@
             gateMode: "deposit",
             requireStationInfo: true
         });
-        if (!acc) return;
+        if (!acc) return false;
 
         const myAddr = acc.address;
         const body = openDrawerShell("deposit", "📥 TOP UP POCKET FROM BITCOIN TIMECHAIN", true);
-        if (!body) return;
+        if (!body) return false;
 
         let initialLoadDone = false;
         let loadAttemptInFlight = false;
@@ -1380,7 +1379,10 @@
             body.innerHTML = `<div class="fs-sm fw-600 text-center">Checking your confirmed coins on the Bitcoin timechain...</div>`;
 
             try {
-                const coins = await P.fetchPocketTimechainCoins(false);
+                const [coins] = await Promise.all([
+                    P.fetchPocketTimechainCoins(false),
+                    (!P.getWalletStateSnap() && navigator.onLine !== false) ? P.refreshPocketState(false) : Promise.resolve(true)
+                ]);
                 if (myDepSeq !== depositLoadSeq || activeDrawerMode !== "deposit" || !P.isUnlockedFor(myAddr)) return;
 
                 initialLoadDone = true;
@@ -1509,13 +1511,15 @@
                     resetDrawerBanner(depState, resBox, depBtn, DEFAULT_DEP_BTN_LABEL);
                 };
 
-                const applyLocalSpentDeposit = (signedObj) => {
+                const applyLocalSpentDeposit = (signedObj, alreadySyncedOrCredited = false) => {
                     K.markSessionOutpointsSpent(signedObj.spentOutpoints);
                     const spentSet = new Set((signedObj.spentOutpoints || []).map(K.normLower));
                     availNahCoins = availNahCoins.filter((c) => !spentSet.has(K.normLower(c.outpoint)));
                     availDepFeeCoins = availDepFeeCoins.filter((c) => !spentSet.has(K.normLower(c.outpoint)));
-                    pendingDepCount += 1;
-                    pendingDepSum += signedObj.amountNahBig;
+                    if (!alreadySyncedOrCredited) {
+                        pendingDepCount += 1;
+                        pendingDepSum += signedObj.amountNahBig;
+                    }
                     retryableSignedDep = null;
                     if (activeDrawerMode === "deposit") renderSummaryCard();
                 };
@@ -1759,6 +1763,12 @@
                         }
                     }
 
+                    const snapBeforeDep = P.getWalletStateSnap();
+                    const prevDepTransferIds = new Set(
+                        ((snapBeforeDep && snapBeforeDep.recent_transfers) || [])
+                            .map((t) => K.normLower(t && t.transfer_id))
+                            .filter(Boolean)
+                    );
                     let attemptSigned = reuseSigned;
 
                     await runDrawerSubmission({
@@ -1784,7 +1794,7 @@
                             }
                             retryableSignedDep = attemptSigned;
 
-                            await P.postSignedPocketAction({
+                            const depResp = await P.postSignedPocketAction({
                                 path: "/station/v1/pocket/deposit",
                                 action: "pocket_deposit",
                                 parts: [myAddr, `${attemptSigned.txid}:${attemptSigned.vout}`, attemptSigned.amountNahStr],
@@ -1800,10 +1810,18 @@
                                 expectedAddress: myAddr
                             });
 
-                            applyLocalSpentDeposit(attemptSigned);
+                            const isCreditedNow = Boolean(
+                                depResp && depResp.deposit && String(depResp.deposit.status || "").toUpperCase() === "CREDITED"
+                            );
+                            if (isCreditedNow) {
+                                curBal = K.nahBig((depResp.pocket_sync && depResp.pocket_sync.pocket_nahs) ?? (curBal + attemptSigned.amountNahBig));
+                            }
+                            applyLocalSpentDeposit(attemptSigned, isCreditedNow);
                             return renderTimechainBroadcastCard({
-                                headline: "✅ BITCOIN TIMECHAIN TOP-UP SENT!",
-                                detailHtml: "Credits automatically after 3 Bitcoin timechain confirmations.",
+                                headline: isCreditedNow ? "✅ BITCOIN TIMECHAIN TOP-UP CREDITED!" : "✅ BITCOIN TIMECHAIN TOP-UP SENT!",
+                                detailHtml: isCreditedNow
+                                    ? "Confirmed on the Bitcoin timechain (3+ blocks) and credited to your Pocket."
+                                    : "Credits automatically after 3 Bitcoin timechain confirmations.",
                                 txid: attemptSigned.txid
                             });
                         },
@@ -1812,10 +1830,27 @@
                                 const afterSnap = P.getWalletStateSnap();
                                 const pendList = (afterSnap && afterSnap.pending_deposits) || [];
                                 if (pendList.some((d) => d && K.normLower(d.txid) === attemptSigned.txid)) {
-                                    applyLocalSpentDeposit(attemptSigned);
+                                    syncLocalSnapBalances();
+                                    applyLocalSpentDeposit(attemptSigned, true);
                                     return renderTimechainBroadcastCard({
                                         headline: "✅ BITCOIN TIMECHAIN TOP-UP REGISTERED!",
                                         detailHtml: "Verified in pending Station top-ups — credits automatically after 3 Bitcoin timechain confirmations.",
+                                        txid: attemptSigned.txid
+                                    });
+                                }
+                                const recentList = (afterSnap && Array.isArray(afterSnap.recent_transfers)) ? afterSnap.recent_transfers : [];
+                                for (const tx of recentList) {
+                                    const tid = K.normLower(tx && tx.transfer_id);
+                                    if (!tid || prevDepTransferIds.has(tid)) continue;
+                                    if (String(tx.rail || "").trim().toUpperCase() !== "POCKET_DEPOSIT") continue;
+                                    if (K.normLower(tx.sender_address) !== myAddr || K.normLower(tx.recipient_address) !== myAddr) continue;
+                                    if (K.nahBig(tx.amount_nah) !== attemptSigned.amountNahBig) continue;
+                                    if (!(await K.verifyPaymentReceipt(tx, liveInfo.station_pubkey_hex))) continue;
+                                    syncLocalSnapBalances();
+                                    applyLocalSpentDeposit(attemptSigned, true);
+                                    return renderTimechainBroadcastCard({
+                                        headline: "✅ BITCOIN TIMECHAIN TOP-UP CREDITED!",
+                                        detailHtml: "Confirmed on the Bitcoin timechain (3+ blocks) and credited to your Pocket.",
                                         txid: attemptSigned.txid
                                     });
                                 }
@@ -1885,6 +1920,7 @@
         });
 
         await loadDepositWorkspace();
+        return true;
     }
 
     // --- 4. CEREMONY 3: WITHDRAW TO BITCOIN TIMECHAIN (sats / nahs + MEMO + FULL-SWEEP COLD SUPPORT) ---
@@ -1909,14 +1945,14 @@
             forceOpen,
             requireStationInfo: true
         });
-        if (!acc) return;
+        if (!acc) return false;
 
         const myAddr = acc.address;
         const drawerTitle = prefillDestStation
             ? "⛓️ CROSS-STATION BITCOIN TIMECHAIN PAYOUT"
             : "📤 WITHDRAW TO BITCOIN TIMECHAIN";
         const body = openDrawerShell("withdraw", drawerTitle, true);
-        if (!body) return;
+        if (!body) return false;
 
         const stInfo = P.getPocketStationInfo();
         const sponsConfigured = K.nahBig(stInfo.fee_schedule && stInfo.fee_schedule.sponsored_nah_per_ksat) > 0n;
@@ -1937,7 +1973,7 @@
         const initRecipClean = K.normLower(prefillRecip || myAddr);
         const initDestSt = prefillDestStation ? String(prefillDestStation).trim() : "";
         const initWdMemo = prefillMemo ? K.truncateUtf8Str(prefillMemo, 80) : "";
-        const uriTracker = createBoundUriTracker({
+        const uriTracker = K.createBoundUriTracker({
             boundAddr: (initDestSt || initWdMemo || prefillAmt) ? initRecipClean : "",
             destStation: initDestSt,
             memo: initWdMemo
@@ -1945,7 +1981,9 @@
         let lockedInvoiceAmtBig = (initDestSt && prefillAmt) ? (K.parseStrictNahAmount(prefillAmt) || 0n) : 0n;
         let activeQuote = null;
         let retryableSignedWd = null;
-        setActiveDrawerHooks({ hasRetry: () => Boolean(retryableSignedWd) });
+        setActiveDrawerHooks({
+            hasRetry: () => Boolean(retryableSignedWd && Date.now() < retryableSignedWd.expiresAtMs)
+        });
         const wdState = { submitting: false, justSucceeded: false };
 
         const computeAmtHeadingText = () => {
@@ -2233,7 +2271,7 @@
                 quoteEl: qBox,
                 onParseFail: () => syncWdCrossStationBanner(""),
                 getPrefixText: (cleanAddr, parsed) => {
-                    syncBoundUriTracker(uriTracker, parsed, recipInp, {
+                    K.syncBoundUriTracker(uriTracker, parsed, recipInp, {
                         onAdoptUri: (dec, tr) => {
                             if (dec.amount_nah_big > 0n) {
                                 amtInp.value = dec.amount_nah_big.toLocaleString("en-US");
@@ -2665,7 +2703,8 @@
                             expectedStationFeeSats: quotedStationFeeSats
                         });
                     } catch (verifyErr) {
-                        await P.cancelPreparedWithdrawal(prepResp.withdrawal_id, null).catch(() => {});
+                        await P.cancelPreparedWithdrawal(prepResp.withdrawal_id, null, true).catch(() => {});
+                        window.dispatchEvent(new CustomEvent(P.EVT_WITHDRAW_LOCK_CLEARED));
                         preparedWdId = "";
                         preparedTxid = "";
                         throw verifyErr;
@@ -2742,11 +2781,13 @@
         refreshWdQuote(false);
 
         if (scrollToDrawer) P.scrollElementIntoViewSmooth("pocket-drawer-box", "start");
+        return true;
     }
 
     window.NahPayDrawers = Object.freeze({
         BUILD_ID,
         getActiveDrawerMode,
+        isDrawerGateInFlight,
         setActiveDrawerHooks,
         canAutoRouteIncomingZap,
         syncActiveDrawer,
