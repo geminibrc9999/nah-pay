@@ -1,9 +1,9 @@
-// nah-pay-app.js (v5.5) — Layer 3B: 4-Tab Router, Multi-Tab Zap Handoff, Keyless Shop Register & Bootloader
+// nah-pay-app.js (v5.6) — Layer 3B: 4-Tab Router, Multi-Tab Zap Handoff, Keyless Shop Register & Bootloader
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "5.5";
+    const BUILD_ID = "5.6";
     const POS_POLL_MS = 2200;
     const POS_IDLE_POLL_MS = 5500;
     const POS_UNSYNCED_INFO_REFRESH_MS = 10000;
@@ -12,7 +12,8 @@
     const POS_STATIC_BANNER_MAX_TAPS = 3;
     const AUTO_SYNC_THROTTLE_MS = 10000;
     const POCKET_BG_WATCHDOG_MS = 6000;
-    const POCKET_BG_LOCK_THRESHOLD_MS = 3 * 60 * 1000;
+    const POCKET_BG_LOCK_THRESHOLD_MS = 15 * 60 * 1000;
+    const ZAP_ACK_SAFETY_MARGIN_MS = 15000;
 
     const ZAP_HANDOFF_CHANNEL = "nah_pay_zap_v1";
     const TAB_INSTANCE_ID = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
@@ -79,6 +80,7 @@
     let posColdAddress = "";
     let lastPosInfoFetchedAt = 0;
     let lastPosRegisterKey = "";
+    let lastPosRecentKey = "";
     let posQrFormat = "web";         // "web" | "raw"
     let posActiveSale = null;
     let posPollTimer = null;
@@ -156,7 +158,8 @@
             }
 
             if (msg.type === "ZAP_URI" && typeof msg.uri === "string") {
-                const bgExpired = document.hidden && appHiddenAtMs > 0 && (Date.now() - appHiddenAtMs) > POCKET_BG_LOCK_THRESHOLD_MS;
+                const bgLimitMs = Math.max(60000, ((K && K.SESSION_IDLE_MS) || POCKET_BG_LOCK_THRESHOLD_MS) - ZAP_ACK_SAFETY_MARGIN_MS);
+                const bgExpired = document.hidden && appHiddenAtMs > 0 && (Date.now() - appHiddenAtMs) > bgLimitMs;
                 if (bgExpired || !P.getUnlockedAccount() || !K.isSessionUnlocked() || P.isColdRegisterUnlocked()) {
                     return;
                 }
@@ -166,7 +169,11 @@
                 } catch (e) {
                     return;
                 }
+                if (K.getForbiddenRecipientReason(dec.recipient_address, P.getPocketStationInfo())) {
+                    return;
+                }
 
+                P.touchActivity();
                 ingestIncomingPaymentUri(dec.nah_uri, { isInitialBoot: false, fromBroadcast: true });
 
                 try {
@@ -298,6 +305,7 @@
         posColdAddress = "";
         lastPosInfoFetchedAt = 0;
         lastPosRegisterKey = "";
+        lastPosRecentKey = "";
     }
 
     const nextPosPollDelay = () => (!posActiveSale ? 0 : (isPosSaleAwaitingTaps() ? POS_POLL_MS : POS_IDLE_POLL_MS));
@@ -559,6 +567,7 @@
         posLoadInFlight = true;
         if (posActiveSale && normUrl !== activePosStationUrl) clearPosSale();
         lastPosRegisterKey = "";
+        lastPosRecentKey = "";
         if (inp) inp.value = normUrl;
         if (card) card.textContent = "Loading shop register & checking live 1-for-1 reserve proof...";
         if (loadBtn) {
@@ -611,27 +620,40 @@
     }
 
     async function renderPosRecentReceipts(incomingList, stationPubkeyHex, stationUrl = activePosStationUrl, coldAddr = posColdAddress) {
+        const topSlice = Array.isArray(incomingList) ? incomingList.slice(0, 12) : [];
+        const nextRecentKey = `${stationUrl}|${stationPubkeyHex}|${coldAddr}|` + topSlice.map((tx) =>
+            tx ? `${tx.transfer_id}:${tx.amount_nah}:${tx.rail}:${tx.sender_address}:${tx.created_at}:${tx.receipt_sig_hex}` : ""
+        ).join(",");
+        const recentEl = byId("pos-recent-list");
+        if (recentEl && nextRecentKey === lastPosRecentKey && recentEl.innerHTML.trim() !== "") return;
+
         const myRenderSeq = ++posRecentRenderSeq;
+        const isStale = () => (myRenderSeq !== posRecentRenderSeq || stationUrl !== activePosStationUrl);
         await P.renderVerifiedReceiptList({
-            containerEl: byId("pos-recent-list"),
-            txList: incomingList,
+            containerEl: recentEl,
+            txList: topSlice,
             limit: 12,
             stationPubkeyHex,
             stationUrl,
             emptyHtml: `No payments recorded yet for ${P.shortAddress(coldAddr)}.`,
-            isStaleFn: () => (myRenderSeq !== posRecentRenderSeq || stationUrl !== activePosStationUrl),
+            isStaleFn: isStale,
             describeTxFn: (tx) => {
                 const isInstantPocket = String(tx.rail || "").trim().toUpperCase() === "POCKET_TO_POCKET";
+                const senderClean = String((tx && tx.sender_address) || "").trim().toLowerCase();
+                const copyPayerBtn = K.isValidP2trAddress(senderClean)
+                    ? ` <button type="button" class="zap-mini-btn" data-copy-text="${esc(senderClean)}" title="Copy payer bc1p address">📋 COPY bc1p</button>`
+                    : "";
                 return {
                     sign: "+",
                     amountClass: isInstantPocket ? "txt-blue" : "txt-gold",
                     badgeHtml: isInstantPocket
                         ? ` <span class="txt-blue fs-xs fw-700">⚡ INSTANT</span>`
                         : `<span class="rail-badge-tc">⛓️ BITCOIN TIMECHAIN (CHECK BLOCK)</span>`,
-                    subHtml: `<span class="txt-muted">From: ${P.shortAddress(tx.sender_address)}</span>`
+                    subHtml: `<span class="txt-muted">From: ${P.shortAddress(senderClean)}</span>${copyPayerBtn}`
                 };
             }
         });
+        if (!isStale()) lastPosRecentKey = nextRecentKey;
     }
 
     async function pollPosCounterState(scheduleNext = true) {
@@ -1194,6 +1216,8 @@
         }
         try {
             const dec = K.decodeNahPaymentUri(rawCandidate, P.getActivePocketStationUrl(), true);
+            const forbiddenErr = K.getForbiddenRecipientReason(dec.recipient_address, P.getPocketStationInfo());
+            if (forbiddenErr) throw new Error(forbiddenErr);
             return { tabId: "", uri: dec.nah_uri, error: "" };
         } catch (err) {
             return { tabId: "", uri: "", error: (err && err.message) || "Invalid #nah: payment link." };
@@ -1286,7 +1310,9 @@
                     addrInp.dataset.stationBoundAddr = peerAddr;
                 }
                 if (nameInp) {
-                    nameInp.value = (existingPeer && existingPeer.handle) || "";
+                    const existingHandle = (existingPeer && existingPeer.handle) || "";
+                    nameInp.value = existingHandle;
+                    nameInp.dataset.autoMemo = existingHandle ? "1" : "";
                     P.scrollElementIntoViewSmooth(nameInp, "nearest");
                     nameInp.focus();
                 }
@@ -1442,6 +1468,12 @@
 
         const peerAddrInp = byId("zap-peer-addr-input");
         const peerNameInp = byId("zap-peer-name-input");
+        if (peerNameInp) {
+            peerNameInp.oninput = () => {
+                P.touchActivity();
+                peerNameInp.dataset.autoMemo = "";
+            };
+        }
         if (peerAddrInp) {
             peerAddrInp.oninput = () => {
                 P.touchActivity();
@@ -1450,12 +1482,20 @@
                     peerAddrInp.value = parsed.decoded.recipient_address;
                     peerAddrInp.dataset.stationUrl = parsed.decoded.station_url || "";
                     peerAddrInp.dataset.stationBoundAddr = parsed.decoded.recipient_address;
-                    if (peerNameInp && !peerNameInp.value.trim() && parsed.decoded.memo) {
-                        peerNameInp.value = K.truncateUtf8Str(parsed.decoded.memo, 28);
+                    if (peerNameInp) {
+                        const incomingMemo = K.truncateUtf8Str(parsed.decoded.memo || "", 28);
+                        if (!peerNameInp.value.trim() || peerNameInp.dataset.autoMemo === "1") {
+                            peerNameInp.value = incomingMemo;
+                            peerNameInp.dataset.autoMemo = incomingMemo ? "1" : "";
+                        }
                     }
                 } else if (peerAddrInp.dataset.stationBoundAddr && peerAddrInp.value.trim().toLowerCase() !== peerAddrInp.dataset.stationBoundAddr) {
                     peerAddrInp.dataset.stationUrl = "";
                     peerAddrInp.dataset.stationBoundAddr = "";
+                    if (peerNameInp && peerNameInp.dataset.autoMemo === "1") {
+                        peerNameInp.value = "";
+                        peerNameInp.dataset.autoMemo = "";
+                    }
                 }
             };
         }
