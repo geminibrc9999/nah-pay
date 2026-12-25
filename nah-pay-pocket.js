@@ -1,9 +1,9 @@
-// nah-pay-pocket.js (v5.6) — Layer 2: Station Transport, Unified PoR Gate, Seed Pad, Dashboard & Zap Hub
+// nah-pay-pocket.js (v5.7) — Layer 2: Station Transport, Unified PoR Gate, Seed Pad, Dashboard & Zap Hub
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "5.6";
+    const BUILD_ID = "5.7";
     const K = window.NahPayKeys;
     if (!K || typeof K.runSelfTest !== "function" || typeof K.assertBuildVersion !== "function") {
         throw new Error("Wallet modules (nah-pay-keys.js & nah-pay-core.js) must load before nah-pay-pocket.js.");
@@ -27,13 +27,17 @@
     const IMPORT_BG_WIPE_MS = 3 * 60 * 1000;
 
     const EVT_TEARDOWN_DRAWERS = "nahpay:teardown-drawers";
-    const EVT_UNLOCK_DEEPLINK = "nahpay:unlock-deeplink";
     const EVT_WITHDRAW_LOCK_CLEARED = "nahpay:withdraw-lock-cleared";
+
+    const PASSWORD_TOGGLE_GROUPS = Object.freeze([
+        ["btn-show-unlock-pwd", ["pay-unlock-pwd"]],
+        ["btn-show-import-pwd", ["pay-import-pwd1", "pay-import-pwd2"]]
+    ]);
 
     const byId = (id) => document.getElementById(id);
     const esc = (v) => K.escapeHtml(v);
 
-    // --- 1. RUNTIME STATE (STATION, SESSION, DEEP-LINKS, SHOPS, PEERS & BOARD) ---
+    // --- 1. RUNTIME STATE (STATION, SESSION, DEEP-LINK HOOK, SHOPS, PEERS & BOARD) ---
     let activePocketStationUrl = DEFAULT_STATION_URL;
     let pocketStationInfo = null;
     let pocketUrlBinding = null;
@@ -52,10 +56,8 @@
     let walletProofStatus = null;
     let lastPocketSyncAt = 0;
     let pocketActionBusyCount = 0;
-    let pendingDeepLinkUri = "";
-    let pendingDeepLinkAcked = false;
-    let pendingDeepLinkDeferAuto = false;
     let expiredPrepSyncTriggeredForWid = "";
+    let deepLinkCtrl = null;
 
     let importWords = [];
     let currentTouchPrefix = "";
@@ -78,7 +80,28 @@
         expiredPrepSyncTriggeredForWid = "";
     }
 
-    // --- 2. SHARED DOM, QR STAGE, STORAGE, CLIPBOARD & RECEIPT PRIMITIVES ---
+    function setDeepLinkController(ctrl) {
+        deepLinkCtrl = (ctrl && typeof ctrl === "object") ? ctrl : null;
+    }
+
+    const hasPendingDeepLink = () => Boolean(
+        deepLinkCtrl && typeof deepLinkCtrl.hasPending === "function" && deepLinkCtrl.hasPending()
+    );
+
+    function syncPendingDeepLinkNotice(scrollIntoView = false) {
+        if (!hasPendingDeepLink()) return false;
+        if (typeof deepLinkCtrl.renderNotice === "function") {
+            deepLinkCtrl.renderNotice(Boolean(scrollIntoView));
+        }
+        return true;
+    }
+
+    function tryConsumePendingDeepLink(keepPocketHash = true, forceManual = false) {
+        if (!hasPendingDeepLink() || typeof deepLinkCtrl.maybeConsume !== "function") return false;
+        return Boolean(deepLinkCtrl.maybeConsume(Boolean(keepPocketHash), Boolean(forceManual)));
+    }
+
+    // --- 2. SHARED DOM, QR STAGE, STORAGE, CLIPBOARD, EXPLORER LINKS & RECEIPT PRIMITIVES ---
     function renderQrModeStage({
         format,
         webBtn,
@@ -267,6 +290,19 @@
 
     const shortAddress = (addr) => esc(shortAddrText(addr));
 
+    function mempoolTxLinkHtml(txid, labelText = "Tx ↗", className = "txt-blue fw-700") {
+        const cleanTx = K.cleanHex64(txid) || String(txid ?? "").trim();
+        const clsAttr = className ? ` class="${esc(className)}"` : "";
+        return `<a href="https://mempool.space/tx/${esc(cleanTx)}" target="_blank" rel="noopener noreferrer"${clsAttr}>${esc(labelText)}</a>`;
+    }
+
+    function mempoolAddrLinkHtml(addr, labelText = "", className = "txt-blue fw-700") {
+        const cleanAddr = K.normLower(addr);
+        const text = labelText || `${shortAddrText(cleanAddr)} ↗`;
+        const clsAttr = className ? ` class="${esc(className)}"` : "";
+        return `<a href="https://mempool.space/address/${esc(cleanAddr)}" target="_blank" rel="noopener noreferrer"${clsAttr}>${esc(text)}</a>`;
+    }
+
     function formatLocalTime(unixSec) {
         const ts = Number(unixSec || 0);
         if (!ts) return "Just now";
@@ -293,11 +329,16 @@
         return `<a href="https://www.satflow.com/runes/NAH%E2%80%A2SOVEREIGN%E2%80%A2DIAMOND" target="_blank" rel="noopener noreferrer" class="txt-blue fw-700">Satflow ↗</a> or <a href="https://unisat.io/market/v2/runes/NAH%E2%80%A2SOVEREIGN%E2%80%A2DIAMOND" target="_blank" rel="noopener noreferrer" class="txt-blue fw-700">UniSat ↗</a>`;
     }
 
+    function stationEndpointUrl(stationUrl, path) {
+        const norm = K.normalizeStationUrl(stationUrl || activePocketStationUrl, true);
+        return `${norm}${path.startsWith("/") ? path : "/" + path}`;
+    }
+
     function buildReceiptProofUrl(stationUrl, transferId) {
-        const tid = String(transferId || "").trim().toLowerCase();
+        const tid = K.normLower(transferId);
         if (!K.isHexStr(tid, 32)) return "";
         try {
-            return `${K.normalizeStationUrl(stationUrl || activePocketStationUrl, true)}/station/v1/receipt/${tid}`;
+            return stationEndpointUrl(stationUrl, `/station/v1/receipt/${tid}`);
         } catch (e) {
             return "";
         }
@@ -377,8 +418,7 @@
     const hidePocketNotice = () => setNoticeBox("pocket-status-msg", "");
 
     function clearTransientPocketNotice() {
-        if (pendingDeepLinkUri) renderPendingDeepLinkNotice(false);
-        else hidePocketNotice();
+        if (!syncPendingDeepLinkNotice(false)) hidePocketNotice();
     }
 
     async function withButtonBusy(btnOrId, busyText, asyncFn, restoreText = "") {
@@ -399,149 +439,7 @@
         }
     }
 
-    // --- 3. DEEP-LINK QUEUE, CROSS-TAB HANDOFF GUARD & SAVED STATIONS ---
-    const getPendingDeepLinkUri = () => pendingDeepLinkUri;
-
-    function setPendingDeepLinkUri(uri, deferAutoConsume = false) {
-        const next = String(uri || "").trim();
-        if (next !== pendingDeepLinkUri) pendingDeepLinkAcked = false;
-        pendingDeepLinkUri = next;
-        pendingDeepLinkDeferAuto = Boolean(next && deferAutoConsume);
-    }
-
-    function notePendingDeepLinkAcked() {
-        if (!pendingDeepLinkUri || (unlockedAccount && K.isSessionUnlocked())) return;
-        pendingDeepLinkAcked = true;
-        renderPendingDeepLinkNotice(false);
-    }
-
-    function clearAddressBarDeepLink(keepPocketHash = false) {
-        try {
-            if (window.history && typeof window.history.replaceState === "function") {
-                const hash = keepPocketHash ? "#pocket" : "";
-                window.history.replaceState(null, "", `${window.location.pathname || "/"}${hash}`);
-            }
-        } catch (e) {}
-    }
-
-    function renderPendingDeepLinkNotice(scrollIntoView = false) {
-        if (!pendingDeepLinkUri) return;
-        let dec;
-        try {
-            dec = K.decodeNahPaymentUri(pendingDeepLinkUri, activePocketStationUrl, true);
-        } catch (e) {
-            pendingDeepLinkUri = "";
-            pendingDeepLinkAcked = false;
-            pendingDeepLinkDeferAuto = false;
-            return;
-        }
-
-        const forbiddenErr = K.getForbiddenRecipientReason(dec.recipient_address, pocketStationInfo);
-        if (forbiddenErr) {
-            pendingDeepLinkUri = "";
-            pendingDeepLinkAcked = false;
-            pendingDeepLinkDeferAuto = false;
-            clearAddressBarDeepLink(true);
-            setNoticeBox(
-                "pocket-status-msg",
-                `⚠️ <strong>Invalid Zap / Payment Link:</strong> ${esc(forbiddenErr)}`,
-                true,
-                scrollIntoView ? "always" : "none"
-            );
-            return;
-        }
-
-        const amtTxt = dec.amount_nah_big > 0n ? ` for <strong>${K.formatNahInt(dec.amount_nah_big)}</strong>` : "";
-        const memoTxt = dec.memo ? ` (<em>${esc(dec.memo)}</em>)` : "";
-        const addrFullHtml = `<div class="mono fs-xs fw-700 break-all mt-2">${formatAddressHighlight(dec.recipient_address)}</div>`;
-
-        const isRemoteStation = Boolean(!dec.is_local_station && dec.station_url);
-        const canSwitchRemote = isRemoteStation && K.canSwitchToStationUrl(dec.station_url, activePocketStationUrl);
-        const remoteStationNote = isRemoteStation
-            ? `<div class="fs-xs txt-blue mt-2">🌐 Target Station: <strong>${esc(formatShopChipLabel(dec.station_url))}</strong></div>`
-            : "";
-        const switchStationBtn = canSwitchRemote
-            ? `<button type="button" class="zap-inline-btn" data-switch-station="${esc(dec.station_url)}">🔄 CONNECT TO ${esc(formatShopChipLabel(dec.station_url))}</button>`
-            : "";
-        const copyAddrBtn = `<button type="button" class="zap-mini-btn" data-copy-text="${esc(dec.recipient_address)}">📋 COPY bc1p ADDRESS</button>`;
-        const dismissBtn = `<button type="button" class="zap-mini-btn" data-dismiss-deeplink="1">✕ DISMISS</button>`;
-
-        if (isColdRegisterUnlocked()) {
-            setNoticeBox(
-                "pocket-status-msg",
-                `❄️ <strong>Cold Register Address Active:</strong> Queued zap link${amtTxt}${memoTxt} cannot be paid from this Station's own Cold Wallet address — switch to a personal daily Pocket wallet or copy their <span class="inline-code">bc1p</span> address below:${addrFullHtml}${remoteStationNote}<div class="chip-row">${switchStationBtn}${copyAddrBtn}${dismissBtn}</div>`,
-                true,
-                scrollIntoView ? "always" : "none"
-            );
-            return;
-        }
-
-        if (unlockedAccount && K.isSessionUnlocked()) {
-            setNoticeBox(
-                "pocket-status-msg",
-                `⚡ <strong>Zap Link Ready:</strong> Pay${amtTxt}${memoTxt}${addrFullHtml}${remoteStationNote}<div class="chip-row"><button type="button" class="zap-inline-btn" data-retry-deeplink="1">⚡ OPEN ZAP &amp; SYNC NOW</button>${switchStationBtn}${copyAddrBtn}${dismissBtn}</div>`,
-                false,
-                scrollIntoView ? "always" : "none"
-            );
-            return;
-        }
-
-        const crossTabAckHtml = pendingDeepLinkAcked
-            ? `<div class="pending-card pending-topup mt-2 mb-0 fw-700 txt-blue">✓ Also loaded in your open unlocked Pocket tab — switch to that tab to zap in 1 tap, or unlock below.</div>`
-            : "";
-
-        setNoticeBox(
-            "pocket-status-msg",
-            `⚡ <strong>Zap / Payment Link Detected:</strong> Pay${amtTxt}${memoTxt}${addrFullHtml}${remoteStationNote}${crossTabAckHtml}<div class="fs-xs mt-2">Unlock or import your daily Pocket below for a 0.1s zap, or copy this <span class="inline-code">bc1p</span> address to send <strong>nahs</strong> directly on the Bitcoin timechain:</div><div class="chip-row">${switchStationBtn}${copyAddrBtn}${dismissBtn}</div>`,
-            false,
-            scrollIntoView ? "always" : "none"
-        );
-    }
-
-    async function retryPendingDeepLinkNow() {
-        if (isPocketActionBusy()) return false;
-        if (!pendingDeepLinkUri || !unlockedAccount || !K.isSessionUnlocked() || isColdRegisterUnlocked()) {
-            renderPendingDeepLinkNotice(true);
-            return false;
-        }
-        pendingDeepLinkDeferAuto = false;
-        if (!walletStateSnap) {
-            const ok = await refreshPocketState(true);
-            if (!ok || !walletStateSnap) return false;
-        }
-        return maybeConsumePendingDeepLink(true, true);
-    }
-
-    function maybeConsumePendingDeepLink(keepPocketHash = true, forceManual = false) {
-        if (
-            !pendingDeepLinkUri ||
-            (!forceManual && pendingDeepLinkDeferAuto) ||
-            !unlockedAccount ||
-            !K.isSessionUnlocked() ||
-            !walletStateSnap ||
-            isColdRegisterUnlocked() ||
-            isPocketActionBusy()
-        ) {
-            return false;
-        }
-        try {
-            const dec = K.decodeNahPaymentUri(pendingDeepLinkUri, activePocketStationUrl, true);
-            if (K.getForbiddenRecipientReason(dec.recipient_address, pocketStationInfo)) {
-                renderPendingDeepLinkNotice(true);
-                return true;
-            }
-        } catch (e) {}
-
-        const uri = pendingDeepLinkUri;
-        pendingDeepLinkUri = "";
-        pendingDeepLinkAcked = false;
-        pendingDeepLinkDeferAuto = false;
-        clearAddressBarDeepLink(keepPocketHash);
-        hidePocketNotice();
-        window.dispatchEvent(new CustomEvent(EVT_UNLOCK_DEEPLINK, { detail: { uri } }));
-        return true;
-    }
-
+    // --- 3. SAVED STATIONS BAR ---
     function loadSavedShopsFromStorage() {
         const out = [DEFAULT_STATION_URL];
         for (const u of readStorageJsonArray(SAVED_SHOPS_KEY)) {
@@ -603,7 +501,7 @@
     const getActivePocketStationUrl = () => activePocketStationUrl;
     const setActivePocketStationUrl = (normUrl) => { activePocketStationUrl = normUrl; };
     const getPocketStationInfo = () => pocketStationInfo;
-    const getStationColdAddress = (infoObj = pocketStationInfo) => String((infoObj && infoObj.cold_address) || "").trim().toLowerCase();
+    const getStationColdAddress = (infoObj = pocketStationInfo) => K.normLower(infoObj && infoObj.cold_address);
 
     function getValidStationColdAddress(infoObj = pocketStationInfo) {
         const coldAddr = getStationColdAddress(infoObj);
@@ -612,11 +510,9 @@
 
     function hasStationIdentityChanged(prevInfo, nextInfo) {
         if (!prevInfo || !nextInfo) return false;
-        const prevPk = String(prevInfo.station_pubkey_hex || "").trim().toLowerCase();
-        const prevV = String(prevInfo.vault_address || "").trim().toLowerCase();
-        const nextPk = String(nextInfo.station_pubkey_hex || "").trim().toLowerCase();
-        const nextV = String(nextInfo.vault_address || "").trim().toLowerCase();
-        return Boolean((prevPk && nextPk !== prevPk) || (prevV && nextV !== prevV));
+        const prevPk = K.normLower(prevInfo.station_pubkey_hex);
+        const prevV = K.normLower(prevInfo.vault_address);
+        return Boolean((prevPk && K.normLower(nextInfo.station_pubkey_hex) !== prevPk) || (prevV && K.normLower(nextInfo.vault_address) !== prevV));
     }
 
     function getPolicyBound(infoObj, key, fallbackBig) {
@@ -707,7 +603,7 @@
             throw err;
         }
         const trimmed = (await res.text()).trim();
-        const ct = String(res.headers.get("content-type") || "").toLowerCase();
+        const ct = K.normLower(res.headers.get("content-type"));
         const looksJson = ct.includes("application/json") || trimmed.startsWith("{") || trimmed.startsWith("[");
 
         let parsed = trimmed;
@@ -729,11 +625,8 @@
         return parsed;
     }
 
-    async function fetchStationJson(stationUrl, path, timeoutMs = 10000) {
-        const norm = K.normalizeStationUrl(stationUrl || activePocketStationUrl, true);
-        const rel = path.startsWith("/") ? path : `/${path}`;
-        return await requestStationJson(`${norm}${rel}`, { method: "GET", headers: { "Accept": "application/json" } }, timeoutMs);
-    }
+    const fetchStationJson = async (stationUrl, path, timeoutMs = 10000) =>
+        await requestStationJson(stationEndpointUrl(stationUrl, path), { method: "GET", headers: { "Accept": "application/json" } }, timeoutMs);
 
     async function fetchStateAndFreshInfo({ stationUrl, address, curStationInfo, shouldRefreshInfo = false }) {
         let [stSnap, freshInfo] = await Promise.all([
@@ -766,15 +659,12 @@
         return await fetchStationJson(stationUrl, `/station/v1/quote${suffix ? "?" + suffix : ""}`, timeoutMs);
     }
 
-    async function postStationJson(stationUrl, path, payload, timeoutMs = 12000) {
-        const norm = K.normalizeStationUrl(stationUrl || activePocketStationUrl, true);
-        const rel = path.startsWith("/") ? path : `/${path}`;
-        return await requestStationJson(`${norm}${rel}`, {
+    const postStationJson = async (stationUrl, path, payload, timeoutMs = 12000) =>
+        await requestStationJson(stationEndpointUrl(stationUrl, path), {
             method: "POST",
             headers: { "Content-Type": "application/json", "Accept": "application/json" },
             body: JSON.stringify(payload || {})
         }, timeoutMs);
-    }
 
     async function postSignedPocketAction({ path, action, parts, payload, stationUrl = activePocketStationUrl, stationPubkeyHex = "", expectedAddress = "" }) {
         const pkHex = stationPubkeyHex || (pocketStationInfo && pocketStationInfo.station_pubkey_hex) || "";
@@ -888,7 +778,7 @@
     }
 
     async function getCachedOrFreshVaultTimechainStatus(vaultAddress, reqLiabBig, stationSyncedTip = 0, forceRefresh = false, nonBlocking = false) {
-        const cleanV = String(vaultAddress || "").trim().toLowerCase();
+        const cleanV = K.normLower(vaultAddress);
         const stTip = Math.max(0, Math.floor(Number(stationSyncedTip || 0)));
         const now = Date.now();
         const cached = VAULT_TIMECHAIN_CACHE.get(cleanV);
@@ -987,6 +877,39 @@
         return { vaultStatus, health };
     }
 
+    async function verifyWalletStateSnapshot({
+        stationInfo,
+        urlBind,
+        address,
+        stateSnap,
+        expectedLiabilityBig,
+        infoRootCheck = null,
+        requestStartedAtMs = Date.now(),
+        forceVaultRefresh = false,
+        nonBlockingVaultRefresh = true
+    }) {
+        const porProof = stateSnap && stateSnap.por_proof;
+        const leafProof = await K.verifyPorLeafProofDetailed(
+            porProof,
+            address,
+            stationInfo.station_pubkey_hex,
+            stationInfo.vault_address,
+            porVerifyOpts(resolveStationBindUrl(stationInfo, urlBind), requestStartedAtMs, expectedLiabilityBig)
+        );
+        const combinedProof = (infoRootCheck && !infoRootCheck.ok) ? infoRootCheck : leafProof;
+        const { vaultStatus, health } = await evaluateVerifiedStationHealth({
+            stationInfo,
+            urlBind,
+            porCheck: combinedProof,
+            liabCheck: leafProof,
+            fallbackLiabBig: expectedLiabilityBig,
+            porMetaOverride: porProof || stationInfo.por_root,
+            forceVaultRefresh,
+            nonBlockingVaultRefresh
+        });
+        return { leafProof, combinedProof, vaultStatus, health };
+    }
+
     async function fetchAndVerifyStationBundle(stationUrl, forceVaultRefresh = false, requestStartedAtMs = Date.now()) {
         const normUrl = K.normalizeStationUrl(stationUrl, true);
         const info = await fetchStationJson(normUrl, "/station/v1/info", 10000);
@@ -1013,19 +936,13 @@
     }
 
     async function verifyPosStateProof({ stationInfo, urlBind, coldAddress, stateSnap, requestStartedAtMs = Date.now(), nonBlockingVaultRefresh = true }) {
-        const porProof = stateSnap && stateSnap.por_proof;
-        const leafCheck = await K.verifyPorLeafProofDetailed(
-            porProof,
-            coldAddress,
-            stationInfo.station_pubkey_hex,
-            stationInfo.vault_address,
-            porVerifyOpts(resolveStationBindUrl(stationInfo, urlBind), requestStartedAtMs, 0n)
-        );
-        const { health } = await evaluateVerifiedStationHealth({
+        const { health } = await verifyWalletStateSnapshot({
             stationInfo,
             urlBind,
-            porCheck: leafCheck,
-            porMetaOverride: porProof,
+            address: coldAddress,
+            stateSnap,
+            expectedLiabilityBig: 0n,
+            requestStartedAtMs,
             forceVaultRefresh: false,
             nonBlockingVaultRefresh
         });
@@ -1191,8 +1108,7 @@
                     renderSavedShopsBar();
                 }
                 renderStationTelemetryUi();
-                if (pendingDeepLinkUri) renderPendingDeepLinkNotice(false);
-                else if (isManualSwitch) hidePocketNotice();
+                if (!syncPendingDeepLinkNotice(false) && isManualSwitch) hidePocketNotice();
 
                 if (unlockedAccount && K.isSessionUnlocked()) {
                     if (stationChanged || isManualSwitch || !walletStateSnap || lastPocketSyncAt < reqStartMs) {
@@ -1228,13 +1144,43 @@
         return await taskPromise;
     }
 
+    async function reverifyActiveStationVaultNow() {
+        if (!pocketStationInfo || navigator.onLine === false) return;
+        const stAtStart = activePocketStationUrl;
+        const infoAtStart = pocketStationInfo;
+        const newestPor = getNewestVerifiedPorMeta();
+        const porCheck = (walletProofStatus && walletProofStatus.ok)
+            ? walletProofStatus
+            : {
+                ok: true,
+                equivocation: false,
+                totalLiabilitiesNah: K.nahBig((newestPor && newestPor.por_total_liabilities_nah) ?? infoAtStart.pocket_liabilities_nahs),
+                porSeq: Number((newestPor && newestPor.por_seq) || 1),
+                reason: "Verified"
+            };
+        const { vaultStatus, health } = await evaluateVerifiedStationHealth({
+            stationInfo: infoAtStart,
+            urlBind: pocketUrlBinding,
+            porCheck,
+            porMetaOverride: newestPor || infoAtStart.por_root,
+            forceVaultRefresh: true,
+            nonBlockingVaultRefresh: false
+        });
+        if (activePocketStationUrl === stAtStart && pocketStationInfo === infoAtStart) {
+            pocketStationHealth = { ...health, vaultTimechain: vaultStatus };
+            renderStationTelemetryUi();
+            if (unlockedAccount && K.isSessionUnlocked()) {
+                await renderPocketDashboardUi();
+            }
+        }
+    }
+
     async function ensurePocketStationReady(actionMode = "send") {
         if (!pocketStationInfo && navigator.onLine !== false) {
             await connectPocketStation(activePocketStationUrl, true, false);
         }
         if (
             actionMode === "deposit" &&
-            navigator.onLine !== false &&
             pocketStationInfo &&
             (!pocketUrlBinding || pocketUrlBinding.ok) &&
             pocketStationHealth &&
@@ -1243,33 +1189,7 @@
             !pocketStationHealth.confirmedDeficit &&
             pocketStationInfo.indexer_synced !== false
         ) {
-            const stAtStart = activePocketStationUrl;
-            const infoAtStart = pocketStationInfo;
-            const newestPor = getNewestVerifiedPorMeta();
-            const porCheck = (walletProofStatus && walletProofStatus.ok)
-                ? walletProofStatus
-                : {
-                    ok: true,
-                    equivocation: false,
-                    totalLiabilitiesNah: K.nahBig((newestPor && newestPor.por_total_liabilities_nah) ?? infoAtStart.pocket_liabilities_nahs),
-                    porSeq: Number((newestPor && newestPor.por_seq) || 1),
-                    reason: "Verified"
-                };
-            const { vaultStatus, health } = await evaluateVerifiedStationHealth({
-                stationInfo: infoAtStart,
-                urlBind: pocketUrlBinding,
-                porCheck,
-                porMetaOverride: newestPor || infoAtStart.por_root,
-                forceVaultRefresh: true,
-                nonBlockingVaultRefresh: false
-            });
-            if (activePocketStationUrl === stAtStart && pocketStationInfo === infoAtStart) {
-                pocketStationHealth = { ...health, vaultTimechain: vaultStatus };
-                renderStationTelemetryUi();
-                if (unlockedAccount && K.isSessionUnlocked()) {
-                    await renderPocketDashboardUi();
-                }
-            }
+            await reverifyActiveStationVaultNow();
         }
         const gate = getPocketStationGate();
         const allowed = actionMode === "withdraw" ? gate.allowWithdraw : (actionMode === "deposit" ? gate.allowDeposit : gate.allowSend);
@@ -1333,8 +1253,31 @@
     }
 
     function resetPasswordFields() {
-        ["pay-unlock-pwd", "pay-import-pwd1", "pay-import-pwd2"].forEach((id) => { const el = byId(id); if (el) el.type = "password"; });
-        ["btn-show-unlock-pwd", "btn-show-import-pwd"].forEach((id) => { const btn = byId(id); if (btn) btn.textContent = "SHOW"; });
+        for (const [btnId, inputIds] of PASSWORD_TOGGLE_GROUPS) {
+            for (const id of inputIds) {
+                const el = byId(id);
+                if (el) el.type = "password";
+            }
+            const btn = byId(btnId);
+            if (btn) btn.textContent = "SHOW";
+        }
+    }
+
+    function bindPasswordToggleButtons() {
+        for (const [btnId, inputIds] of PASSWORD_TOGGLE_GROUPS) {
+            const btn = byId(btnId);
+            if (!btn) continue;
+            btn.onclick = () => {
+                const primary = byId(inputIds[0]);
+                if (!primary) return;
+                const nextType = primary.type === "password" ? "text" : "password";
+                for (const id of inputIds) {
+                    const el = byId(id);
+                    if (el) el.type = nextType;
+                }
+                btn.textContent = nextType === "text" ? "HIDE" : "SHOW";
+            };
+        }
     }
 
     function resetImportWordsArray() {
@@ -1446,7 +1389,7 @@
         clearSensitiveInputs();
         if (K.hasStoredVault()) { setActivePocketScreen("pocket-unlock-screen"); focusUnlockPasswordOnDesktop(); }
         else setActivePocketScreen("pocket-entry-screen");
-        if (pendingDeepLinkUri) renderPendingDeepLinkNotice(false);
+        syncPendingDeepLinkNotice(false);
     }
 
     function ensureImportWordlistLoaded() {
@@ -1829,9 +1772,13 @@
         if (addrEl) addrEl.innerHTML = formatAddressHighlight(account.address);
         renderZapCircleList();
 
-        if (pendingDeepLinkUri) renderPendingDeepLinkNotice(false);
-        else if (storageBlockedNotice) showPocketNotice("⚠️ Browser storage is blocked (Private Browsing detected). Your Pocket is open in Temporary Session mode for this tab.", false);
-        else hidePocketNotice();
+        if (!syncPendingDeepLinkNotice(false)) {
+            if (storageBlockedNotice) {
+                showPocketNotice("⚠️ Browser storage is blocked (Private Browsing detected). Your Pocket is open in Temporary Session mode for this tab.", false);
+            } else {
+                hidePocketNotice();
+            }
+        }
 
         if (!pocketStationInfo) await connectPocketStation(activePocketStationUrl, true, false);
         else {
@@ -1909,7 +1856,7 @@
 
     // --- 6. POCKET STATE SYNC, SINGLE-PASS POR CHECK, COOLDOWNS & RECEIPTS ---
     const getUnlockedAccount = () => unlockedAccount;
-    const isUnlockedFor = (addr) => Boolean(unlockedAccount && K.isSessionUnlocked() && unlockedAccount.address === String(addr || "").toLowerCase());
+    const isUnlockedFor = (addr) => Boolean(unlockedAccount && K.isSessionUnlocked() && unlockedAccount.address === K.normLower(addr));
     const isPocketActionBusy = () => pocketActionBusyCount > 0;
     const getWalletStateSnap = () => walletStateSnap;
     const getLastPocketSyncAt = () => lastPocketSyncAt;
@@ -1987,7 +1934,7 @@
     }
 
     async function cancelPreparedWithdrawal(withdrawalId, btnEl = null) {
-        const wid = String(withdrawalId || "").trim().toLowerCase();
+        const wid = K.normLower(withdrawalId);
         if (!K.isHexStr(wid, 32) || !unlockedAccount || !pocketStationInfo) return false;
         const myAddr = unlockedAccount.address;
         let ok = false;
@@ -2064,11 +2011,11 @@
             ).catch(() => null);
 
             if (stCoins && typeof stCoins === "object") {
-                const stNahSet = new Set((stCoins.nah_coins || []).map((c) => String((c && c.outpoint) || "").toLowerCase()));
-                const stFeeSet = new Set((stCoins.btc_fee_coins || []).map((c) => String((c && c.outpoint) || "").toLowerCase()));
+                const stNahSet = new Set((stCoins.nah_coins || []).map((c) => K.normLower(c && c.outpoint)));
+                const stFeeSet = new Set((stCoins.btc_fee_coins || []).map((c) => K.normLower(c && c.outpoint)));
                 const stConfirmingMap = new Map();
                 for (const cc of (stCoins.confirming_coins || [])) {
-                    const op = String((cc && cc.outpoint) || "").toLowerCase();
+                    const op = K.normLower(cc && cc.outpoint);
                     if (op) stConfirmingMap.set(op, Math.max(0, Math.floor(Number(cc.confirmations || 0))));
                 }
                 const syncMode = String((pocketStationInfo && pocketStationInfo.sync_mode) || "").toUpperCase();
@@ -2090,7 +2037,7 @@
                     }
                 }
 
-                const seenConfOps = new Set(mergedConfirmingCoins.map((c) => String((c && c.outpoint) || "").toLowerCase()));
+                const seenConfOps = new Set(mergedConfirmingCoins.map((c) => K.normLower(c && c.outpoint)));
                 availWithdrawFee = [];
                 const lockedFeeOps = new Set();
                 for (const fc of rawFee) {
@@ -2187,22 +2134,14 @@
             }
 
             const expBalBig = getPocketBalanceBig(stSnap);
-            const leafProof = await K.verifyPorLeafProofDetailed(
-                stSnap && stSnap.por_proof,
-                myAddr,
-                pocketStationInfo.station_pubkey_hex,
-                pocketStationInfo.vault_address,
-                porVerifyOpts(resolveStationBindUrl(pocketStationInfo, pocketUrlBinding), reqStartMs, expBalBig)
-            );
-
-            const combinedProof = (infoRootCheck && !infoRootCheck.ok) ? infoRootCheck : leafProof;
-            const { vaultStatus: vaultTc, health } = await evaluateVerifiedStationHealth({
+            const { combinedProof, vaultStatus: vaultTc, health } = await verifyWalletStateSnapshot({
                 stationInfo: pocketStationInfo,
                 urlBind: pocketUrlBinding,
-                porCheck: combinedProof,
-                liabCheck: leafProof,
-                fallbackLiabBig: expBalBig,
-                porMetaOverride: (stSnap && stSnap.por_proof) || pocketStationInfo.por_root,
+                address: myAddr,
+                stateSnap: stSnap,
+                expectedLiabilityBig: expBalBig,
+                infoRootCheck,
+                requestStartedAtMs: reqStartMs,
                 forceVaultRefresh: Boolean(isManual),
                 nonBlockingVaultRefresh: !isManual
             });
@@ -2220,13 +2159,16 @@
             renderStationTelemetryUi();
             await renderPocketDashboardUi();
 
-            if (isManual && !pendingDeepLinkUri) hidePocketNotice();
-            if (pendingDeepLinkUri && !maybeConsumePendingDeepLink()) renderPendingDeepLinkNotice(false);
+            if (hasPendingDeepLink()) {
+                if (!tryConsumePendingDeepLink(true, false)) syncPendingDeepLinkNotice(false);
+            } else if (isManual) {
+                hidePocketNotice();
+            }
             return true;
         } catch (err) {
             if (mySeq !== pocketRefreshSeq || !isUnlockedFor(myAddr)) return false;
             if (isManual) showPocketNotice("❌ " + esc((err && err.message) || "Could not sync Pocket balance"), true);
-            else if (pendingDeepLinkUri) renderPendingDeepLinkNotice(false);
+            else syncPendingDeepLinkNotice(false);
             await renderPocketDashboardUi();
             return false;
         }
@@ -2281,7 +2223,7 @@
                 <div>• Total Owed to All Pockets: <strong class="txt-white">${K.formatNahInt(totLiab)}</strong></div>
                 <div>• Bitcoin Timechain Vault: ${timechainVaultLine}</div>
                 <div class="mt-2 break-all">
-                    • Vault Address: <a href="https://mempool.space/address/${esc(vAddr)}" target="_blank" rel="noopener noreferrer" class="txt-gold fw-700">${shortAddress(vAddr)} ↗</a>
+                    • Vault Address: ${mempoolAddrLinkHtml(vAddr, "", "txt-gold fw-700")}
                 </div>
                 <div class="mt-2 fw-700 ${gate.severeAlert ? "txt-purple" : "txt-blue"}">
                     ${esc(gate.reason || h.reason || "1-for-1 backed on the Bitcoin timechain")}
@@ -2329,7 +2271,7 @@
                             <strong class="txt-blue">📥 Top-Up Confirming (+${K.formatNahInt(d.amount_nah)})</strong>
                             <div class="fs-xs">Credits automatically after 3 Bitcoin timechain confirmations.</div>
                         </div>
-                        <a href="https://mempool.space/tx/${esc(d.txid)}" target="_blank" rel="noopener noreferrer" class="zap-mini-btn">Tx ↗</a>
+                        ${mempoolTxLinkHtml(d.txid, "Tx ↗", "zap-mini-btn")}
                     </div>
                 `);
                 const cd = getLivePocketCooldowns();
@@ -2352,7 +2294,7 @@
                                     <strong>📤 Bitcoin Timechain Withdrawal Confirming (-${K.formatNahInt(w.amount_nah)})</strong>
                                     <div class="fs-xs">To ${shortAddress(w.recipient_address)} • Confirming (3 blocks)</div>
                                 </div>
-                                <a href="https://mempool.space/tx/${esc(w.txid)}" target="_blank" rel="noopener noreferrer" class="zap-mini-btn">Tx ↗</a>
+                                ${mempoolTxLinkHtml(w.txid, "Tx ↗", "zap-mini-btn")}
                             </div>
                         `);
                     }
@@ -2383,7 +2325,7 @@
                 const rail = String(tx.rail || "").toUpperCase();
                 const isDep = rail === "POCKET_DEPOSIT";
                 const isWd = rail === "POCKET_WITHDRAW" || rail === "SPONSORED_WITHDRAW";
-                const isSent = !isDep && String(tx.sender_address || "").toLowerCase() === myAddr;
+                const isSent = !isDep && K.normLower(tx.sender_address) === myAddr;
                 const isIncomingOnChainWd = isWd && !isSent;
 
                 const peerAddr = isSent ? tx.recipient_address : tx.sender_address;
@@ -2396,7 +2338,7 @@
 
                 if (isDep) actionDesc = "📥 Bitcoin Timechain Top-Up Credited";
                 else if (isIncomingOnChainWd) { sign = "💎 "; amountClass = "txt-blue"; actionDesc = `⛓️ Bitcoin Timechain Payout from ${peerDisplay} (to your bc1p wallet)`; }
-                else if (isWd) actionDesc = `📤 Bitcoin Timechain Payout to ${String(peerAddr || "").toLowerCase() === myAddr ? "Self" : peerDisplay}`;
+                else if (isWd) actionDesc = `📤 Bitcoin Timechain Payout to ${K.normLower(peerAddr) === myAddr ? "Self" : peerDisplay}`;
                 else if (isSent) actionDesc = `⚡ Zapped ${peerDisplay}`;
                 else actionDesc = `⚡ Received from ${peerDisplay}`;
 
@@ -2408,11 +2350,19 @@
     }
 
     // --- 7. ZAP CIRCLE (SAVED + RECENT) & ACTIVE STATION POCKETS BOARD ---
+    function isEligibleZapPeerAddr(rawAddr, { infoObj = pocketStationInfo, excludeAddr = "", allowCold = false } = {}) {
+        const clean = K.normLower(rawAddr);
+        if (!clean || (excludeAddr && clean === K.normLower(excludeAddr))) return false;
+        if (!K.isValidP2trAddress(clean) || K.getForbiddenRecipientReason(clean, infoObj)) return false;
+        if (!allowCold && clean === getStationColdAddress(infoObj)) return false;
+        return true;
+    }
+
     function loadSavedZapPeersFromStorage() {
         const out = [];
         for (const p of readStorageJsonArray(SAVED_PEERS_KEY)) {
             if (!p || typeof p !== "object") continue;
-            const addr = String(p.address || "").trim().toLowerCase();
+            const addr = K.normLower(p.address);
             if (!K.isValidP2trAddress(addr) || out.some((x) => x.address === addr)) continue;
             out.push({ address: addr, handle: K.truncateUtf8Str(p.handle || "", 28), stationUrl: K.normalizeOptionalStationUrl(p.stationUrl || "", true) });
             if (out.length >= 32) break;
@@ -2426,7 +2376,7 @@
     }
 
     const findSavedPeer = (addr) => {
-        const clean = String(addr || "").trim().toLowerCase();
+        const clean = K.normLower(addr);
         return savedZapPeers.find((p) => p.address === clean) || null;
     };
 
@@ -2436,11 +2386,13 @@
     };
 
     function rememberZapPeer(rawAddr, rawHandle = "", rawStationUrl = activePocketStationUrl, overwriteHandle = false) {
-        const cleanAddr = String(rawAddr || "").trim().toLowerCase();
-        if (!K.isValidP2trAddress(cleanAddr) || K.getForbiddenRecipientReason(cleanAddr, pocketStationInfo)) return false;
-        if (unlockedAccount && cleanAddr === unlockedAccount.address) return false;
-        const cleanCold = getStationColdAddress(pocketStationInfo);
-        if (!overwriteHandle && cleanCold && cleanAddr === cleanCold) return false;
+        const cleanAddr = K.normLower(rawAddr);
+        if (!isEligibleZapPeerAddr(cleanAddr, {
+            excludeAddr: unlockedAccount ? unlockedAccount.address : "",
+            allowCold: Boolean(overwriteHandle)
+        })) {
+            return false;
+        }
 
         const handle = K.truncateUtf8Str(rawHandle || "", 28);
         let normSt = "";
@@ -2460,18 +2412,16 @@
     }
 
     function harvestPeersFromTransfers(txList, myAddr, stationUrl = activePocketStationUrl) {
-        const coldAddr = getStationColdAddress(pocketStationInfo);
         let normSt = "";
         try { normSt = K.normalizeOptionalStationUrl(stationUrl || "", true); } catch (e) {}
         let changed = false;
 
         for (const tx of (txList || [])) {
             if (!tx || String(tx.rail || "").toUpperCase() !== "POCKET_TO_POCKET") continue;
-            const s = String(tx.sender_address || "").toLowerCase();
-            const r = String(tx.recipient_address || "").toLowerCase();
+            const s = K.normLower(tx.sender_address);
+            const r = K.normLower(tx.recipient_address);
             const peer = s === myAddr ? r : (r === myAddr ? s : "");
-            if (!peer || peer === myAddr || peer === coldAddr || !K.isValidP2trAddress(peer)) continue;
-            if (K.getForbiddenRecipientReason(peer, pocketStationInfo)) continue;
+            if (!isEligibleZapPeerAddr(peer, { excludeAddr: myAddr, allowCold: false })) continue;
             const existing = findSavedPeer(peer);
             if (existing) {
                 if (!existing.stationUrl && normSt) {
@@ -2513,7 +2463,7 @@
     }
 
     function removeSavedZapPeer(addr) {
-        const clean = String(addr || "").trim().toLowerCase();
+        const clean = K.normLower(addr);
         savedZapPeers = savedZapPeers.filter((p) => p.address !== clean);
         saveZapPeersToStorage();
         renderZapCircleList();
@@ -2569,10 +2519,9 @@
 
             for (const tx of txs) {
                 if (!tx || String(tx.rail || "").trim().toUpperCase() !== "POCKET_TO_POCKET") continue;
-                if (String(tx.recipient_address || "").toLowerCase() !== coldAddr) continue;
-                const sender = String(tx.sender_address || "").toLowerCase();
-                if (!sender || sender === coldAddr || seen.has(sender) || !K.isValidP2trAddress(sender)) continue;
-                if (K.getForbiddenRecipientReason(sender, pocketStationInfo)) continue;
+                if (K.normLower(tx.recipient_address) !== coldAddr) continue;
+                const sender = K.normLower(tx.sender_address);
+                if (seen.has(sender) || !isEligibleZapPeerAddr(sender, { allowCold: false })) continue;
                 if (!(await K.verifyPaymentReceipt(tx, stPkHex))) continue;
                 if (mySeq !== boardRefreshSeq || stUrl !== activePocketStationUrl) return;
                 seen.add(sender);
@@ -2633,16 +2582,17 @@
     window.NahPayPocket = Object.freeze({
         BUILD_ID,
         DEFAULT_STATION_URL, POCKET_STATION_KEY, POS_STATION_KEY, HIGH_MINER_FEE_WARN_SATS,
-        EVT_TEARDOWN_DRAWERS, EVT_UNLOCK_DEEPLINK, EVT_WITHDRAW_LOCK_CLEARED,
+        EVT_TEARDOWN_DRAWERS, EVT_WITHDRAW_LOCK_CLEARED,
         byId, esc, renderQrModeStage,
-        initTactilePressEngine, bindEnterKey, scrollElementIntoViewSmooth,
+        initTactilePressEngine, bindEnterKey, bindPasswordToggleButtons, scrollElementIntoViewSmooth,
         readStorageStr, maybePersistVerifiedStation, shouldRefreshStationInfo, copyTextWithFeedback,
         formatInputDigitsAsNah, formatAddressHighlight, shortAddrText, shortAddress, formatLocalTime,
         formatFeeRatePlain, formatShopChipLabel, buildAcquireNahLinksHtml,
+        mempoolTxLinkHtml, mempoolAddrLinkHtml,
         renderReceiptProofAnchorHtml, renderVerifiedReceiptList,
-        setNoticeBox, renderErrorNoticeHtml, showPocketNotice, hidePocketNotice, withButtonBusy,
-        getPendingDeepLinkUri, setPendingDeepLinkUri, notePendingDeepLinkAcked, clearAddressBarDeepLink,
-        renderPendingDeepLinkNotice, retryPendingDeepLinkNow, maybeConsumePendingDeepLink,
+        setNoticeBox, renderErrorNoticeHtml, showPocketNotice, hidePocketNotice,
+        clearTransientPocketNotice, withButtonBusy,
+        setDeepLinkController, tryConsumePendingDeepLink,
         loadSavedShopsFromStorage, renderSavedShopsBar, removeSavedShop,
         getActivePocketStationUrl, setActivePocketStationUrl, getPocketStationInfo,
         getPocketStationGate, getStationColdAddress, getValidStationColdAddress, hasStationIdentityChanged,
