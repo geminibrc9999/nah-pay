@@ -1,9 +1,9 @@
-// nah-pay-pocket.js (v6.3) — Layer 2: Station Transport, Unified PoR Gate, Keyless-Pad Seed Import, Dashboard & Zap Hub
+// nah-pay-pocket.js (v6.4) — Layer 2: Station Transport, Unified PoR Gate, Keyless-Pad Seed Import, Dashboard & Zap Hub
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "6.3";
+    const BUILD_ID = "6.4";
     const K = window.NahPayKeys;
     if (!K || typeof K.runSelfTest !== "function" || typeof K.assertBuildVersion !== "function") {
         throw new Error("Wallet modules (nah-pay-keys.js & nah-pay-core.js) must load before nah-pay-pocket.js.");
@@ -2191,11 +2191,11 @@
                         lockedFeeSats += fc.sats;
                     }
                 }
-                availDepositFee = rawFee.filter(
-                    (fc) => !lockedFeeOps.has(fc.outpoint) && !(base.nahPaginated && !seenHints.has(fc.outpoint))
-                );
                 feeCoinsSyncUncertain = Boolean(isExplorerBacked && snapKnown && !hasVisibleStationLocks && lockedFeeCnt > 0);
                 nahCoinsSyncUncertain = Boolean(isExplorerBacked && snapKnown && !hasVisibleStationLocks && lockedNahCnt > 0);
+                availDepositFee = rawFee.filter(
+                    (fc) => (feeCoinsSyncUncertain || !lockedFeeOps.has(fc.outpoint)) && !(base.nahPaginated && !seenHints.has(fc.outpoint))
+                );
             }
         }
 
@@ -2361,6 +2361,11 @@
                 <div class="mt-2 fw-700 ${gate.severeAlert ? "txt-purple" : "txt-blue"}">
                     ${esc(gate.reason || h.reason || "1-for-1 backed on the Bitcoin timechain")}
                 </div>
+            `;
+        } else if (porBox) {
+            porBox.innerHTML = `
+                <div class="txt-gold fw-700 mb-1">🛡️ Live 1-for-1 Reserve Proof</div>
+                <div class="fw-700 txt-gold">${esc(gate.reason || "Connect to your Station to verify live 1-for-1 reserve proofs.")}</div>
             `;
         }
 
