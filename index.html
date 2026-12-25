@@ -1,4 +1,4 @@
-<!-- index.html (v6.2) — 4-Tab nah pay Shell (Why nah pay, Zaps, Pocket & Keyless Shop Register + Public Inspector) -->
+<!-- index.html (v6.3) — 4-Tab nah pay Shell (Why nah pay, Zaps, Pocket & Keyless Shop Register + Public Inspector) -->
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -14,7 +14,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anton&family=IBM+Plex+Mono:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
-    <link rel="stylesheet" href="nah-pay.css?v=62">
+    <link rel="stylesheet" href="nah-pay.css?v=63">
 </head>
 <body>
     <div class="mainframe">
@@ -785,7 +785,7 @@
                             <span class="pill-badge pill-orange">PATH 1 • RECOMMENDED</span>
                             <div class="tier-title txt-ink">Own Mini-PC / Home Server</div>
                             <p class="prose fs-sm">
-                                <strong>Bitcoin Core</strong> (under 15 GB disk, <span class="inline-code">prune=5000</span>) + local <span class="inline-code">nah_core.py</span> (under 10 MB) on your own computer.
+                                <strong>Bitcoin Core</strong> (under 15 GB disk space, <span class="inline-code">prune=5000</span>) + local <span class="inline-code">nah_core.py</span> verifier (under 10 MB) on your own computer.
                             </p>
                         </div>
                     </div>
@@ -912,7 +912,7 @@
                             <span class="env-val-badges">Default: <strong>0 (off)</strong> &rarr; Optional</span>
                         </div>
                         <p class="env-spec-desc">
-                            Leave at <span class="inline-code">0</span> so Bitcoin timechain withdrawals pay network fees in the user's own <span class="inline-code">sats</span> (protecting your Vault's <span class="inline-code">sats</span>), or set a price in <span class="inline-code">nahs</span> per <span class="inline-code">1,000 sats</span> (e.g. <span class="inline-code">1000000</span>) to offer optional <span class="inline-code">nahs</span>-paid withdrawals when Bitcoin timechain network fees are at or below <span class="inline-code">SPONSORED_MAX_FEERATE</span> (<span class="inline-code">25.0</span> sats/vB).
+                            Leave at <span class="inline-code">0</span> so Bitcoin timechain withdrawals pay network fees in the user's own <span class="inline-code">sats</span> (protecting your Vault's <span class="inline-code">sats</span>), or set a price in <span class="inline-code">nahs</span> per <span class="inline-code">1,000 sats</span> (e.g. <span class="inline-code">1000000</span>) to offer optional <span class="inline-code">nahs</span>-paid withdrawals when Bitcoin timechain network fees are at or below <span class="inline-code">SPONSORED_MAX_FEERATE</span> (<span class="inline-code">25.0</span> sats/vB fee speed).
                         </p>
                     </div>
                 </div>
@@ -983,10 +983,10 @@ COLD_SWEEP_MAX_FEERATE=5.0</div>
 
     </div>
 
-    <script data-cfasync="false" src="nah-pay-keys.js?v=62" defer></script>
-    <script data-cfasync="false" src="nah-pay-core.js?v=62" defer></script>
-    <script data-cfasync="false" src="nah-pay-pocket.js?v=62" defer></script>
-    <script data-cfasync="false" src="nah-pay-drawers.js?v=62" defer></script>
-    <script data-cfasync="false" src="nah-pay-app.js?v=62" defer></script>
+    <script data-cfasync="false" src="nah-pay-keys.js?v=63" defer></script>
+    <script data-cfasync="false" src="nah-pay-core.js?v=63" defer></script>
+    <script data-cfasync="false" src="nah-pay-pocket.js?v=63" defer></script>
+    <script data-cfasync="false" src="nah-pay-drawers.js?v=63" defer></script>
+    <script data-cfasync="false" src="nah-pay-app.js?v=63" defer></script>
 </body>
 </html>
