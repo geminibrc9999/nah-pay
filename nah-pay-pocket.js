@@ -1,9 +1,9 @@
-// nah-pay-pocket.js (v6.0) — Layer 2: Station Transport, Unified PoR Gate, Keyless-Pad Seed Import, Dashboard & Zap Hub
+// nah-pay-pocket.js (v6.1) — Layer 2: Station Transport, Unified PoR Gate, Keyless-Pad Seed Import, Dashboard & Zap Hub
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "6.0";
+    const BUILD_ID = "6.1";
     const K = window.NahPayKeys;
     if (!K || typeof K.runSelfTest !== "function" || typeof K.assertBuildVersion !== "function") {
         throw new Error("Wallet modules (nah-pay-keys.js & nah-pay-core.js) must load before nah-pay-pocket.js.");
@@ -76,6 +76,7 @@
     const VAULT_TIMECHAIN_CACHE = new Map();
     const STATION_CLOCK_OFFSETS = new Map();
     const RECEIPT_LIST_EXPANDED = new Map();
+    const RECEIPT_LIST_RENDER_SEQ = new WeakMap();
 
     function resetReceiptListExpansion(listId = "") {
         if (listId) RECEIPT_LIST_EXPANDED.delete(listId);
@@ -116,7 +117,7 @@
         }
     }
 
-    // --- 2. SHARED DOM, QR STAGE, STORAGE, CLIPBOARD, NAHKAHMOTORS.COM EXPLORER LINKS & RECEIPT PRIMITIVES ---
+    // --- 2. SHARED DOM, QR STAGE, STORAGE, CLIPBOARD, NAHKAHMOTORS.COM LINKS & RECEIPT/SETTLEMENT PRIMITIVES ---
     function renderQrModeStage({
         format,
         webBtn,
@@ -393,13 +394,146 @@
         const tid = K.normLower(tx && tx.transfer_id);
         const matchCode = K.formatReceiptMatchCode(tid);
         const codeTagHtml = (inspectableCodes && K.isHexStr(tid, 32))
-            ? `<button type="button" class="receipt-code-tag" style="cursor:pointer;" data-inspect-query="${esc(tid)}" title="Inspect Receipt ${esc(tid)}">${esc(matchCode)}</button>`
+            ? `<button type="button" class="receipt-code-tag" data-inspect-query="${esc(tid)}" title="Inspect Receipt ${esc(tid)}">${esc(matchCode)}</button>`
             : `<span class="receipt-code-tag">${esc(matchCode)}</span>`;
         const sigHtml = sigOk
             ? `<span class="txt-blue fs-xs fw-700"> ✓</span>`
             : `<span class="txt-purple fs-xs fw-700"> 🚨 UNVERIFIED SIGNATURE</span>`;
         const linkHtml = renderReceiptProofAnchorHtml(stationUrl, tid, false);
         return ` ${codeTagHtml}${sigHtml}${linkHtml}`;
+    }
+
+    function renderPendingSettlementsHtml({
+        pendingDeposits = [],
+        pendingWithdrawals = [],
+        prepExpiresInSec = null,
+        allowCancelPrep = false,
+        showExplorerLinks = true,
+        includeSeconds = false,
+        cardExtraClass = ""
+    } = {}) {
+        const deps = Array.isArray(pendingDeposits) ? pendingDeposits : [];
+        const wds = Array.isArray(pendingWithdrawals) ? pendingWithdrawals : [];
+        if (!deps.length && !wds.length) return "";
+
+        const extraCls = cardExtraClass ? ` ${cardExtraClass}` : "";
+        const explorerBtn = (txid) => (showExplorerLinks ? ` ${timechainTxLinkHtml(txid, "Explorer ↗", "zap-mini-btn")}` : "");
+        const cards = [];
+
+        for (const d of deps) {
+            if (!d) continue;
+            const subLine = includeSeconds
+                ? `${esc(formatLocalTime(d.created_at, true))} • Waiting for 3 confirmations`
+                : "Credits automatically after 3 Bitcoin timechain confirmations.";
+            cards.push(`
+                <div class="pending-card pending-topup flex-between${extraCls}">
+                    <div>
+                        <strong class="txt-blue">📥 Top-Up Confirming (+${K.formatNahInt(d.amount_nah)})</strong>
+                        <div class="fs-xs">${subLine}</div>
+                    </div>
+                    <div class="btn-row">
+                        <button type="button" class="zap-mini-btn" data-copy-text="${esc(d.txid)}">📋 COPY TxID</button>${explorerBtn(d.txid)}
+                    </div>
+                </div>
+            `);
+        }
+
+        for (const w of wds) {
+            if (!w) continue;
+            if (w.status === "PREPARED") {
+                if (allowCancelPrep) {
+                    const remLbl = (prepExpiresInSec !== null && prepExpiresInSec > 0) ? `${prepExpiresInSec}s left` : "expiring...";
+                    cards.push(`
+                        <div class="pending-card pending-lock flex-between${extraCls}">
+                            <div>
+                                <strong class="txt-purple">⏳ Prepared Withdrawal Lock (-${K.formatNahInt(w.amount_nah)} • ${esc(remLbl)})</strong>
+                                <div class="fs-xs">Finish confirming in Withdraw or cancel to release your fee coin.</div>
+                            </div>
+                            <button type="button" class="zap-mini-btn txt-purple" data-cancel-prep-wid="${esc(w.withdrawal_id)}">✕ CANCEL</button>
+                        </div>
+                    `);
+                } else {
+                    cards.push(`
+                        <div class="pending-card pending-lock flex-between${extraCls}">
+                            <div>
+                                <strong class="txt-purple">⏳ Prepared Withdrawal Lock (-${K.formatNahInt(w.amount_nah)})</strong>
+                                <div class="fs-xs">To ${shortAddress(w.recipient_address)} • ${esc(formatLocalTime(w.created_at, includeSeconds))}</div>
+                            </div>
+                            <div class="btn-row">
+                                <button type="button" class="zap-mini-btn" data-copy-text="${esc(w.txid)}">📋 COPY TxID</button>${explorerBtn(w.txid)}
+                            </div>
+                        </div>
+                    `);
+                }
+            } else {
+                const subLine = includeSeconds
+                    ? `To ${shortAddress(w.recipient_address)} • ${esc(formatLocalTime(w.created_at, true))}`
+                    : `To ${shortAddress(w.recipient_address)} • Confirming (3 blocks)`;
+                cards.push(`
+                    <div class="pending-card flex-between${extraCls}">
+                        <div>
+                            <strong>📤 Bitcoin Timechain Withdrawal Confirming (-${K.formatNahInt(w.amount_nah)})</strong>
+                            <div class="fs-xs">${subLine}</div>
+                        </div>
+                        <div class="btn-row">
+                            <button type="button" class="zap-mini-btn" data-copy-text="${esc(w.txid)}">📋 COPY TxID</button>${explorerBtn(w.txid)}
+                        </div>
+                    </div>
+                `);
+            }
+        }
+        return cards.join("");
+    }
+
+    function describeWalletTransferRow(tx, perspectiveAddr, {
+        coldAddress = "",
+        renderPeerActionsFn = null
+    } = {}) {
+        const cleanSelf = K.normLower(perspectiveAddr);
+        const cleanCold = K.normLower(coldAddress);
+        const rail = String((tx && tx.rail) || "").trim().toUpperCase();
+        const isDep = rail === "POCKET_DEPOSIT";
+        const isWd = rail === "POCKET_WITHDRAW" || rail === "SPONSORED_WITHDRAW";
+        const senderClean = K.normLower(tx && tx.sender_address);
+        const recipClean = K.normLower(tx && tx.recipient_address);
+        const isSent = !isDep && senderClean === cleanSelf;
+        const isIncomingOnChainWd = isWd && !isSent;
+
+        const peerAddr = isSent ? recipClean : senderClean;
+        const isPeerCold = Boolean(cleanCold && peerAddr === cleanCold);
+        const peerHandle = isPeerCold ? "Shop Cold Register" : findSavedPeerHandle(peerAddr);
+        const peerDisplay = peerHandle ? `${esc(peerHandle)} (${shortAddress(peerAddr)})` : shortAddress(peerAddr);
+        const hasActionHook = typeof renderPeerActionsFn === "function";
+        const peerActionsHtml = (hasActionHook && !isDep && peerAddr !== cleanSelf)
+            ? renderPeerActionsFn(peerAddr, isPeerCold)
+            : "";
+
+        let sign = isSent ? "-" : "+";
+        let amountClass = isSent ? "txt-gold" : "txt-blue";
+        let actionHtml;
+
+        if (isDep) {
+            actionHtml = "📥 Bitcoin Timechain Top-Up Credited";
+        } else if (isIncomingOnChainWd) {
+            sign = "💎 ";
+            amountClass = "txt-blue";
+            actionHtml = hasActionHook
+                ? `⛓️ Bitcoin Timechain Payout from ${peerDisplay}${peerActionsHtml}`
+                : `⛓️ Bitcoin Timechain Payout from ${peerDisplay} (to your bc1p wallet)`;
+        } else if (isWd) {
+            const targetLabel = peerAddr === cleanSelf ? (hasActionHook ? "Self (bc1p)" : "Self") : peerDisplay;
+            actionHtml = `📤 Bitcoin Timechain Payout to ${targetLabel}${peerActionsHtml}`;
+        } else if (isSent) {
+            actionHtml = `${hasActionHook ? "⚡ Sent to" : "⚡ Zapped"} ${peerDisplay}${peerActionsHtml}`;
+        } else {
+            actionHtml = `⚡ Received from ${peerDisplay}${peerActionsHtml}`;
+        }
+
+        const feeBig = K.nahBig(tx && tx.operator_fee_nah);
+        const feeHtml = (isSent && feeBig > 0n)
+            ? (hasActionHook ? ` <span class="txt-muted">• Fee: ${esc(K.formatNahInt(feeBig))}</span>` : esc(` • Fee: ${K.formatNahInt(feeBig)}`))
+            : "";
+        return { sign, amountClass, badgeHtml: "", subHtml: `${actionHtml}${feeHtml}` };
     }
 
     async function renderVerifiedReceiptList({
@@ -416,6 +550,13 @@
         describeTxFn
     }) {
         if (!containerEl) return;
+        const myListSeq = (RECEIPT_LIST_RENDER_SEQ.get(containerEl) || 0) + 1;
+        RECEIPT_LIST_RENDER_SEQ.set(containerEl, myListSeq);
+        const isRenderStale = () => (
+            RECEIPT_LIST_RENDER_SEQ.get(containerEl) !== myListSeq ||
+            (typeof isStaleFn === "function" && isStaleFn())
+        );
+
         const hardCap = Math.max(1, Math.min(50, Number(maxLimit) || 50));
         const compactCap = Math.max(1, Math.min(hardCap, Number(limit) || 16));
         const cappedList = Array.isArray(txList) ? txList.slice(0, hardCap) : [];
@@ -432,7 +573,7 @@
         const rows = [];
         for (const tx of visibleList) {
             const sigOk = await K.verifyPaymentReceipt(tx, stationPubkeyHex);
-            if (typeof isStaleFn === "function" && isStaleFn()) return;
+            if (isRenderStale()) return;
             const meta = describeTxFn(tx);
             const amtCls = sigOk ? (meta.amountClass || "txt-blue") : "txt-purple";
             rows.push(`
@@ -459,7 +600,7 @@
             `);
         }
 
-        if (typeof isStaleFn === "function" && isStaleFn()) return;
+        if (isRenderStale()) return;
         containerEl.innerHTML = rows.join("");
 
         const toggleBtn = containerEl.querySelector("button[data-toggle-receipt-list]");
@@ -477,7 +618,7 @@
                     emptyHtml,
                     includeSeconds,
                     inspectableCodes,
-                    isStaleFn: null,
+                    isStaleFn,
                     describeTxFn
                 }).catch(() => {});
             };
@@ -732,7 +873,13 @@
     const fetchStationJson = async (stationUrl, path, timeoutMs = 10000) =>
         await requestStationJson(stationUrl, path, { method: "GET", headers: { "Accept": "application/json" } }, timeoutMs);
 
-    async function fetchStateAndFreshInfo({ stationUrl, address, curStationInfo, shouldRefreshInfo = false }) {
+    async function fetchStateAndFreshInfo({
+        stationUrl,
+        address,
+        curStationInfo,
+        shouldRefreshInfo = false,
+        requestStartedAtMs = Date.now()
+    }) {
         let [stSnap, freshInfo] = await Promise.all([
             fetchStationJson(stationUrl, `/station/v1/state/${encodeURIComponent(address)}`, 10000),
             shouldRefreshInfo ? fetchStationJson(stationUrl, "/station/v1/info", 10000).catch(() => null) : Promise.resolve(null)
@@ -751,7 +898,15 @@
         const validFreshInfo = (freshInfo && typeof freshInfo === "object" && freshInfo.vault_address && freshInfo.station_pubkey_hex)
             ? freshInfo
             : null;
-        return { stSnap, freshInfo: validFreshInfo };
+
+        let freshUrlBind = null;
+        let infoRootCheck = null;
+        if (validFreshInfo && !hasStationIdentityChanged(curStationInfo, validFreshInfo)) {
+            const ver = await verifyStationInfoRoot(stationUrl, validFreshInfo, requestStartedAtMs, stSnap.por_proof);
+            freshUrlBind = ver.urlBind;
+            infoRootCheck = ver.rootProof;
+        }
+        return { stSnap, freshInfo: validFreshInfo, freshUrlBind, infoRootCheck };
     }
 
     // Read-only quotes use GET /station/v1/quote (zero CORS preflight; uses 360/min GET bucket instead of 180/min POST payment bucket)
@@ -921,12 +1076,12 @@
             return { ...rawTc, totalBackedVaultNah: totalBacked, reachable, coversLiabilities, deficitNah, reason };
         };
 
-        // Never declare a false deficit from a stale cache when Pocket liabilities or Station block tip just advanced
+        // Never declare a false deficit from a stale or confirmed-only fast-path cache when Pocket liabilities or Station tip advanced
         const cachedStaleForDeficit = Boolean(
             cached &&
             !cached.val.explorerOffline &&
             (cached.val.totalBackedVaultNah ?? cached.val.confirmedVaultNah ?? 0n) < reqLiabBig &&
-            (reqLiabBig > (cached.checkedLiabBig ?? 0n) || stTip > (cached.checkedStationTip || 0))
+            (reqLiabBig > (cached.checkedLiabBig ?? 0n) || stTip > (cached.checkedStationTip || 0) || cached.val.confirmedOnlyFastPath)
         );
 
         if (!forceRefresh && cached && !cachedStaleForDeficit) {
@@ -1062,6 +1217,7 @@
         urlBind,
         coldAddress,
         stateSnap,
+        infoRootCheck = null,
         requestStartedAtMs = Date.now(),
         nonBlockingVaultRefresh = true
     }) {
@@ -1073,6 +1229,7 @@
             address: coldAddress,
             stateSnap,
             expectedLiabilityBig: 0n,
+            infoRootCheck,
             requestStartedAtMs,
             forceVaultRefresh: false,
             nonBlockingVaultRefresh
@@ -2151,11 +2308,12 @@
         );
 
         try {
-            const { stSnap, freshInfo } = await fetchStateAndFreshInfo({
+            const { stSnap, freshInfo, freshUrlBind, infoRootCheck } = await fetchStateAndFreshInfo({
                 stationUrl: myStUrl,
                 address: myAddr,
                 curStationInfo: pocketStationInfo,
-                shouldRefreshInfo
+                shouldRefreshInfo,
+                requestStartedAtMs: reqStartMs
             });
             if (mySeq !== pocketRefreshSeq || !isUnlockedFor(myAddr) || myStUrl !== activePocketStationUrl) return false;
 
@@ -2168,12 +2326,9 @@
                 return false;
             }
 
-            let infoRootCheck = null;
             if (freshInfo) {
-                const { urlBind: freshBind, rootProof } = await verifyStationInfoRoot(myStUrl, freshInfo, reqStartMs, stSnap.por_proof);
-                infoRootCheck = rootProof;
                 pocketStationInfo = freshInfo;
-                pocketUrlBinding = freshBind;
+                pocketUrlBinding = freshUrlBind || K.inspectStationUrlBinding(myStUrl, freshInfo.public_url);
                 lastStationInfoVerifiedAt = Date.now();
             }
 
@@ -2307,54 +2462,21 @@
         }
 
         if (pendBox) {
-            const deps = (walletStateSnap && Array.isArray(walletStateSnap.pending_deposits)) ? walletStateSnap.pending_deposits : [];
-            const wds = (walletStateSnap && Array.isArray(walletStateSnap.pending_withdrawals)) ? walletStateSnap.pending_withdrawals : [];
-            if (deps.length === 0 && wds.length === 0) {
+            const cd = getLivePocketCooldowns();
+            const cardsHtml = renderPendingSettlementsHtml({
+                pendingDeposits: walletStateSnap && walletStateSnap.pending_deposits,
+                pendingWithdrawals: walletStateSnap && walletStateSnap.pending_withdrawals,
+                prepExpiresInSec: cd.prepExpiresInSec,
+                allowCancelPrep: true,
+                showExplorerLinks: true,
+                includeSeconds: false
+            });
+            if (!cardsHtml) {
                 pendBox.style.display = "none";
                 pendBox.innerHTML = "";
             } else {
-                const cards = deps.map((d) => `
-                    <div class="pending-card pending-topup flex-between">
-                        <div>
-                            <strong class="txt-blue">📥 Top-Up Confirming (+${K.formatNahInt(d.amount_nah)})</strong>
-                            <div class="fs-xs">Credits automatically after 3 Bitcoin timechain confirmations.</div>
-                        </div>
-                        <div class="btn-row">
-                            <button type="button" class="zap-mini-btn" data-copy-text="${esc(d.txid)}">📋 COPY TxID</button>
-                            ${timechainTxLinkHtml(d.txid, "Explorer ↗", "zap-mini-btn")}
-                        </div>
-                    </div>
-                `);
-                const cd = getLivePocketCooldowns();
-                for (const w of wds) {
-                    if (w.status === "PREPARED") {
-                        const remLbl = cd.prepExpiresInSec > 0 ? `${cd.prepExpiresInSec}s left` : "expiring...";
-                        cards.push(`
-                            <div class="pending-card pending-lock flex-between">
-                                <div>
-                                    <strong class="txt-purple">⏳ Prepared Withdrawal Lock (-${K.formatNahInt(w.amount_nah)} • ${esc(remLbl)})</strong>
-                                    <div class="fs-xs">Finish confirming in Withdraw or cancel to release your fee coin.</div>
-                                </div>
-                                <button type="button" class="zap-mini-btn txt-purple" data-cancel-prep-wid="${esc(w.withdrawal_id)}">✕ CANCEL</button>
-                            </div>
-                        `);
-                    } else {
-                        cards.push(`
-                            <div class="pending-card flex-between">
-                                <div>
-                                    <strong>📤 Bitcoin Timechain Withdrawal Confirming (-${K.formatNahInt(w.amount_nah)})</strong>
-                                    <div class="fs-xs">To ${shortAddress(w.recipient_address)} • Confirming (3 blocks)</div>
-                                </div>
-                                <div class="btn-row">
-                                    <button type="button" class="zap-mini-btn" data-copy-text="${esc(w.txid)}">📋 COPY TxID</button>
-                                    ${timechainTxLinkHtml(w.txid, "Explorer ↗", "zap-mini-btn")}
-                                </div>
-                            </div>
-                        `);
-                    }
-                }
                 pendBox.style.display = "block";
-                pendBox.innerHTML = `<div class="sub-heading">⏳ ACTIVE BITCOIN TIMECHAIN SETTLEMENTS</div>${cards.join("")}`;
+                pendBox.innerHTML = `<div class="sub-heading">⏳ ACTIVE BITCOIN TIMECHAIN SETTLEMENTS</div>${cardsHtml}`;
                 pendBox.querySelectorAll("button[data-cancel-prep-wid]").forEach((btn) => {
                     btn.onclick = () => {
                         if (isPocketActionBusy()) return;
@@ -2367,6 +2489,7 @@
 
         renderZapCircleList();
 
+        const curColdAddr = getStationColdAddress(pocketStationInfo);
         await renderVerifiedReceiptList({
             containerEl: histEl,
             txList: walletStateSnap && walletStateSnap.recent_transfers,
@@ -2376,31 +2499,7 @@
             stationUrl: myStUrl,
             emptyHtml: "No Pocket payments recorded yet on this Station.",
             isStaleFn: () => (myRenderSeq !== dashboardRenderSeq || !isUnlockedFor(myAddr) || myStUrl !== activePocketStationUrl),
-            describeTxFn: (tx) => {
-                const rail = String(tx.rail || "").toUpperCase();
-                const isDep = rail === "POCKET_DEPOSIT";
-                const isWd = rail === "POCKET_WITHDRAW" || rail === "SPONSORED_WITHDRAW";
-                const isSent = !isDep && K.normLower(tx.sender_address) === myAddr;
-                const isIncomingOnChainWd = isWd && !isSent;
-
-                const peerAddr = isSent ? tx.recipient_address : tx.sender_address;
-                const peerHandle = findSavedPeerHandle(peerAddr);
-                const peerDisplay = peerHandle ? `${esc(peerHandle)} (${shortAddress(peerAddr)})` : shortAddress(peerAddr);
-
-                let sign = isSent ? "-" : "+";
-                let amountClass = isSent ? "txt-gold" : "txt-blue";
-                let actionDesc;
-
-                if (isDep) actionDesc = "📥 Bitcoin Timechain Top-Up Credited";
-                else if (isIncomingOnChainWd) { sign = "💎 "; amountClass = "txt-blue"; actionDesc = `⛓️ Bitcoin Timechain Payout from ${peerDisplay} (to your bc1p wallet)`; }
-                else if (isWd) actionDesc = `📤 Bitcoin Timechain Payout to ${K.normLower(peerAddr) === myAddr ? "Self" : peerDisplay}`;
-                else if (isSent) actionDesc = `⚡ Zapped ${peerDisplay}`;
-                else actionDesc = `⚡ Received from ${peerDisplay}`;
-
-                const feeBig = K.nahBig(tx.operator_fee_nah ?? 0);
-                const feeNote = (isSent && feeBig > 0n) ? ` • Fee: ${K.formatNahInt(feeBig)}` : "";
-                return { sign, amountClass, badgeHtml: "", subHtml: `${actionDesc}${esc(feeNote)}` };
-            }
+            describeTxFn: (tx) => describeWalletTransferRow(tx, myAddr, { coldAddress: curColdAddr })
         });
     }
 
@@ -2710,14 +2809,14 @@
         DEFAULT_STATION_URL, POCKET_STATION_KEY, POS_STATION_KEY, HIGH_MINER_FEE_WARN_SATS,
         EVT_TEARDOWN_DRAWERS, EVT_WITHDRAW_LOCK_CLEARED,
         byId, esc, renderQrModeStage,
-        initTactilePressEngine, bindEnterKey, bindPasswordToggleButtons, scrollElementIntoViewSmooth,
+        initTactilePressEngine, bindEnterKey, bindPasswordToggleButtons,
+        ensureImportSecurityGuardsBound, scrollElementIntoViewSmooth,
         readStorageStr, maybePersistVerifiedStation, shouldRefreshStationInfo, copyTextWithFeedback,
         formatInputDigitsAsNah, formatAddressHighlight, shortAddrText, shortAddress, formatLocalTime,
         formatFeeRatePlain, formatShopChipLabel, buildAcquireNahLinksHtml,
         timechainTxLinkHtml, timechainAddrLinkHtml,
-        mempoolTxLinkHtml: timechainTxLinkHtml,
-        mempoolAddrLinkHtml: timechainAddrLinkHtml,
         buildReceiptProofUrl, renderReceiptProofAnchorHtml, renderVerifiedReceiptList, resetReceiptListExpansion,
+        renderPendingSettlementsHtml, describeWalletTransferRow,
         setNoticeBox, renderErrorNoticeHtml, showPocketNotice, hidePocketNotice,
         clearTransientPocketNotice, withButtonBusy,
         setDeepLinkController, tryConsumePendingDeepLink, notifyPaymentSettled,
@@ -2725,7 +2824,8 @@
         getActivePocketStationUrl, setActivePocketStationUrl, getPocketStationInfo,
         getPocketStationGate, getStationColdAddress, getValidStationColdAddress, hasStationIdentityChanged,
         getPolicyBound, getEffectiveOpenFloor, getPocketZapFloorBounds,
-        isSponsoredWithdrawReadyOnStation, isTimechainRailPreference, serverTsToLocalMs,
+        isSponsoredWithdrawReadyOnStation, isTimechainRailPreference,
+        getServerClockOffsetSec, serverTsToLocalMs,
         buildSafeBoundSwitchBtn, describeStationStatus,
         fetchStationJson, fetchStateAndFreshInfo, fetchStationQuote, postSignedPocketAction,
         fetchAndVerifyStationBundle, verifyWalletStateSnapshot, verifyPosStateProof,
