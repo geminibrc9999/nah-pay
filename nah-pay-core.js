@@ -1,9 +1,9 @@
-// nah-pay-core.js (v5.8) — Layer 1B: SegWit Wire, Runestones, Dual-Explorer Tracer, L1 Vault Verifier & Tx Builders
+// nah-pay-core.js (v5.9) — Layer 1B: SegWit Wire, Runestones, Dual-Explorer Tracer, L1 Vault Verifier & Tx Builders
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "5.8";
+    const BUILD_ID = "5.9";
     const baseKeysApi = window.NahPayKeys;
     const L1 = window.__NahPayL1;
     if (!baseKeysApi || !L1) {
