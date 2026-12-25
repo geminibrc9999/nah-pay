@@ -1,9 +1,9 @@
-// nah-pay-app.js (v5.4) — Layer 3B: 4-Tab Router, Multi-Tab Zap Handoff, Keyless Shop Register & Bootloader
+// nah-pay-app.js (v5.5) — Layer 3B: 4-Tab Router, Multi-Tab Zap Handoff, Keyless Shop Register & Bootloader
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "5.4";
+    const BUILD_ID = "5.5";
     const POS_POLL_MS = 2200;
     const POS_IDLE_POLL_MS = 5500;
     const POS_UNSYNCED_INFO_REFRESH_MS = 10000;
@@ -83,6 +83,7 @@
     let posActiveSale = null;
     let posPollTimer = null;
     let posPollInFlight = false;
+    let posLoadInFlight = false;
     let posConnectSeq = 0;
     let posSaleSeq = 0;
     let posRecentRenderSeq = 0;
@@ -555,6 +556,7 @@
 
         const myPosConnSeq = ++posConnectSeq;
         const reqStartedAtMs = Date.now();
+        posLoadInFlight = true;
         if (posActiveSale && normUrl !== activePosStationUrl) clearPosSale();
         lastPosRegisterKey = "";
         if (inp) inp.value = normUrl;
@@ -598,9 +600,12 @@
             if (card) card.innerHTML = `<span class="txt-purple fw-700">❌ ${esc(err.message || "Could not load shop register")}</span>`;
             return false;
         } finally {
-            if (myPosConnSeq === posConnectSeq && loadBtn) {
-                loadBtn.disabled = false;
-                loadBtn.textContent = "LOAD REGISTER";
+            if (myPosConnSeq === posConnectSeq) {
+                posLoadInFlight = false;
+                if (loadBtn) {
+                    loadBtn.disabled = false;
+                    loadBtn.textContent = "LOAD REGISTER";
+                }
             }
         }
     }
@@ -1122,7 +1127,7 @@
 
     function onMerchantTabActivated() {
         if (!bootCompleted || !K || !P) return;
-        if (!posLoadedOnce && navigator.onLine !== false) {
+        if (!posLoadedOnce && !posLoadInFlight && navigator.onLine !== false) {
             loadMerchantPosStation(activePosStationUrl, false);
         } else if (posActiveSale && !posPollTimer) {
             pollPosCounterState(true);
@@ -1242,11 +1247,14 @@
                 P.retryPendingDeepLinkNow();
             }],
             ["[data-dismiss-deeplink]", () => {
+                if (P.isPocketActionBusy()) return;
                 P.setPendingDeepLinkUri("");
                 P.clearAddressBarDeepLink(activeTabId === "tab-pocket");
                 P.hidePocketNotice();
             }],
-            ["[data-remove-shop]", (el) => P.removeSavedShop(el.getAttribute("data-remove-shop"))],
+            ["[data-remove-shop]", (el) => {
+                if (!P.isPocketActionBusy()) P.removeSavedShop(el.getAttribute("data-remove-shop"));
+            }],
             ["[data-switch-station]", (el) => {
                 const url = el.getAttribute("data-switch-station");
                 if (url) {
@@ -1267,6 +1275,7 @@
                 }
             }],
             ["[data-name-peer]", (el) => {
+                if (P.isPocketActionBusy()) return;
                 const peerAddr = String(el.getAttribute("data-name-peer") || "").trim().toLowerCase();
                 const existingPeer = P.findSavedPeer(peerAddr);
                 const addrInp = byId("zap-peer-addr-input");
@@ -1282,7 +1291,9 @@
                     nameInp.focus();
                 }
             }],
-            ["[data-remove-peer]", (el) => P.removeSavedZapPeer(el.getAttribute("data-remove-peer"))]
+            ["[data-remove-peer]", (el) => {
+                if (!P.isPocketActionBusy()) P.removeSavedZapPeer(el.getAttribute("data-remove-peer"));
+            }]
         ];
 
         document.addEventListener("click", (e) => {
@@ -1337,8 +1348,8 @@
                     if (ok) D.syncActiveDrawer(false);
                 }).catch(() => {});
             }
-            if (posActiveSale && !document.hidden && activeTabId === "tab-merchant") {
-                pollPosCounterState(true);
+            if (activeTabId === "tab-merchant" && !document.hidden) {
+                onMerchantTabActivated();
             }
         });
 
@@ -1558,14 +1569,6 @@
         const route = handleIncomingRoute(true);
         if (!route.tabId && !route.uri && !route.error && K.hasStoredVault()) {
             openPayTab("tab-pocket", false);
-        }
-
-        if (navigator.onLine !== false) {
-            if (activeTabId === "tab-merchant") {
-                if (!posLoadedOnce) loadMerchantPosStation(activePosStationUrl, false);
-            } else if (activeTabId === "tab-pocket") {
-                P.connectPocketStation(P.getActivePocketStationUrl(), true, false);
-            }
         }
     }
 
