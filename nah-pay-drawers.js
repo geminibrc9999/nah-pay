@@ -1,9 +1,9 @@
-// nah-pay-drawers.js (v5.5) — Layer 3A: Pocket Drawers A–E, GET Quote Runner & Submission Engine
+// nah-pay-drawers.js (v5.6) — Layer 3A: Pocket Drawers A–E, GET Quote Runner & Submission Engine
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "5.5";
+    const BUILD_ID = "5.6";
     const K = window.NahPayKeys;
     const P = window.NahPayPocket;
     if (!K || typeof K.runSelfTest !== "function" || typeof K.assertBuildVersion !== "function" || !P) {
@@ -13,6 +13,7 @@
     K.assertBuildVersion(P, "nah-pay-pocket.js");
 
     const DEPOSIT_COINS_AUTO_REFRESH_MS = 25000;
+    const MAX_CONFIRMING_DEPOSITS_PER_WALLET = 8;
     const WITHDRAW_FEE_JUMP_CONFIRM_SATS = 600;
 
     const byId = P.byId;
@@ -684,6 +685,8 @@
             }
             try {
                 const dec = K.decodeNahPaymentUri(val, P.getActivePocketStationUrl(), true);
+                const forbiddenErr = K.getForbiddenRecipientReason(dec.recipient_address, P.getPocketStationInfo());
+                if (forbiddenErr) throw new Error(forbiddenErr);
                 closePocketDrawer(false);
                 P.hidePocketNotice();
                 routeDecodedUriOrSend(dec.nah_uri, true);
@@ -770,7 +773,7 @@
         }
     }
 
-    // --- 3. DRAWER B: ZAP / PAY PURE NAHS (KEEP-OPEN MAX, 100,101 CHIP & HANDLE AUTO-SAVE) ---
+    // --- 3. DRAWER B: ZAP / PAY PURE NAHS (KEEP-OPEN MAX, 100,101 CHIP & DOWNLINK TIMEOUT RECOVERY) ---
     function computeQuickZapPresets(infoObj) {
         const minTap = P.getPolicyBound(infoObj, "min_transfer_nah", 100n);
         const openFl = P.getEffectiveOpenFloor(infoObj);
@@ -798,6 +801,26 @@
         }
         unique.sort(K.cmpBigAsc);
         return unique.slice(0, 4);
+    }
+
+    function renderSendSuccessCardHtml({ amtBig, receipt, rcptOk, stationUrl, remainingBal }) {
+        const tid = receipt && receipt.transfer_id;
+        const matchCode = K.formatReceiptMatchCode(tid);
+        const proofLink = P.renderReceiptProofAnchorHtml(stationUrl, tid, true);
+        return `
+            <div class="card-dark mb-0 text-center">
+                <div class="mono fw-700 txt-gold mb-1" style="font-size:15px;">
+                    ⚡ ZAPPED ${K.formatNahInt(amtBig)}
+                </div>
+                <div class="mb-1">
+                    <span class="match-code-chip">RECEIPT CODE ${esc(matchCode)}</span>
+                </div>
+                <div class="fs-xs break-all">
+                    ${rcptOk ? "✓ Signed Station Receipt Verified" : "⚠️ Receipt signature check warning"}${proofLink}<br>
+                    Remaining Pocket: <strong class="txt-blue">${K.formatNahInt(remainingBal)}</strong>
+                </div>
+            </div>
+        `;
     }
 
     async function openSendDrawer(prefillRaw = "", forceOpen = false, scrollToDrawer = false) {
@@ -1292,6 +1315,11 @@
             const feeBig = latestQuote.feeBig;
             const isColdTarget = cleanR === P.getStationColdAddress(ctx.info);
             const peerMemoToSave = !isColdTarget ? activeMemo : "";
+            const prevTransferIds = new Set(
+                ((ctx.snap && ctx.snap.recent_transfers) || [])
+                    .map((t) => String((t && t.transfer_id) || "").trim().toLowerCase())
+                    .filter(Boolean)
+            );
 
             await runDrawerSubmission({
                 mode: "send",
@@ -1322,23 +1350,45 @@
                         P.rememberZapPeer(cleanR, peerMemoToSave, ctx.stationUrl, false);
                     }
                     const rcptOk = await K.verifyPaymentReceipt(resp.receipt, ctx.info.station_pubkey_hex);
-                    const tid = resp.receipt && resp.receipt.transfer_id;
-                    const matchCode = K.formatReceiptMatchCode(tid);
-                    const proofLink = P.renderReceiptProofAnchorHtml(ctx.stationUrl, tid, true);
-                    return `
-                        <div class="card-dark mb-0 text-center">
-                            <div class="mono fw-700 txt-gold mb-1" style="font-size:15px;">
-                                ⚡ ZAPPED ${K.formatNahInt(amtBig)}
-                            </div>
-                            <div class="mb-1">
-                                <span class="match-code-chip">RECEIPT CODE ${esc(matchCode)}</span>
-                            </div>
-                            <div class="fs-xs break-all">
-                                ${rcptOk ? "✓ Signed Station Receipt Verified" : "⚠️ Receipt signature check warning"}${proofLink}<br>
-                                Remaining Pocket: <strong class="txt-blue">${K.formatNahInt(resp.sender_balance_nah)}</strong>
-                            </div>
-                        </div>
-                    `;
+                    return renderSendSuccessCardHtml({
+                        amtBig,
+                        receipt: resp.receipt,
+                        rcptOk,
+                        stationUrl: ctx.stationUrl,
+                        remainingBal: resp.sender_balance_nah
+                    });
+                },
+                recoverAfterErrorFn: async (err) => {
+                    if (err && err.isClientReject) return "";
+                    const afterSnap = P.getWalletStateSnap();
+                    const afterNonce = Number((afterSnap && afterSnap.pocket_sync && afterSnap.pocket_sync.next_auth_nonce) || 0);
+                    if (!afterSnap || afterNonce <= ctx.nonce) return "";
+
+                    const recentList = Array.isArray(afterSnap.recent_transfers) ? afterSnap.recent_transfers : [];
+                    for (const tx of recentList) {
+                        const tid = String((tx && tx.transfer_id) || "").trim().toLowerCase();
+                        if (!tid || prevTransferIds.has(tid)) continue;
+                        if (String(tx.rail || "").trim().toUpperCase() !== "POCKET_TO_POCKET") continue;
+                        if (String(tx.sender_address || "").trim().toLowerCase() !== senderAddr) continue;
+                        if (String(tx.recipient_address || "").trim().toLowerCase() !== cleanR) continue;
+                        if (K.nahBig(tx.amount_nah) !== amtBig) continue;
+                        const hitFeeBig = K.nahBig(tx.operator_fee_nah ?? 0);
+                        if (hitFeeBig < feeBig || hitFeeBig > (feeBig + 2n)) continue;
+                        const rcptOk = await K.verifyPaymentReceipt(tx, ctx.info.station_pubkey_hex);
+                        if (!rcptOk) continue;
+
+                        if (!isColdTarget) {
+                            P.rememberZapPeer(cleanR, peerMemoToSave, ctx.stationUrl, false);
+                        }
+                        return renderSendSuccessCardHtml({
+                            amtBig,
+                            receipt: tx,
+                            rcptOk: true,
+                            stationUrl: ctx.stationUrl,
+                            remainingBal: P.getPocketBalanceBig(afterSnap)
+                        });
+                    }
+                    return "";
                 },
                 onAfterSuccessSync: (stillOpen) => {
                     if (stillOpen) syncSendTopBanners();
@@ -1693,11 +1743,14 @@
                 );
                 let curBal = 0n;
                 let pendingDepSum = 0n;
+                let pendingDepCount = 0;
 
                 const syncLocalSnapBalances = () => {
                     const liveSnap = P.getWalletStateSnap();
+                    const pendList = (liveSnap && Array.isArray(liveSnap.pending_deposits)) ? liveSnap.pending_deposits : [];
                     curBal = P.getPocketBalanceBig(liveSnap);
-                    pendingDepSum = ((liveSnap && liveSnap.pending_deposits) || []).reduce(
+                    pendingDepCount = pendList.length;
+                    pendingDepSum = pendList.reduce(
                         (sum, d) => sum + K.nahBig(d && d.amount_nah),
                         0n
                     );
@@ -1792,6 +1845,7 @@
                     const spentSet = new Set((signedObj.spentOutpoints || []).map((s) => String(s).toLowerCase()));
                     availNahCoins = availNahCoins.filter((c) => !spentSet.has(String(c.outpoint || "").toLowerCase()));
                     availDepFeeCoins = availDepFeeCoins.filter((c) => !spentSet.has(String(c.outpoint || "").toLowerCase()));
+                    pendingDepCount += 1;
                     pendingDepSum += signedObj.amountNahBig;
                     retryableSignedDep = null;
                     if (activeDrawerMode === "deposit") renderSummaryCard();
@@ -1805,6 +1859,14 @@
                     const liveInfo = P.getPocketStationInfo();
                     if (!gate.allowDeposit || !liveInfo) {
                         setQuoteErrorHtml(prevBox, `🛡️ <strong>Top-Up Paused:</strong> ${esc(gate.reason)}`, gate.switchBtnHtml);
+                        depBtn.disabled = true;
+                        return;
+                    }
+                    if (pendingDepCount >= MAX_CONFIRMING_DEPOSITS_PER_WALLET) {
+                        setQuoteErrorHtml(
+                            prevBox,
+                            `⚠️ Too many unconfirmed top-ups pending (<strong>${MAX_CONFIRMING_DEPOSITS_PER_WALLET} max</strong>) — wait for 3 Bitcoin timechain confirmations before sending another.`
+                        );
                         depBtn.disabled = true;
                         return;
                     }
@@ -1867,9 +1929,31 @@
                             depBtn.disabled = true;
                             return;
                         }
+                    } else if ((curBal + amtBig) < boundsNow.baseFloorBig) {
+                        const needFloorBig = boundsNow.baseFloorBig - curBal;
+                        const needZapBig = boundsNow.minKeepOpenZapBig > curBal ? (boundsNow.minKeepOpenZapBig - curBal) : needFloorBig;
+                        const floorChips = buildZeroPocketOpenChips({
+                            openFloorBig: needFloorBig,
+                            zapReadyBig: needZapBig,
+                            maxCapBig: maxDepFitBig,
+                            minOnlyLabel: "REACH POCKET MIN",
+                            zapReadyLabel: "REACH ZAP FLOOR"
+                        });
+                        setQuoteErrorHtml(
+                            prevBox,
+                            `⚠️ Top-up must bring your Pocket balance (${K.formatNahInt(curBal)}) to at least this Station's <strong>${K.formatNahInt(boundsNow.baseFloorBig)}</strong> open minimum (+${K.formatNahInt(needFloorBig)} needed).`,
+                            renderSetAmountChipsRowHtml(floorChips)
+                        );
+                        bindSetAmountChips(prevBox, amtInp, () => updatePreview(true));
+                        depBtn.disabled = true;
+                        return;
                     }
                     if ((curBal + pendingDepSum + amtBig) > maxPocketBig) {
-                        const canOfferRoom = maxDepFitBig > 0n && (curBal > 0n || maxDepFitBig >= boundsNow.openFloorBig);
+                        const canOfferRoom = maxDepFitBig > 0n && (
+                            curBal > 0n
+                                ? (curBal + maxDepFitBig) >= boundsNow.baseFloorBig
+                                : maxDepFitBig >= boundsNow.openFloorBig
+                        );
                         setQuoteErrorHtml(
                             prevBox,
                             `⚠️ Top-up would exceed this Station's Pocket limit (<strong>${K.formatNahInt(maxPocketBig)}</strong>; remaining room: <strong>${K.formatNahInt(availCapNow)}</strong>) — keep long-term wealth offline at nahkahmotors.com.`,
@@ -2130,7 +2214,7 @@
         await loadDepositWorkspace();
     }
 
-    // --- 6. DRAWER E: WITHDRAW TO BITCOIN TIMECHAIN (sats / nahs + MEMO + UNIFIED CONFIRM) ---
+    // --- 6. DRAWER E: WITHDRAW TO BITCOIN TIMECHAIN (sats / nahs + MEMO + FULL-SWEEP COLD SUPPORT) ---
     function resolveSponsoredWithdrawFeeBig(sq, amtBig) {
         const maxWdBig = K.nahBig(sq && sq.max_withdraw_nah);
         const maxWdFeeBig = K.nahBig(sq && sq.max_withdraw_fee_nah);
@@ -2187,18 +2271,10 @@
         activeDrawerHasRetryFn = () => Boolean(retryableSignedWd);
         const wdState = { submitting: false, justSucceeded: false };
 
-        const isSelfDestination = () => {
-            const rEl = byId("wd-recip-input");
-            const curR = rEl
-                ? extractNormalizedInputAddress(rEl.value, P.getActivePocketStationUrl())
-                : initRecipClean;
-            return !curR || curR === myAddr;
-        };
-
         const computeAmtHeadingText = () => {
             const liveBal = P.getPocketBalanceBig();
             const liveMin = P.getPolicyBound(P.getPocketStationInfo(), "min_l1_withdraw_nah", 1n);
-            const hint = (selectedRail === "POCKET_WITHDRAW" && liveBal > 0n && liveBal < liveMin && isSelfDestination())
+            const hint = (selectedRail === "POCKET_WITHDRAW" && liveBal > 0n && liveBal < liveMin && lockedInvoiceAmtBig === 0n)
                 ? `FULL BALANCE SWEEP (${K.formatNahInt(liveBal)})`
                 : `MIN ${K.formatNahInt(liveMin)}`;
             return `AMOUNT IN WHOLE-NUMBER nahs (${hint})`;
@@ -2449,6 +2525,9 @@
         const renderUnderMinWithdrawHtml = ({ isSelf, hasSnap, curBal, liveMinWd, amtBig }) => {
             if (!isSelf) {
                 const isExactRemoteBill = Boolean(lockedInvoiceAmtBig > 0n && amtBig === lockedInvoiceAmtBig);
+                if (!isExactRemoteBill && selectedRail === "POCKET_WITHDRAW" && hasSnap && curBal > 0n && curBal < liveMinWd) {
+                    return `<span class="txt-purple">⚠️ Minimum partial payout is <strong>${K.formatNahInt(liveMinWd)}</strong> — sweep your full <strong>${K.formatNahInt(curBal)}</strong> Pocket balance instead:</span>${renderSetAmountChipHtml(curBal, "FULL BALANCE SWEEP")}`;
+                }
                 const minPayoutChip = (!isExactRemoteBill && (!hasSnap || curBal >= liveMinWd))
                     ? renderSetAmountChipHtml(liveMinWd, "MIN PAYOUT")
                     : "";
@@ -2625,7 +2704,7 @@
                                 debitCheck,
                                 amtBig,
                                 minKeepBig: liveMinWd,
-                                minSweepBig: isSelfRecip ? 1n : liveMinWd,
+                                minSweepBig: 1n,
                                 balSweepCandBig: curBal,
                                 floorKeepCandBig: maxKeepOpenBig,
                                 floorSweepCandBig: curBal
@@ -2709,7 +2788,7 @@
                         const liveMinWd = P.getPolicyBound(P.getPocketStationInfo(), "min_l1_withdraw_nah", 1n);
                         if (mx > 0n) {
                             applyMaxWithdrawFill(mx, "your maximum withdrawable Pocket balance", destRaw, isThirdParty);
-                        } else if (!userManuallyChoseRail && (!isThirdParty || curBal >= liveMinWd)) {
+                        } else if (!userManuallyChoseRail) {
                             selectedRail = "POCKET_WITHDRAW";
                             syncRailButtons();
                             applyMaxWithdrawFill(curBal, "your entire Pocket balance", destRaw, isThirdParty);
