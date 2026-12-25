@@ -1,9 +1,9 @@
-// nah-pay-app.js (v6.0) — Layer 3B: 4-Tab Router, Deep-Link & Multi-Tab Zap Controller, Live Receive/Scan QR Drawers, Keyless Shop Register & Public Inspector
+// nah-pay-app.js (v6.1) — Layer 3B: 4-Tab Router, Deep-Link & Multi-Tab Zap Controller, Live Receive/Scan QR Drawers, Keyless Shop Register & Public Inspector
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "6.0";
+    const BUILD_ID = "6.1";
     const POS_POLL_MS = 2200;
     const POS_IDLE_POLL_MS = 5500;
     const RECV_POLL_MS = 2800;
@@ -159,21 +159,35 @@
         }
     }
 
-    function findKnownReceiptIdsByPrefix(stationUrl, prefixHex) {
+    function findKnownReceiptIdsByPrefix(stationUrl, prefixHex, filterAddress = "") {
         const cleanPrefix = K.normLower(prefixHex);
+        const cleanFilter = K.normLower(filterAddress);
         if (!cleanPrefix) return [];
+
+        const matchesTx = (tx) => {
+            const tid = K.normLower(tx && tx.transfer_id);
+            if (!K.isHexStr(tid, 32) || !tid.startsWith(cleanPrefix)) return "";
+            if (cleanFilter) {
+                const s = K.normLower(tx.sender_address);
+                const r = K.normLower(tx.recipient_address);
+                if (s !== cleanFilter && r !== cleanFilter) return "";
+            }
+            return tid;
+        };
+
         const hits = new Set();
         const bucket = posKnownReceiptsByStation.get(stationUrl);
         if (bucket) {
-            for (const tid of bucket.keys()) {
-                if (tid.startsWith(cleanPrefix)) hits.add(tid);
+            for (const tx of bucket.values()) {
+                const hitTid = matchesTx(tx);
+                if (hitTid) hits.add(hitTid);
             }
         }
         if (P && P.getActivePocketStationUrl() === stationUrl) {
             const snap = P.getWalletStateSnap();
             for (const tx of ((snap && snap.recent_transfers) || [])) {
-                const tid = K.normLower(tx && tx.transfer_id);
-                if (K.isHexStr(tid, 32) && tid.startsWith(cleanPrefix)) hits.add(tid);
+                const hitTid = matchesTx(tx);
+                if (hitTid) hits.add(hitTid);
             }
         }
         return Array.from(hits);
@@ -967,7 +981,7 @@
         let curMarkdownSnippet = "";
         const seenRecvIds = new Set();
         const recentRecvTapHtmls = [];
-        let recvServerFloorTs = Math.max(0, Math.floor(Date.now() / 1000) - 5);
+        const drawerOpenLocalSec = Math.floor(Date.now() / 1000);
         let recvTapCount = 0;
         let recvCheckSeq = 0;
 
@@ -991,10 +1005,14 @@
                 const tid = K.normLower(tx && tx.transfer_id);
                 if (tid) seenRecvIds.add(tid);
             }
-            if (initSnap.server_unix_time) {
-                recvServerFloorTs = Math.max(0, Number(initSnap.server_unix_time) - 1);
-            }
         }
+        const initSnapFresh = Boolean(
+            initSnap &&
+            initSnap.server_unix_time &&
+            P.getLastPocketSyncAt() > 0 &&
+            (Date.now() - P.getLastPocketSyncAt()) <= 5000
+        );
+        const fixedInitFloorTs = initSnapFresh ? Math.max(0, Number(initSnap.server_unix_time) - 1) : -1;
 
         const checkIncomingRecvTransfers = async () => {
             const curAcc = P.getUnlockedAccount();
@@ -1005,6 +1023,9 @@
             const myAddr = curAcc.address;
             const stUrl = P.getActivePocketStationUrl();
             const stPkHex = stInfo.station_pubkey_hex;
+            const recvServerFloorTs = fixedInitFloorTs >= 0
+                ? fixedInitFloorTs
+                : Math.max(0, drawerOpenLocalSec + Math.round(Number(P.getServerClockOffsetSec(stUrl) || 0)) - 3);
             const mySeq = ++recvCheckSeq;
             const ordered = Array.isArray(snap.recent_transfers) ? snap.recent_transfers.slice().reverse() : [];
             let playedTone = false;
@@ -1244,7 +1265,7 @@
         syncRecvZeroHint();
         render();
         syncScreenWakeLock().catch(() => {});
-        scheduleRecvPoll(initSnap ? RECV_POLL_MS : 400);
+        scheduleRecvPoll(initSnapFresh ? RECV_POLL_MS : 400);
     }
 
     // --- 4. TAB 4: KEYLESS SHOP REGISTER, LATEST-50 FEED & PUBLIC bc1p / RECEIPT INSPECTOR ---
@@ -1292,19 +1313,17 @@
         `;
     }
 
-    function renderPosWaitingStatusHtml(sale, coldAddr) {
+    function renderPosWaitingStatusHtml(sale) {
         if (sale && !sale.isStatic && (sale.mempoolSeenTxid || sale.verifiedExitCounts.size > 0)) {
-            return `⏳ Payment seen on the Bitcoin timechain (waiting for 1st block confirmation)... (${P.timechainAddrLinkHtml(coldAddr, "Verify on nahkahmotors.com ↗")})`;
+            return "⏳ Payment seen on the Bitcoin timechain (waiting for 1st block confirmation)...";
         }
-        const waitLabel = (sale && sale.isStatic)
+        return (sale && sale.isStatic)
             ? "🟢 Static Counter QR live — waiting for taps..."
             : "⏳ Waiting for customer tap...";
-        return `${waitLabel} (${P.timechainAddrLinkHtml(coldAddr, "Verify Cold Address on nahkahmotors.com ↗")})`;
     }
 
     function showPosMempoolPendingState({
         sale,
-        pollCold,
         allowCounterTap = true,
         headline,
         bodyHtml,
@@ -1316,7 +1335,7 @@
             memBanner.innerHTML = renderPosMempoolBannerHtml({ headline, bodyHtml });
         }
         if (!sale.isStatic && allowCounterTap) {
-            setPosPollStatus("txt-gold", renderPosWaitingStatusHtml(sale, pollCold), true);
+            setPosPollStatus("txt-gold", renderPosWaitingStatusHtml(sale));
         }
     }
 
@@ -1357,7 +1376,6 @@
                     🏦 Station Hot Vault: <strong>${P.formatAddressHighlight(vaultAddr)}</strong>
                     <button type="button" class="zap-mini-btn" data-inspect-query="${esc(vaultAddr)}">🔎 INSPECT</button>
                     <button type="button" class="zap-mini-btn" data-copy-text="${esc(vaultAddr)}">📋 COPY</button>
-                    ${P.timechainAddrLinkHtml(vaultAddr, "nahkahmotors.com ↗", "txt-blue fw-700")}
                 </div>
             `
             : "";
@@ -1368,7 +1386,6 @@
             <div class="mono fs-xs break-all txt-ink">
                 ❄️ Cold Wallet Target: <strong>${P.formatAddressHighlight(posColdAddress)}</strong>
                 <button type="button" class="zap-mini-btn" data-copy-text="${esc(posColdAddress)}">📋 COPY</button>
-                ${P.timechainAddrLinkHtml(posColdAddress, "nahkahmotors.com ↗", "txt-blue fw-700")}
             </div>
             ${vaultLineHtml}
             <div class="fs-xs txt-muted mt-2">
@@ -1438,7 +1455,14 @@
         );
     }
 
-    function applyFreshPosStationInfo(freshInfo, stationUrl, expectedColdAddr, stateSnap = null, expectColdRegisterSnap = false) {
+    function applyFreshPosStationInfo(
+        freshInfo,
+        freshUrlBind,
+        stationUrl,
+        expectedColdAddr,
+        stateSnap = null,
+        expectColdRegisterSnap = false
+    ) {
         if (P.hasStationIdentityChanged(posStationInfo, freshInfo) || P.hasStationIdentityChanged(posStationInfo, stateSnap)) {
             resetPosOnStationKeyOrVaultChange();
             return false;
@@ -1449,7 +1473,7 @@
                 return false;
             }
             posStationInfo = freshInfo;
-            posUrlBinding = K.inspectStationUrlBinding(stationUrl, freshInfo.public_url);
+            posUrlBinding = freshUrlBind || K.inspectStationUrlBinding(stationUrl, freshInfo.public_url);
             lastPosInfoFetchedAt = Date.now();
         }
         if (expectColdRegisterSnap && stateSnap && stateSnap.is_cold_register === false) {
@@ -1535,6 +1559,8 @@
         const card = byId("pos-register-card");
         const inp = byId("pos-station-input");
         const loadBtn = byId("btn-pos-connect");
+        const prevUrl = activePosStationUrl;
+        const hadExistingRegister = Boolean(posStationInfo && posColdAddress);
         stopPosPolling();
         hidePosNotice();
 
@@ -1542,20 +1568,23 @@
         try {
             normUrl = K.coerceStationInputUrl(rawUrl || (inp && inp.value) || P.DEFAULT_STATION_URL, true);
         } catch (err) {
-            if (card) card.innerHTML = `<span class="txt-purple fw-700">⚠️ ${esc(err.message)}</span>`;
+            if (hadExistingRegister) {
+                if (inp) inp.value = prevUrl;
+                renderPosRegisterCard(true);
+                showPosNotice(`⚠️ ${esc(err.message)}`);
+                if (posActiveSale && activeTabId === "tab-merchant" && !document.hidden) {
+                    posPollTimer = setTimeout(() => pollPosCounterState(true), POS_POLL_MS);
+                }
+            } else if (card) {
+                card.innerHTML = `<span class="txt-purple fw-700">⚠️ ${esc(err.message)}</span>`;
+            }
             return false;
         }
 
         const myPosConnSeq = ++posConnectSeq;
         const reqStartedAtMs = Date.now();
+        const stationChanged = normUrl !== prevUrl;
         posLoadInFlight = true;
-        if (normUrl !== activePosStationUrl) {
-            if (posActiveSale) clearPosSale();
-            P.resetReceiptListExpansion("pos-recent-list");
-            clearPosPublicLookup(false);
-        }
-        lastPosRegisterKey = "";
-        lastPosRecentKey = "";
         if (inp) inp.value = normUrl;
         if (card) card.textContent = "Loading shop register & checking live 1-for-1 reserve proof...";
         if (loadBtn) {
@@ -1579,6 +1608,14 @@
                 );
             }
 
+            if (stationChanged) {
+                if (posActiveSale) clearPosSale();
+                P.resetReceiptListExpansion("pos-recent-list");
+                clearPosPublicLookup(false);
+            }
+            lastPosRegisterKey = "";
+            lastPosRecentKey = "";
+
             activePosStationUrl = normUrl;
             posStationInfo = info;
             posUrlBinding = bundle.urlBind;
@@ -1589,12 +1626,22 @@
             P.maybePersistVerifiedStation(P.POS_STATION_KEY, normUrl, bundle.urlBind, health);
 
             renderPosRegisterCard(true);
-            await pollPosCounterState(false);
+            await pollPosCounterState(Boolean(posActiveSale));
             return true;
         } catch (err) {
             if (myPosConnSeq !== posConnectSeq) return false;
-            clearPosStationState();
-            if (card) card.innerHTML = `<span class="txt-purple fw-700">❌ ${esc(err.message || "Could not load shop register")}</span>`;
+            const errMsg = (err && err.message) || "Could not load shop register";
+            if (hadExistingRegister && stationChanged) {
+                if (inp) inp.value = prevUrl;
+                renderPosRegisterCard(true);
+                showPosNotice(`❌ Could not load <strong>${esc(P.formatShopChipLabel(normUrl))}</strong> (${esc(errMsg)}) — kept <strong>${esc(P.formatShopChipLabel(prevUrl))}</strong> loaded.`);
+                if (posActiveSale && activeTabId === "tab-merchant" && !document.hidden) {
+                    posPollTimer = setTimeout(() => pollPosCounterState(true), POS_POLL_MS);
+                }
+            } else {
+                clearPosStationState();
+                if (card) card.innerHTML = `<span class="txt-purple fw-700">❌ ${esc(errMsg)}</span>`;
+            }
             return false;
         } finally {
             if (myPosConnSeq === posConnectSeq) {
@@ -1686,7 +1733,7 @@
         if (!K.canSwitchToStationUrl(remoteStationUrl, activePosStationUrl)) return "";
         const hostLbl = P.formatShopChipLabel(remoteStationUrl);
         return `
-            <div class="notice-box mt-0 mb-2 fs-xs">
+            <div class="notice-box mt-2 mb-2 fs-xs">
                 🌐 Pasted link references Station <strong>${esc(hostLbl)}</strong> (currently inspecting <strong>${esc(P.formatShopChipLabel(activePosStationUrl))}</strong>).
                 <div class="chip-row">
                     <button type="button" class="zap-inline-btn" data-lookup-switch-station="${esc(remoteStationUrl)}" data-lookup-query="${esc(rawQuery)}">
@@ -1695,6 +1742,15 @@
                 </div>
             </div>
         `;
+    }
+
+    async function primeStationReceiptsForAddress(stationUrl, address) {
+        const cleanA = K.normLower(address);
+        if (!cleanA || !K.isValidP2trAddress(cleanA)) return;
+        const snap = await P.fetchStationJson(stationUrl, `/station/v1/state/${encodeURIComponent(cleanA)}`, 9500).catch(() => null);
+        if (snap && Array.isArray(snap.recent_transfers)) {
+            rememberKnownStationReceipts(stationUrl, snap.recent_transfers);
+        }
     }
 
     async function runPosPublicLookup(overrideRawQuery = undefined, scrollResult = false) {
@@ -1712,7 +1768,7 @@
 
         if (!rawQuery) {
             resEl.style.display = "block";
-            resEl.innerHTML = P.renderErrorNoticeHtml("Paste a bc1p... address, #nah: link, or 32-character Receipt ID to inspect.");
+            resEl.innerHTML = P.renderErrorNoticeHtml("Paste a bc1p... address, #nah: link, #XXX-XXX Receipt Code, or 32-character Receipt ID to inspect.");
             if (inp) inp.focus();
             return;
         }
@@ -1720,7 +1776,7 @@
         const myLookupSeq = ++posLookupSeq;
         P.resetReceiptListExpansion("pos-lookup-tx-list");
         resEl.style.display = "block";
-        resEl.innerHTML = `<div class="fs-xs fw-700 txt-blue">🔎 Verifying on Station &amp; checking cryptographic proofs...</div>`;
+        resEl.innerHTML = `<div class="fs-xs fw-700 txt-blue mt-2">🔎 Verifying on Station &amp; checking cryptographic proofs...</div>`;
         if (scrollResult) P.scrollElementIntoViewSmooth(resEl, "nearest");
 
         await P.withButtonBusy(btn, "CHECKING...", async () => {
@@ -1734,11 +1790,10 @@
                             <div class="txt-gold fw-700 mb-1">⛓️ 64-Character Bitcoin Timechain Transaction ID</div>
                             <div class="mono break-all txt-white mb-2">${esc(parsed.txid)}</div>
                             <div class="mb-2">
-                                Direct Bitcoin timechain transactions (<span class="inline-code">sats</span> + <span class="inline-code">nahs</span> Runestones) are verified on the <strong>Bitcoin Sat Nah Sovereign Explorer</strong> at <strong>nahkahmotors.com</strong> (Station Receipt IDs are 32 hexadecimal characters).
+                                Station Receipt IDs are 32 hexadecimal characters — copy this 64-character Bitcoin timechain TxID to check it on the sovereign explorer above.
                             </div>
                             <div class="btn-row">
                                 <button type="button" class="zap-mini-btn" data-copy-text="${esc(parsed.txid)}">📋 COPY TxID</button>
-                                ${P.timechainTxLinkHtml(parsed.txid, "Open nahkahmotors.com Explorer ↗", "zap-inline-btn")}
                             </div>
                         </div>
                     `;
@@ -1752,11 +1807,10 @@
                             <div class="txt-gold fw-700 mb-1">⛓️ Bitcoin Timechain Self-Custody Address</div>
                             <div class="mono break-all txt-white mb-2">${esc(parsed.address)}</div>
                             <div class="mb-2">
-                                Station Pockets use Taproot (<span class="inline-code">bc1p...</span>) addresses. Inspect direct Bitcoin timechain <span class="inline-code">sats</span> and <span class="inline-code">nahs</span> holdings for <span class="inline-code">bc1q</span>, <span class="inline-code">1...</span>, or <span class="inline-code">3...</span> addresses on <strong>nahkahmotors.com</strong>:
+                                Station Pockets use Taproot (<span class="inline-code">bc1p...</span>) addresses — copy this <span class="inline-code">bc1q</span>, <span class="inline-code">1...</span>, or <span class="inline-code">3...</span> address to check direct Bitcoin timechain holdings on the sovereign explorer above.
                             </div>
                             <div class="btn-row">
                                 <button type="button" class="zap-mini-btn" data-copy-text="${esc(parsed.address)}">📋 COPY ADDRESS</button>
-                                ${P.timechainAddrLinkHtml(parsed.address, "Open nahkahmotors.com Explorer ↗", "zap-inline-btn")}
                             </div>
                         </div>
                     `;
@@ -1767,14 +1821,40 @@
                 if (myLookupSeq !== posLookupSeq) return;
 
                 if (parsed.kind === "match_code") {
-                    const matchedTids = findKnownReceiptIdsByPrefix(stationUrl, parsed.prefixHex);
+                    const origRemoteStationUrl = parsed.stationUrl || "";
+                    const hintAddr = parsed.hintAddress || "";
+                    const remoteCodeBanner = renderLookupRemoteStationBannerHtml(origRemoteStationUrl, rawQuery);
+
+                    if (hintAddr && !K.getForbiddenRecipientReason(hintAddr, stationInfo)) {
+                        if (findKnownReceiptIdsByPrefix(stationUrl, parsed.prefixHex, hintAddr).length === 0) {
+                            await primeStationReceiptsForAddress(stationUrl, hintAddr);
+                            if (myLookupSeq !== posLookupSeq || stationUrl !== activePosStationUrl) return;
+                        }
+                    }
+
+                    let matchedTids = findKnownReceiptIdsByPrefix(stationUrl, parsed.prefixHex, hintAddr);
+                    if (matchedTids.length === 0 && !hintAddr) {
+                        if (posColdAddress) {
+                            await primeStationReceiptsForAddress(stationUrl, posColdAddress);
+                            if (myLookupSeq !== posLookupSeq || stationUrl !== activePosStationUrl) return;
+                            matchedTids = findKnownReceiptIdsByPrefix(stationUrl, parsed.prefixHex);
+                        }
+                        const unlockedAcc = P.getUnlockedAccount();
+                        if (matchedTids.length === 0 && unlockedAcc && unlockedAcc.address !== posColdAddress) {
+                            await primeStationReceiptsForAddress(stationUrl, unlockedAcc.address);
+                            if (myLookupSeq !== posLookupSeq || stationUrl !== activePosStationUrl) return;
+                            matchedTids = findKnownReceiptIdsByPrefix(stationUrl, parsed.prefixHex);
+                        }
+                    }
+
                     if (matchedTids.length === 1) {
-                        parsed = { kind: "receipt", transferId: matchedTids[0], stationUrl: "" };
+                        parsed = { kind: "receipt", transferId: matchedTids[0], stationUrl: origRemoteStationUrl };
                     } else if (matchedTids.length > 1) {
                         const chipsHtml = matchedTids.map((tid) =>
                             `<button type="button" class="zap-inline-btn" data-inspect-query="${esc(tid)}">🔎 ${esc(parsed.matchCode)} (${esc(tid.slice(0, 12))}...)</button>`
                         ).join("");
                         resEl.innerHTML = `
+                            ${remoteCodeBanner}
                             <div class="notice-box notice-tight mt-2 fs-xs">
                                 Multiple recent receipts match shorthand code <strong>${esc(parsed.matchCode)}</strong> — choose one to inspect:
                                 <div class="chip-row">${chipsHtml}</div>
@@ -1782,9 +1862,13 @@
                         `;
                         return;
                     } else {
+                        const missDetail = hintAddr
+                            ? `Receipt code <strong>${esc(parsed.matchCode)}</strong> was not found in the latest 50 transactions for <strong>${P.shortAddress(hintAddr)}</strong> — paste the full 32-character Receipt ID.`
+                            : `Receipt code <strong>${esc(parsed.matchCode)}</strong> was not found in this register's latest 50 counter payments — if it was a Pocket-to-Pocket zap between two members, paste <span class="inline-code">bc1p... ${esc(parsed.matchCode)}</span> (or either member's <span class="inline-code">bc1p</span> address) or the full 32-character Receipt ID.`;
                         resEl.innerHTML = `
+                            ${remoteCodeBanner}
                             <div class="notice-box notice-error notice-tight mt-2 fs-xs">
-                                ⚠️ Shorthand code <strong>${esc(parsed.matchCode)}</strong> was not found in the currently loaded recent receipts — tap any <span class="receipt-code-tag">#XXX-XXX</span> badge in a receipt list or paste the full 32-character Receipt ID.
+                                ⚠️ ${missDetail}
                             </div>
                         `;
                         return;
@@ -1816,7 +1900,6 @@
                     const recipClean = K.normLower(rcpt.recipient_address);
                     const railUpper = String(rcpt.rail || "").trim().toUpperCase();
                     const isColdRecip = recipClean === posColdAddress;
-                    const isTimechainRail = railUpper === "POCKET_DEPOSIT" || railUpper === "POCKET_WITHDRAW" || railUpper === "SPONSORED_WITHDRAW";
                     const amtBig = K.nahBig(rcpt.amount_nah);
                     const opFeeBig = K.nahBig(rcpt.operator_fee_nah ?? 0);
                     const stSatsBig = K.nahBig(rcpt.station_fee_sats ?? 0);
@@ -1824,10 +1907,6 @@
                     const rawJsonUrl = P.buildReceiptProofUrl(stationUrl, tid);
                     const senderName = P.findSavedPeerHandle(senderClean);
                     const recipName = isColdRecip ? "Shop Cold Wallet Register" : P.findSavedPeerHandle(recipClean);
-
-                    const timechainExplorerRow = isTimechainRail
-                        ? `<div class="mt-2">${P.timechainAddrLinkHtml(recipClean, "Verify Bitcoin Timechain Settlement on nahkahmotors.com ↗", "zap-inline-btn")}</div>`
-                        : "";
 
                     resEl.innerHTML = `
                         ${remoteBannerHtml}
@@ -1864,7 +1943,6 @@
                                 <div>• <strong>Receipt ID:</strong> <span class="mono">${esc(tid)}</span> <button type="button" class="zap-mini-btn" data-copy-text="${esc(tid)}">📋 COPY ID</button>${rawJsonUrl ? ` <a href="${esc(rawJsonUrl)}" target="_blank" rel="noopener noreferrer" class="receipt-proof-link">Raw JSON ↗</a>` : ""}</div>
                                 <div class="mt-2">• <strong>From${senderName ? ` (${esc(senderName)})` : ""}:</strong> <span class="mono">${P.formatAddressHighlight(senderClean)}</span>${renderPayerActionButtonsHtml(senderClean, stationUrl, { allowZap: true, allowInspect: true, onDarkBg: false })}</div>
                                 <div class="mt-2">• <strong>To${recipName ? ` (${esc(recipName)})` : ""}:</strong> <span class="mono">${P.formatAddressHighlight(recipClean)}</span>${renderPayerActionButtonsHtml(recipClean, stationUrl, { allowZap: !isColdRecip, allowInspect: true, onDarkBg: false })}</div>
-                                ${timechainExplorerRow}
                             </div>
                         </div>
                     `;
@@ -1901,7 +1979,6 @@
                             <div>• Signed Reserve Proof #${esc(porSeq)}: <strong>${esc(P.formatLocalTime(porRoot.por_root_ts, true))}</strong></div>
                             <div class="btn-row mt-2">
                                 <button type="button" class="zap-mini-btn" data-copy-text="${esc(vaultAddr)}">📋 COPY VAULT bc1p</button>
-                                ${P.timechainAddrLinkHtml(vaultAddr, "Verify Hot Vault on nahkahmotors.com ↗", "zap-inline-btn")}
                             </div>
                         </div>
                     `;
@@ -1919,7 +1996,6 @@
                             </div>
                             <div class="btn-row">
                                 <button type="button" class="zap-mini-btn" data-copy-text="${esc(stSignAddr)}">📋 COPY bc1p</button>
-                                ${P.timechainAddrLinkHtml(stSignAddr, "nahkahmotors.com ↗", "zap-mini-btn")}
                             </div>
                         </div>
                     `;
@@ -1933,14 +2009,15 @@
                 }
 
                 const reqStartMs = Date.now();
-                const { stSnap, freshInfo } = await P.fetchStateAndFreshInfo({
+                const { stSnap, freshInfo, freshUrlBind, infoRootCheck } = await P.fetchStateAndFreshInfo({
                     stationUrl,
                     address: cleanAddr,
                     curStationInfo: stationInfo,
-                    shouldRefreshInfo: false
+                    shouldRefreshInfo: false,
+                    requestStartedAtMs: reqStartMs
                 });
                 if (myLookupSeq !== posLookupSeq || stationUrl !== activePosStationUrl) return;
-                if (!applyFreshPosStationInfo(freshInfo, stationUrl, posColdAddress, stSnap, false)) return;
+                if (!applyFreshPosStationInfo(freshInfo, freshUrlBind, stationUrl, posColdAddress, stSnap, false)) return;
 
                 const isColdReg = Boolean(stSnap.is_cold_register === true || cleanAddr === posColdAddress);
                 const balBig = isColdReg ? 0n : P.getPocketBalanceBig(stSnap);
@@ -1951,6 +2028,7 @@
                     address: cleanAddr,
                     stateSnap: stSnap,
                     expectedLiabilityBig: balBig,
+                    infoRootCheck,
                     requestStartedAtMs: reqStartMs,
                     forceVaultRefresh: false,
                     nonBlockingVaultRefresh: true
@@ -1974,8 +2052,12 @@
                 else if (savedPeerName) roleHeadline += ` (${savedPeerName})`;
 
                 let proofVerdictHtml;
-                if (!h.proofsOk || h.confirmedDeficit) {
+                if (posUrlBinding && !posUrlBinding.ok) {
+                    proofVerdictHtml = `<span class="txt-purple fw-700">🛡️ ${esc(posUrlBinding.reason)}</span>`;
+                } else if (!h.proofsOk || h.confirmedDeficit) {
                     proofVerdictHtml = `<span class="txt-purple fw-700">🚨 ${esc(h.reason || "Reserve proof check failed")}</span>`;
+                } else if (posStationInfo.indexer_synced === false) {
+                    proofVerdictHtml = `<span class="txt-gold fw-700">⏳ Signed Proof #${esc(porSeq)} Verified (Station Syncing Timechain)</span>`;
                 } else if (h.explorerOfflineOnly) {
                     proofVerdictHtml = `<span class="txt-gold fw-700">⏳ Signed Proof #${esc(porSeq)} Verified (Timechain Explorer Check Pending)</span>`;
                 } else {
@@ -1986,38 +2068,14 @@
                     ? `${K.formatNahInt(vTc.totalBackedVaultNah ?? vTc.confirmedVaultNah ?? 0n)} verified on timechain`
                     : `${K.formatNahInt(posStationInfo.vault_nahs)} reported`;
 
-                const pendDeps = Array.isArray(stSnap.pending_deposits) ? stSnap.pending_deposits : [];
-                const pendWds = Array.isArray(stSnap.pending_withdrawals) ? stSnap.pending_withdrawals : [];
-                const settlementRows = [];
-                for (const d of pendDeps) {
-                    settlementRows.push(`
-                        <div class="pending-card pending-topup flex-between mt-2">
-                            <div>
-                                <strong class="txt-blue">📥 Top-Up Confirming (+${K.formatNahInt(d.amount_nah)})</strong>
-                                <div class="fs-xs">${esc(P.formatLocalTime(d.created_at, true))} • Waiting for 3 confirmations</div>
-                            </div>
-                            <div class="btn-row">
-                                <button type="button" class="zap-mini-btn" data-copy-text="${esc(d.txid)}">📋 COPY TxID</button>
-                                ${P.timechainTxLinkHtml(d.txid, "nahkahmotors.com ↗", "zap-mini-btn")}
-                            </div>
-                        </div>
-                    `);
-                }
-                for (const w of pendWds) {
-                    const isPrep = w.status === "PREPARED";
-                    settlementRows.push(`
-                        <div class="pending-card${isPrep ? " pending-lock" : ""} flex-between mt-2">
-                            <div>
-                                <strong class="${isPrep ? "txt-purple" : ""}">${isPrep ? "⏳ Prepared Withdrawal Lock" : "📤 Timechain Withdrawal Confirming"} (-${K.formatNahInt(w.amount_nah)})</strong>
-                                <div class="fs-xs">To ${P.shortAddress(w.recipient_address)} • ${esc(P.formatLocalTime(w.created_at, true))}</div>
-                            </div>
-                            <div class="btn-row">
-                                <button type="button" class="zap-mini-btn" data-copy-text="${esc(w.txid)}">📋 COPY TxID</button>
-                                ${P.timechainTxLinkHtml(w.txid, "nahkahmotors.com ↗", "zap-mini-btn")}
-                            </div>
-                        </div>
-                    `);
-                }
+                const settlementsHtml = P.renderPendingSettlementsHtml({
+                    pendingDeposits: stSnap.pending_deposits,
+                    pendingWithdrawals: stSnap.pending_withdrawals,
+                    allowCancelPrep: false,
+                    showExplorerLinks: false,
+                    includeSeconds: true,
+                    cardExtraClass: "mt-2"
+                });
 
                 const recentList = Array.isArray(stSnap.recent_transfers) ? stSnap.recent_transfers.slice(0, 50) : [];
                 rememberKnownStationReceipts(stationUrl, recentList);
@@ -2025,9 +2083,8 @@
                 resEl.innerHTML = `
                     ${remoteBannerHtml}
                     <div class="quote-box mt-2 mb-2">
-                        <div class="flex-between mb-1">
+                        <div class="mb-1">
                             <span class="mono fw-700 txt-ink">${esc(roleHeadline)}</span>
-                            ${P.timechainAddrLinkHtml(cleanAddr, "Verify on nahkahmotors.com ↗", "zap-mini-btn")}
                         </div>
                         <div class="mono fs-xs break-all mb-2">
                             ${P.formatAddressHighlight(cleanAddr)}${renderPayerActionButtonsHtml(cleanAddr, stationUrl, { allowZap: !isColdReg, allowInspect: false, onDarkBg: false })}
@@ -2054,7 +2111,7 @@
                             <span>• Station Vault Backing:</span>
                             <strong>${esc(vaultBackedTxt)} &ge; ${esc(K.formatNahInt(totLiabBig))} owed</strong>
                         </div>
-                        ${settlementRows.join("")}
+                        ${settlementsHtml}
                     </div>
                     <div class="sub-heading mb-1">🧾 VERIFIED TRANSACTIONS FOR THIS bc1p ADDRESS (${recentList.length})</div>
                     <div id="pos-lookup-tx-list" class="fs-sm"></div>
@@ -2072,46 +2129,11 @@
                     includeSeconds: true,
                     inspectableCodes: true,
                     isStaleFn: () => (myLookupSeq !== posLookupSeq || stationUrl !== activePosStationUrl),
-                    describeTxFn: (tx) => {
-                        const rail = String(tx.rail || "").trim().toUpperCase();
-                        const isDep = rail === "POCKET_DEPOSIT";
-                        const isWd = rail === "POCKET_WITHDRAW" || rail === "SPONSORED_WITHDRAW";
-                        const senderClean = K.normLower(tx.sender_address);
-                        const recipClean = K.normLower(tx.recipient_address);
-                        const isSent = !isDep && senderClean === cleanAddr;
-                        const isIncomingWd = isWd && !isSent;
-                        const peerAddr = isSent ? recipClean : senderClean;
-                        const peerName = peerAddr === posColdAddress
-                            ? "Shop Cold Register"
-                            : P.findSavedPeerHandle(peerAddr);
-                        const peerDisplay = peerName ? `${esc(peerName)} (${P.shortAddress(peerAddr)})` : P.shortAddress(peerAddr);
-
-                        let sign = isSent ? "-" : "+";
-                        let amountClass = isSent ? "txt-gold" : "txt-blue";
-                        let descHtml;
-
-                        if (isDep) {
-                            descHtml = `📥 Bitcoin Timechain Top-Up Credited (${P.timechainAddrLinkHtml(cleanAddr, "nahkahmotors.com ↗", "txt-blue fw-700")})`;
-                        } else if (isIncomingWd) {
-                            sign = "💎 ";
-                            amountClass = "txt-blue";
-                            descHtml = `⛓️ Bitcoin Timechain Payout from ${peerDisplay}${renderPayerActionButtonsHtml(peerAddr, stationUrl, { allowZap: true, allowInspect: true, onDarkBg: false })}`;
-                        } else if (isWd) {
-                            const targetLabel = peerAddr === cleanAddr ? "Self (bc1p)" : peerDisplay;
-                            const peerBtns = peerAddr !== cleanAddr
-                                ? renderPayerActionButtonsHtml(peerAddr, stationUrl, { allowZap: peerAddr !== posColdAddress, allowInspect: true, onDarkBg: false })
-                                : ` ${P.timechainAddrLinkHtml(cleanAddr, "nahkahmotors.com ↗", "txt-blue fw-700")}`;
-                            descHtml = `📤 Bitcoin Timechain Payout to ${targetLabel}${peerBtns}`;
-                        } else if (isSent) {
-                            descHtml = `⚡ Sent to ${peerDisplay}${renderPayerActionButtonsHtml(peerAddr, stationUrl, { allowZap: peerAddr !== posColdAddress, allowInspect: true, onDarkBg: false })}`;
-                        } else {
-                            descHtml = `⚡ Received from ${peerDisplay}${renderPayerActionButtonsHtml(peerAddr, stationUrl, { allowZap: peerAddr !== posColdAddress, allowInspect: true, onDarkBg: false })}`;
-                        }
-
-                        const feeBig = K.nahBig(tx.operator_fee_nah ?? 0);
-                        const feeNote = (isSent && feeBig > 0n) ? ` <span class="txt-muted">• Fee: ${esc(K.formatNahInt(feeBig))}</span>` : "";
-                        return { sign, amountClass, badgeHtml: "", subHtml: `${descHtml}${feeNote}` };
-                    }
+                    describeTxFn: (tx) => P.describeWalletTransferRow(tx, cleanAddr, {
+                        coldAddress: posColdAddress,
+                        renderPeerActionsFn: (peerAddr, isPeerCold) =>
+                            renderPayerActionButtonsHtml(peerAddr, stationUrl, { allowZap: !isPeerCold, allowInspect: true, onDarkBg: false })
+                    })
                 });
             } catch (err) {
                 if (myLookupSeq !== posLookupSeq) return;
@@ -2147,15 +2169,16 @@
                 pollReqStartMs
             );
 
-            const { stSnap: st, freshInfo } = await P.fetchStateAndFreshInfo({
+            const { stSnap: st, freshInfo, freshUrlBind, infoRootCheck } = await P.fetchStateAndFreshInfo({
                 stationUrl: pollUrl,
                 address: pollCold,
                 curStationInfo: posStationInfo,
-                shouldRefreshInfo: shouldRefreshPosInfo
+                shouldRefreshInfo: shouldRefreshPosInfo,
+                requestStartedAtMs: pollReqStartMs
             });
             if (pollUrl !== activePosStationUrl || pollCold !== posColdAddress || !posStationInfo) return;
 
-            if (!applyFreshPosStationInfo(freshInfo, pollUrl, pollCold, st, true)) return;
+            if (!applyFreshPosStationInfo(freshInfo, freshUrlBind, pollUrl, pollCold, st, true)) return;
 
             const pollPubkey = posStationInfo.station_pubkey_hex;
             const posProof = await P.verifyPosStateProof({
@@ -2164,6 +2187,7 @@
                 urlBind: posUrlBinding,
                 coldAddress: pollCold,
                 stateSnap: st,
+                infoRootCheck,
                 requestStartedAtMs: pollReqStartMs,
                 nonBlockingVaultRefresh: true
             });
@@ -2185,7 +2209,7 @@
                     }
                     if (isPosSaleAwaitingTaps()) {
                         const hasMempoolWait = !posActiveSale.isStatic && (posActiveSale.mempoolSeenTxid || posActiveSale.verifiedExitCounts.size > 0);
-                        setPosPollStatus(hasMempoolWait ? "txt-gold" : "txt-blue", renderPosWaitingStatusHtml(posActiveSale, pollCold), true);
+                        setPosPollStatus(hasMempoolWait ? "txt-gold" : "txt-blue", renderPosWaitingStatusHtml(posActiveSale));
                     }
                 }
                 if (!posProof.allowCounterTap) posActiveSale.hadReserveAlert = true;
@@ -2252,10 +2276,9 @@
 
                             showPosMempoolPendingState({
                                 sale: posActiveSale,
-                                pollCold,
                                 allowCounterTap: true,
                                 headline: `⏳ PAYMENT SENT ON BITCOIN TIMECHAIN (WAITING FOR 1ST BLOCK • ${matchCode})`,
-                                bodyHtml: `Buyer sent <strong>${K.formatNahInt(txAmtBig)}</strong> on the Bitcoin timechain — turns green automatically once confirmed in a block (${P.timechainAddrLinkHtml(pollCold, "Verify Cold Address on nahkahmotors.com ↗")}).`,
+                                bodyHtml: `Buyer sent <strong>${K.formatNahInt(txAmtBig)}</strong> on the Bitcoin timechain — turns green automatically once confirmed in a block.`,
                                 preserveExistingSingleBanner: true
                             });
                         }
@@ -2349,7 +2372,7 @@
                                 verb: "CONFIRMED",
                                 headlineSuffix: " ON BITCOIN TIMECHAIN",
                                 matchCode: confirmedCode,
-                                detailHtml: `${esc(blkTxt)}${payerTxt} • <button type="button" class="zap-mini-btn" data-copy-text="${esc(hit.txid)}">📋 COPY TxID</button> ${P.timechainTxLinkHtml(hit.txid, "nahkahmotors.com ↗", "txt-white fw-700")}`,
+                                detailHtml: `${esc(blkTxt)}${payerTxt} • <button type="button" class="zap-mini-btn" data-copy-text="${esc(hit.txid)}">📋 COPY TxID</button>`,
                                 singlePaidStatusText: `✓ Direct Bitcoin timechain payment confirmed (${blkTxt}).`,
                                 clearStaticMempool
                             });
@@ -2367,10 +2390,9 @@
 
                             showPosMempoolPendingState({
                                 sale: posActiveSale,
-                                pollCold,
                                 allowCounterTap: posProof.allowCounterTap,
                                 headline: `⏳ PAYMENT SEEN ON BITCOIN TIMECHAIN (WAITING FOR 1ST BLOCK${codeSuffix})`,
-                                bodyHtml: `Buyer sent <strong>${K.formatNahInt(hit.amountNahBig)}</strong> on the Bitcoin timechain — turns green automatically once confirmed in a block (<button type="button" class="zap-mini-btn" data-copy-text="${esc(hit.txid)}">📋 COPY TxID</button> ${P.timechainTxLinkHtml(hit.txid, "Verify on nahkahmotors.com ↗")}).`
+                                bodyHtml: `Buyer sent <strong>${K.formatNahInt(hit.amountNahBig)}</strong> on the Bitcoin timechain — turns green automatically once confirmed in a block (<button type="button" class="zap-mini-btn" data-copy-text="${esc(hit.txid)}">📋 COPY TxID</button>).`
                             });
                         }
                     }
@@ -2467,6 +2489,8 @@
 
         let snap;
         let freshInfo = null;
+        let freshUrlBind = null;
+        let infoRootCheck = null;
         let coldBaseline;
         try {
             if (makeBtn) makeBtn.disabled = true;
@@ -2477,12 +2501,15 @@
                     stationUrl: launchUrl,
                     address: launchCold,
                     curStationInfo: posStationInfo,
-                    shouldRefreshInfo: false
+                    shouldRefreshInfo: false,
+                    requestStartedAtMs: snapReqStartMs
                 }),
                 K.snapshotColdAddressBaseline(launchCold)
             ]);
             snap = stateBundle.stSnap;
             freshInfo = stateBundle.freshInfo;
+            freshUrlBind = stateBundle.freshUrlBind;
+            infoRootCheck = stateBundle.infoRootCheck;
             coldBaseline = baselineRes;
         } catch (err) {
             showPosNotice(`⚠️ Cannot create a live Payment QR while unable to reach <strong>${esc(launchUrl)}</strong> — check your internet connection and try again.`);
@@ -2494,7 +2521,7 @@
         }
 
         if (mySaleSeq !== posSaleSeq || launchUrl !== activePosStationUrl || launchCold !== posColdAddress) return;
-        if (!applyFreshPosStationInfo(freshInfo, launchUrl, launchCold, snap, true)) return;
+        if (!applyFreshPosStationInfo(freshInfo, freshUrlBind, launchUrl, launchCold, snap, true)) return;
 
         const livePosProof = await P.verifyPosStateProof({
             stationUrl: launchUrl,
@@ -2502,6 +2529,7 @@
             urlBind: posUrlBinding,
             coldAddress: posColdAddress,
             stateSnap: snap,
+            infoRootCheck,
             requestStartedAtMs: snapReqStartMs,
             nonBlockingVaultRefresh: false
         });
@@ -2571,7 +2599,7 @@
                 : (`💎 ${K.formatNahInt(amtBig)}` + (memo ? ` • ${memo}` : ""));
         }
         renderActivePosQrPayload();
-        setPosPollStatus("txt-blue", renderPosWaitingStatusHtml(posActiveSale, posColdAddress), true);
+        setPosPollStatus("txt-blue", renderPosWaitingStatusHtml(posActiveSale));
         if (qrBox) {
             qrBox.style.display = "block";
             P.scrollElementIntoViewSmooth(qrBox, "start");
@@ -2791,14 +2819,6 @@
             }
         });
 
-        ["pay-import-chips", "pay-import-suggestions", "pay-import-az-pad"].forEach((id) => {
-            const el = byId(id);
-            if (!el) return;
-            ["copy", "cut", "paste", "drop", "contextmenu"].forEach((evtName) => {
-                el.addEventListener(evtName, (ev) => ev.preventDefault());
-            });
-        });
-
         window.addEventListener("online", () => {
             if (!bootCompleted) return;
             P.maskImportChips();
@@ -2852,6 +2872,7 @@
             }
         }, POCKET_BG_WATCHDOG_MS);
 
+        P.ensureImportSecurityGuardsBound();
         P.bindPasswordToggleButtons();
 
         const bindClick = (id, fn) => { const el = byId(id); if (el) el.onclick = fn; };
