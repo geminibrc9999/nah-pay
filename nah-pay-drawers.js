@@ -1,9 +1,9 @@
-// nah-pay-drawers.js (v6.3) — Layer 3A: Drawer Shell, GET Quote Runner & Signed Ceremonies (Send, Top-Up & Withdraw)
+// nah-pay-drawers.js (v6.4) — Layer 3A: Drawer Shell, GET Quote Runner & Signed Ceremonies (Send, Top-Up & Withdraw)
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "6.3";
+    const BUILD_ID = "6.4";
     const K = window.NahPayKeys;
     const P = window.NahPayPocket;
     if (!K || typeof K.runSelfTest !== "function" || typeof K.assertBuildVersion !== "function" || !P) {
@@ -1098,7 +1098,7 @@
             if (curAcc && cleanR === curAcc.address) {
                 if (uriTracker.boundAddr === curAcc.address || (evalRes.parsed && evalRes.parsed.isUri)) {
                     if (quoteEl) {
-                        quoteEl.innerHTML = `<span class="txt-blue fw-700">✓ Your #nah: Zap Link works!</span> That is your own Pocket <span class="inline-code">bc1p</span> address — share this link on Stacker News or forums so others can zap you (enter another <span class="inline-code">bc1p</span> address above to send a zap).`;
+                        quoteEl.innerHTML = `<span class="txt-blue fw-700">✓ Your #nah: Zap Link works!</span> That is your own Pocket <span class="inline-code">bc1p</span> address — share this link anywhere so others can zap you (enter another <span class="inline-code">bc1p</span> address above to send a zap).`;
                     }
                 } else {
                     setQuoteErrorHtml(quoteEl, "⚠️ Recipient matches your own Pocket address — enter another member or shop <span class='inline-code'>bc1p</span> address.");
@@ -1607,10 +1607,8 @@
                             ? `<div>• Station Explorer Check Pending on nahs: <span class="txt-gold">${dc.lockedNahCnt} coin(s) (${K.formatNahInt(dc.lockedNahTot)}) — tap ↻ SYNC</span></div>`
                             : `<div>• Temporarily Station-Locked nahs (15m): <span class="txt-purple">${dc.lockedNahCnt} coin(s) (${K.formatNahInt(dc.lockedNahTot)})</span></div>`)
                         : "";
-                    const lockedFeeHtml = dc.lockedFeeCnt > 0
-                        ? (dc.feeSyncUncertain
-                            ? `<div>• Station Explorer Check Pending on sats Fee Coin(s): <span class="txt-gold">${dc.lockedFeeCnt} (${K.formatSatsInt(dc.lockedFeeSats)}) — tap ↻ SYNC</span></div>`
-                            : `<div>• Temporarily Station-Locked sats Fee Coin(s): <span class="txt-purple">${dc.lockedFeeCnt} (${K.formatSatsInt(dc.lockedFeeSats)})</span></div>`)
+                    const lockedFeeHtml = (dc.lockedFeeCnt > 0 && !dc.feeSyncUncertain)
+                        ? `<div>• Temporarily Station-Locked sats Fee Coin(s): <span class="txt-purple">${dc.lockedFeeCnt} (${K.formatSatsInt(dc.lockedFeeSats)})</span></div>`
                         : "";
                     summaryCard.innerHTML = `
                         ${vaultHeaderHtml}
@@ -1642,6 +1640,14 @@
                     if (activeDrawerMode === "deposit") renderSummaryCard();
                 };
 
+                const failDepPreview = (errHtml, trailingHtml = "") => {
+                    setQuoteErrorHtml(prevBox, errHtml, trailingHtml);
+                    if (trailingHtml.includes("data-set-nah-amt")) {
+                        bindSetAmountChips(prevBox, amtInp, () => updatePreview(true));
+                    }
+                    depBtn.disabled = true;
+                };
+
                 const updatePreview = (clearBanner = false) => {
                     if (clearBanner) resetDepBanner();
                     if (depState.submitting || depState.justSucceeded) return;
@@ -1649,17 +1655,12 @@
                     const gate = P.getPocketStationGate();
                     const liveInfo = P.getPocketStationInfo();
                     if (!gate.allowDeposit || !liveInfo) {
-                        setQuoteErrorHtml(prevBox, `🛡️ <strong>Top-Up Paused:</strong> ${esc(gate.reason)}`, gate.switchBtnHtml);
-                        depBtn.disabled = true;
-                        return;
+                        return failDepPreview(`🛡️ <strong>Top-Up Paused:</strong> ${esc(gate.reason)}`, gate.switchBtnHtml);
                     }
                     if (pendingDepCount >= MAX_CONFIRMING_DEPOSITS_PER_WALLET) {
-                        setQuoteErrorHtml(
-                            prevBox,
+                        return failDepPreview(
                             `⚠️ Too many unconfirmed top-ups pending (<strong>${MAX_CONFIRMING_DEPOSITS_PER_WALLET} max</strong>) — wait for 3 Bitcoin timechain confirmations before sending another.`
                         );
-                        depBtn.disabled = true;
-                        return;
                     }
                     if (dc.nahCoins.length === 0) {
                         prevBox.innerHTML = renderEmptyNahDepositHtml(dc);
@@ -1670,26 +1671,22 @@
                     const maxPocketBig = getMaxPocketCap();
                     const availCapNow = calcAvailCap();
                     if (availCapNow === 0n) {
-                        setQuoteErrorHtml(prevBox, `⚠️ Your Pocket balance plus pending top-ups has reached this Station's Pocket limit (<strong>${K.formatNahInt(maxPocketBig)}</strong>) — keep long-term wealth offline at nahkahmotors.com.`);
-                        depBtn.disabled = true;
-                        return;
+                        return failDepPreview(
+                            `⚠️ Your Pocket balance plus pending top-ups has reached this Station's Pocket limit (<strong>${K.formatNahInt(maxPocketBig)}</strong>) — keep long-term wealth offline at nahkahmotors.com.`
+                        );
                     }
 
                     const amtBig = K.parseStrictNahAmount(amtInp.value);
                     const rate = Number(String(rateInp.value || "").replace(/,/g, "."));
                     const minRate = getMinDepositFeerate(liveInfo);
                     if (!amtBig) {
-                        setQuoteErrorHtml(prevBox, "Enter a valid whole-number <strong>nahs</strong> top-up amount.");
-                        depBtn.disabled = true;
-                        return;
+                        return failDepPreview("Enter a valid whole-number <strong>nahs</strong> top-up amount.");
                     }
                     if (!Number.isFinite(rate) || rate < minRate || rate > K.MAX_FEERATE_SAT_VB) {
                         const rateMsg = (Number.isFinite(rate) && rate > 0 && rate < minRate)
                             ? `⚠️ Current minimum Bitcoin timechain fee speed is <strong>${minRate} sats/vB</strong> — raise fee speed to at least ${minRate} sats/vB.`
                             : `⚠️ Enter a valid Bitcoin timechain fee speed between <strong>${minRate}</strong> and <strong>${K.MAX_FEERATE_SAT_VB}</strong> sats/vB.`;
-                        setQuoteErrorHtml(prevBox, rateMsg);
-                        depBtn.disabled = true;
-                        return;
+                        return failDepPreview(rateMsg);
                     }
 
                     const boundsNow = P.getPocketZapFloorBounds(liveInfo);
@@ -1697,15 +1694,12 @@
 
                     if (curBal === 0n) {
                         if (liveInfo.effective_new_pocket_floor_nah === null) {
-                            setQuoteError(prevBox, "This Station has reached its active Pocket limit — use direct Bitcoin timechain self-custody at nahkahmotors.com.");
-                            depBtn.disabled = true;
-                            return;
+                            return failDepPreview("⚠️ This Station has reached its active Pocket limit — use direct Bitcoin timechain self-custody at nahkahmotors.com.");
                         }
                         const openFloor = boundsNow.openFloorBig;
                         if (amtBig < openFloor) {
                             const pendingHint = pendingDepSum > 0n ? " while your first top-up is still confirming (or wait for 3 confirmations first)" : "";
-                            setQuoteErrorHtml(
-                                prevBox,
+                            return failDepPreview(
                                 `⚠️ New Pocket opening minimum on this Station is <strong>${K.formatNahInt(openFloor)}</strong>${pendingHint}.`,
                                 renderSetAmountChipsRowHtml(buildZeroPocketOpenChips({
                                     openFloorBig: openFloor,
@@ -1714,15 +1708,11 @@
                                     allowZapReady: pendingDepSum === 0n
                                 }))
                             );
-                            bindSetAmountChips(prevBox, amtInp, () => updatePreview(true));
-                            depBtn.disabled = true;
-                            return;
                         }
                     } else if ((curBal + amtBig) < boundsNow.baseFloorBig) {
                         const needFloorBig = boundsNow.baseFloorBig - curBal;
                         const needZapBig = boundsNow.minKeepOpenZapBig > curBal ? (boundsNow.minKeepOpenZapBig - curBal) : needFloorBig;
-                        setQuoteErrorHtml(
-                            prevBox,
+                        return failDepPreview(
                             `⚠️ Top-up must bring your Pocket balance (${K.formatNahInt(curBal)}) to at least this Station's <strong>${K.formatNahInt(boundsNow.baseFloorBig)}</strong> open minimum (+${K.formatNahInt(needFloorBig)} needed).`,
                             renderSetAmountChipsRowHtml(buildZeroPocketOpenChips({
                                 openFloorBig: needFloorBig,
@@ -1732,9 +1722,6 @@
                                 zapReadyLabel: "REACH ZAP FLOOR"
                             }))
                         );
-                        bindSetAmountChips(prevBox, amtInp, () => updatePreview(true));
-                        depBtn.disabled = true;
-                        return;
                     }
                     if ((curBal + pendingDepSum + amtBig) > maxPocketBig) {
                         const canOfferRoom = maxDepFitBig > 0n && (
@@ -1742,14 +1729,10 @@
                                 ? (curBal + maxDepFitBig) >= boundsNow.baseFloorBig
                                 : maxDepFitBig >= boundsNow.openFloorBig
                         );
-                        setQuoteErrorHtml(
-                            prevBox,
+                        return failDepPreview(
                             `⚠️ Top-up would exceed this Station's Pocket limit (<strong>${K.formatNahInt(maxPocketBig)}</strong>; remaining room: <strong>${K.formatNahInt(availCapNow)}</strong>) — keep long-term wealth offline at nahkahmotors.com.`,
                             canOfferRoom ? renderSetAmountChipHtml(maxDepFitBig, "MAX ROOM") : ""
                         );
-                        bindSetAmountChips(prevBox, amtInp, () => updatePreview(true));
-                        depBtn.disabled = true;
-                        return;
                     }
 
                     let plan;
@@ -1772,9 +1755,7 @@
                                 ? `<div class="mt-2 txt-blue">⏳ Note: ${esc(formatFeeCoinsPendingText(dc.lockedFeeCnt, dc.lockedFeeSats))} — wait a few seconds and tap ↻ SYNC.</div>`
                                 : `<div class="mt-2 txt-blue">🔒 Note: ${dc.lockedFeeCnt} fee coin${dc.lockedFeeCnt > 1 ? "s" : ""} (${K.formatSatsInt(dc.lockedFeeSats)}) on your address ${dc.lockedFeeCnt > 1 ? "are" : "is"} temporarily locked by an active Station reservation — cancel any prepared withdrawal lock or wait up to 15m and tap ↻ SYNC.</div>`;
                         }
-                        setQuoteError(prevBox, plan.reason, lockSuffix);
-                        depBtn.disabled = true;
-                        return;
+                        return failDepPreview(`⚠️ ${esc(plan.reason)}`, lockSuffix);
                     }
 
                     let zapReadyFooterHtml = "";
@@ -2999,7 +2980,7 @@
                     if (!retryableSignedWd) return baseErr;
                     return renderSignedActionRetryCard({
                         baseErrHtml: baseErr,
-                        titleText: `Signed Withdrawal Ready (${K.formatNahInt(retryableSignedWd.amtBig)} -> ${P.shortAddrText(retryableSignedWd.cleanR)})`,
+                        titleText: `Signed Withdrawal Ready (${K.formatNahInt(retryableSignedWd.amtBig)} → ${P.shortAddrText(retryableSignedWd.cleanR)})`,
                         primaryBtnId: "btn-retry-confirm-wd",
                         primaryBtnClass: "btn-zap",
                         primaryBtnLabel: "📡 RETRY CONFIRMING WITHDRAWAL"
