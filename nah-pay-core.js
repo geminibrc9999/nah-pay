@@ -1,9 +1,9 @@
-// nah-pay-core.js (v6.0) — Layer 1B: SegWit Wire, Runestones, Dual-Explorer Tracer, Fast-Path L1 Vault Verifier & Tx Builders
+// nah-pay-core.js (v6.1) — Layer 1B: SegWit Wire, Runestones, Dual-Explorer Tracer, Fast-Path L1 Vault Verifier & Tx Builders
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "6.0";
+    const BUILD_ID = "6.1";
     const baseKeysApi = window.NahPayKeys;
     const L1 = window.__NahPayL1;
     if (!baseKeysApi || !L1) {
@@ -62,7 +62,7 @@
     const MAX_VAULT_MEMPOOL_DEPTH = 4;
     const MAX_DEPOSIT_ANCESTOR_FETCHES = 64;
     const MAX_PAGINATED_FEE_PROBES = 16;
-    const MAX_SOLVENT_SINGLE_OUT_MEMPOOL_PROBES = 12;
+    const MAX_EMPTY_VAULT_SINGLE_OUT_PROBES = 4;
     const NAH_CORE_UNDO_WINDOW_SAFE_BLOCKS = 140;
 
     const TX_CACHE_TTL_MS = 20000;
@@ -833,7 +833,7 @@
                     remNah -= give;
                     if (give > 0n && canCredit) addAlloc(tvo, give);
                 } else if (amt === 0n) {
-                    if (canCredit) openVouts.add(tvo);
+                    if (canCredit) openVouts.add(tvo) ;
                     remOpen = false;
                 } else if (canCredit) {
                     addAlloc(tvo, amt);
@@ -1383,9 +1383,17 @@
         return { preloadedVaultOps, proven1to2Ops, proven1to2UnspentNah, ordered12 };
     }
 
-    async function buildVaultAwareTracer(cleanVault) {
+    async function buildVaultAwareTracer(cleanVault, neededVaultOps = null) {
         const vaultSnap = await fetchDualSourceAddressSnapshot(cleanVault).catch(() => null);
         const effNahTip = vaultSnap ? vaultSnap.effNahTip : (await resolveConsensusTipHeight());
+        if (
+            vaultSnap &&
+            Array.isArray(neededVaultOps) &&
+            neededVaultOps.length > 0 &&
+            neededVaultOps.every((op) => vaultSnap.indexed3ConfNahByOp.has(op))
+        ) {
+            return createTxTracer(effNahTip, cleanVault, vaultSnap.indexed3ConfNahByOp);
+        }
         const proven = vaultSnap ? (await collectProvenVaultPreloadedOps(vaultSnap, cleanVault).catch(() => null)) : null;
         return createTxTracer(effNahTip, cleanVault, proven ? proven.preloadedVaultOps : null);
     }
@@ -1419,8 +1427,7 @@
             if (
                 targetNeedBig !== null &&
                 sum >= targetNeedBig &&
-                probedTxCount >= MAX_SOLVENT_SINGLE_OUT_MEMPOOL_PROBES &&
-                group.length === 1
+                (targetNeedBig > 0n || (group.length === 1 && (sum > 0n || probedTxCount >= MAX_EMPTY_VAULT_SINGLE_OUT_PROBES)))
             ) {
                 break;
             }
@@ -1463,7 +1470,7 @@
         if (paginatedFeeCandidates.length > 0) {
             paginatedFeeCandidates.sort((a, b) => {
                 const aVoutRank = a.vout > 0 ? 0 : 1;
-                const bVoutRank = b.vout > 0 ? 0 : 1;
+                const bVoutRank = b.vout > 0 ? 1 : 1;
                 return aVoutRank !== bVoutRank ? (aVoutRank - bVoutRank) : cmpBigDesc(a.sats, b.sats);
             });
             const feeTracer = createTxTracer(snap.effNahTip);
@@ -1530,19 +1537,21 @@
             return makeOfflineVaultRes(formatExplorerUnavailableMessage(err, true));
         }
 
-        // Fast-path: when nahData is complete, all 3+ conf Vault nah UTXOs remain unspent in mempool, and 0 1-2 conf Vault nah UTXOs exist,
-        // zero Vault-owned nah has entered the mempool (any 0-conf UTXOs on cleanV are external incoming deposits).
+        // Fast-path 1: zero Vault-owned nah in mempool / 1-2 conf blocks.
+        // Fast-path 2: unspent 3+ block confirmed Vault UTXOs already cover 100% of Pocket liabilities (0 extra mempool.space requests).
         const noVaultNahInMempool = Boolean(
             !snap.nahPaginated &&
             snap.indexed3ConfNahByOp.size === snap.confirmedNahByOp.size &&
             snap.indexed1to2ConfCoins.length === 0
         );
-        if (noVaultNahInMempool) {
+        const confirmedCoversAll = snap.confirmedNahTotal >= reqBig && snap.confirmedNahTotal > 0n;
+        if (noVaultNahInMempool || confirmedCoversAll) {
             const confirmedVaultNah = snap.confirmedNahTotal;
             const coversLiabilities = confirmedVaultNah >= reqBig;
             return {
                 ok: true,
                 explorerOffline: false,
+                confirmedOnlyFastPath: Boolean(!noVaultNahInMempool && confirmedCoversAll),
                 tipHeight: snap.tipHeight,
                 nahSyncedBlock: snap.nahSyncedTip,
                 confirmedVaultNah,
@@ -1607,9 +1616,11 @@
                 pendingVaultEntries.push(mpEntry);
             }
         }
-        const zeroConfVaultNah = await sumZeroConfVaultNah(
-            pendingVaultEntries, snap.effNahTip, cleanV, preloadedVaultOps, markNetError, null, remNeedForZeroConf
-        );
+        const zeroConfVaultNah = (baseBackedBeforeZeroConf >= reqBig && baseBackedBeforeZeroConf > 0n)
+            ? 0n
+            : await sumZeroConfVaultNah(
+                pendingVaultEntries, snap.effNahTip, cleanV, preloadedVaultOps, markNetError, null, remNeedForZeroConf
+            );
 
         const mempoolVaultNah = proven1to2UnspentNah + zeroConfVaultNah;
         const totalBackedVaultNah = confirmedVaultNah + mempoolVaultNah;
@@ -1668,6 +1679,7 @@
         return {
             ok: true,
             explorerOffline: false,
+            confirmedOnlyFastPath: false,
             ...tipStats,
             confirmedNahByOp: snap.confirmedNahByOp,
             coversLiabilities,
@@ -1885,8 +1897,6 @@
             throw new Error("Withdrawal user or recipient address cannot match the Station Hot Vault address.");
         }
 
-        const tracer = await buildVaultAwareTracer(cleanVault);
-
         const feeMap = new Map((selectedFeeCoins || []).map((c) => [`${c.txid}:${c.vout}`, c]));
         const seenUserOps = new Set();
         const userIndices = [];
@@ -1908,6 +1918,8 @@
                 vaultTasks.push({ index: i, rawIn, op });
             }
         }
+
+        const tracer = await buildVaultAwareTracer(cleanVault, vaultTasks.map((t) => t.op));
 
         const resolvedVaultInputs = await Promise.all(vaultTasks.map(async ({ index, rawIn, op }) => {
             const [mpPrev, tr] = await Promise.all([
