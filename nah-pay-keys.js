@@ -1,9 +1,9 @@
-// nah-pay-keys.js (v5.5) — Layer 1A: Secp256k1, BIP-340 Schnorr, Bech32m, URIs, QR SVG & BIP-86 AES-GCM Vault
+// nah-pay-keys.js (v5.6) — Layer 1A: Secp256k1, BIP-340 Schnorr, Bech32m, URIs, QR SVG & BIP-86 AES-GCM Vault
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "5.5";
+    const BUILD_ID = "5.6";
     const cipherApi = window.crypto;
 
     function assertCipherApiReady() {
@@ -28,6 +28,8 @@
     const PROTOCOL_TAG_V = "v80";
     const NAH_RUNE_BLOCK = 946855n;
     const NAH_RUNE_TX = 118n;
+    const NAH_RUNE_ID_STR = "946855:118";
+    const NAH_RUNE_CLEAN = "NAHSOVEREIGNDIAMOND";
     const MAX_NAH_SUPPLY = 85300000000000n;
     const MAX_SATS_SUPPLY = 2100000000000000n;
     const MAX_SEND_FEE_PPM = 50000;
@@ -69,7 +71,7 @@
     const PBKDF2_ROUNDS = 600000;
     const MAX_UNLOCK_FAILURES = 5;
     const SESSION_IDLE_MS = 15 * 60 * 1000;
-    const BACKGROUND_LOCK_MS = 3 * 60 * 1000;
+    const BACKGROUND_LOCK_MS = SESSION_IDLE_MS;
     const DEFAULT_LRU_MAX = 512;
 
     const BECH32_CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
@@ -218,7 +220,41 @@
     }
 
     const nahBig = (val) => parseNonNegBigInt(val, MAX_NAH_SUPPLY) ?? 0n;
-    const readNahFieldBig = (obj) => ((obj && typeof obj === "object") ? nahBig(obj.nah ?? obj.nah_amount ?? obj.amount ?? 0) : 0n);
+
+    function isNahRuneTag(val) {
+        if (val === null || val === undefined) return false;
+        const s = String(val).trim();
+        return s === NAH_RUNE_ID_STR || s.toUpperCase().replace(/[^A-Z]/g, "") === NAH_RUNE_CLEAN;
+    }
+
+    function readNahFieldBig(obj) {
+        if (!obj || typeof obj !== "object") return 0n;
+        if ((obj.rune_id !== undefined && obj.rune_id !== null && !isNahRuneTag(obj.rune_id)) ||
+            (obj.rune !== undefined && obj.rune !== null && !isNahRuneTag(obj.rune))) {
+            return 0n;
+        }
+        const direct = obj.nah ?? obj.nah_amount ?? obj.amount_nah ?? obj.amount;
+        if (direct !== undefined && direct !== null) return nahBig(direct);
+        const runes = obj.runes;
+        if (runes && typeof runes === "object") {
+            let tot = 0n;
+            if (Array.isArray(runes)) {
+                for (const ent of runes) {
+                    if (ent && typeof ent === "object" && (isNahRuneTag(ent.rune_id) || isNahRuneTag(ent.rune))) {
+                        tot += nahBig(ent.amount ?? ent.nah_amount ?? ent.amount_nah ?? ent.nah ?? 0);
+                    }
+                }
+            } else {
+                for (const [rk, rv] of Object.entries(runes)) {
+                    if (isNahRuneTag(rk)) {
+                        tot += nahBig((rv && typeof rv === "object") ? (rv.amount ?? rv.nah_amount ?? rv.amount_nah ?? 0) : rv);
+                    }
+                }
+            }
+            return tot > MAX_NAH_SUPPLY ? MAX_NAH_SUPPLY : tot;
+        }
+        return 0n;
+    }
 
     function parseStrictNahAmount(rawInput) {
         if (typeof rawInput === "bigint") {
@@ -1319,7 +1355,7 @@
         const v7Uri = encodeNahPaymentUri({
             recipientAddress: "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr",
             stationUrl: "https://station.nahkahmotors.com",
-            memo: "SN (v5.5)"
+            memo: "SN (v5.6)"
         });
         if (buildQrMatrix(`https://pay.nahkahmotors.com/#${v7Uri}`).length < 45) {
             throw new Error("QR Version 7+ matrix self-test failed.");
@@ -1875,8 +1911,15 @@
         await ensureNumsColdAddress();
         runQrSelfTest();
 
-        if (formatNahInt(1n) !== "1 nah" || formatNahInt(2n) !== "2 nahs" || formatSatsInt(1n) !== "1 sat" || formatSatsInt(2n) !== "2 sats") {
-            throw new Error("Unit formatter self-test failed.");
+        if (
+            formatNahInt(1n) !== "1 nah" || formatNahInt(2n) !== "2 nahs" ||
+            formatSatsInt(1n) !== "1 sat" || formatSatsInt(2n) !== "2 sats" ||
+            readNahFieldBig({ amount_nah: 42000 }) !== 42000n ||
+            readNahFieldBig({ nah: 0, amount: 5000 }) !== 0n ||
+            readNahFieldBig({ rune_id: "840000:1", amount: 999 }) !== 0n ||
+            readNahFieldBig({ runes: { "946855:118": { amount: "100" } } }) !== 100n
+        ) {
+            throw new Error("Unit formatter & rune-field parser self-test failed.");
         }
         if (
             !hasMinTimechainConfs(950000, 950002, 946855) ||
@@ -1905,7 +1948,7 @@
             const safeUri = encodeNahPaymentUri({
                 recipientAddress: account.address,
                 stationUrl: "https://station.nahkahmotors.com",
-                memo: "SN (v5.5)"
+                memo: "SN (v5.6)"
             });
             const loopUri = encodeNahPaymentUri({
                 recipientAddress: account.address,
@@ -1930,7 +1973,7 @@
             );
             if (
                 safeUri.includes("(") || safeUri.includes(")") ||
-                decProse.memo !== "SN (v5.5)" || decProse.station_url !== "https://station.nahkahmotors.com" ||
+                decProse.memo !== "SN (v5.6)" || decProse.station_url !== "https://station.nahkahmotors.com" ||
                 decColon.memo !== "Coffee & Tea" || decColon.station_url !== "https://station.nahkahmotors.com"
             ) {
                 throw new Error("Embedded Markdown & colon-encoded URI codec self-test failed.");
@@ -1945,7 +1988,7 @@
                 throw new Error("Multi-address ambiguity guard self-test failed.");
             }
 
-            const testDigest = await sha256(utf8Bytes("nah_pay_v55_selftest"));
+            const testDigest = await sha256(utf8Bytes("nah_pay_v56_selftest"));
             const sig64 = await signSchnorrBip340(testDigest, tweakedPriv32);
             if (!(await verifySchnorrHex(bytesToHex(sig64), testDigest, account.outputPubkeyHex))) {
                 throw new Error("BIP-340 Schnorr signature self-test failed.");
@@ -1957,7 +2000,7 @@
     }
 
     window.NahPayKeys = Object.freeze({
-        BUILD_ID, assertBuildVersion,
+        BUILD_ID, assertBuildVersion, SESSION_IDLE_MS,
         MAX_NAH_SUPPLY, MAX_SATS_SUPPLY, MIN_RELAY_FEERATE_SAT_VB, MAX_FEERATE_SAT_VB,
         MAX_DEPOSIT_PACKETS_PER_TX, MAX_USER_SAT_INPUTS_PER_WITHDRAW, HTTP_CEREMONY_TIMEOUT_MS,
         putBoundedLru, escapeHtml, utf8Bytes, truncateUtf8Str, isHexStr,
