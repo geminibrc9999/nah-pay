@@ -1,9 +1,9 @@
-// nah-pay-keys.js (v5.7) — Layer 1A: Secp256k1, BIP-340 Schnorr, Bech32m, URIs, QR SVG, PoR Verifiers & AES-GCM Vault
+// nah-pay-keys.js (v5.8) — Layer 1A: Secp256k1, BIP-340 Schnorr, Bech32m, URIs, QR SVG, PoR Verifiers & AES-GCM Vault
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "5.7";
+    const BUILD_ID = "5.8";
     const cipherApi = window.crypto;
 
     function assertCipherApiReady() {
@@ -900,6 +900,31 @@
     }
 
     function decodeNahPaymentUri(rawInput, localStationUrl = "", allowLoopbackHttp = true) {
+        if (rawInput && typeof rawInput === "object" && typeof rawInput.recipient_address === "string" && typeof rawInput.nah_uri === "string") {
+            const cleanR = normLower(rawInput.recipient_address);
+            const addrErr = explainInvalidRecipientAddress(cleanR);
+            if (addrErr) throw new Error(addrErr);
+            const stUrl = rawInput.station_url ? normalizeOptionalStationUrl(rawInput.station_url, allowLoopbackHttp) : "";
+            const locUrl = localStationUrl ? normalizeOptionalStationUrl(localStationUrl, allowLoopbackHttp) : "";
+            const amtBig = parseNonNegBigInt(rawInput.amount_nah_big ?? rawInput.amount_nah ?? 0, MAX_NAH_SUPPLY) ?? 0n;
+            const prefRail = truncateUtf8Str(rawInput.preferred_rail || "", 32).toUpperCase();
+            const memo = truncateUtf8Str(rawInput.memo || "", 80);
+            return makeDecodedNahUri(cleanR, {
+                amountBig: amtBig,
+                stationUrl: stUrl,
+                preferredRail: prefRail,
+                memo,
+                isLocal: !stUrl || (locUrl && stUrl === locUrl),
+                nahUri: encodeNahPaymentUri({
+                    recipientAddress: cleanR,
+                    amountNah: amtBig,
+                    stationUrl: stUrl,
+                    preferredRail: prefRail,
+                    memo
+                })
+            });
+        }
+
         if (extractEmbeddedBech32Set(rawInput).size > 1) {
             throw new Error("Multiple Bitcoin addresses detected in pasted text — paste a single #nah: link or bc1p address.");
         }
@@ -991,6 +1016,10 @@
     }
 
     function tryParseNahInput(rawInput, localStationUrl = "", strictUri = false) {
+        if (rawInput && typeof rawInput === "object" && typeof rawInput.recipient_address === "string") {
+            const dec = decodeNahPaymentUri(rawInput, localStationUrl, true);
+            return { isUri: true, decoded: dec, address: dec.recipient_address, rawAddress: dec.recipient_address };
+        }
         const trimmed = String(rawInput ?? "").trim();
         if (!trimmed) return { isUri: false, decoded: null, address: "", rawAddress: "" };
         const unwrapped = unwrapNahPaymentInput(trimmed);
@@ -1013,6 +1042,36 @@
         }
         const candLow = unwrapped.toLowerCase();
         return { isUri: false, decoded: null, address: candLow, rawAddress: candLow };
+    }
+
+    function createBoundUriTracker({ boundAddr = "", destStation = "", memo = "" } = {}) {
+        return { boundAddr, destStation, memo };
+    }
+
+    function syncBoundUriTracker(tracker, parsed, recipInp, {
+        keepLocalStation = false,
+        shouldAdoptUri = null,
+        onAdoptUri = null,
+        onClearBound = null
+    } = {}) {
+        if (parsed && parsed.isUri && parsed.decoded) {
+            const dec = parsed.decoded;
+            if (typeof shouldAdoptUri === "function" && !shouldAdoptUri(dec)) return false;
+            if (recipInp) recipInp.value = dec.recipient_address;
+            tracker.boundAddr = dec.recipient_address;
+            tracker.memo = dec.memo || "";
+            tracker.destStation = (keepLocalStation || !dec.is_local_station) ? (dec.station_url || "") : "";
+            if (typeof onAdoptUri === "function") onAdoptUri(dec, tracker);
+            return true;
+        }
+        const curClean = (parsed && parsed.address) || normLower(recipInp && recipInp.value);
+        if (tracker.boundAddr && curClean !== tracker.boundAddr) {
+            tracker.boundAddr = "";
+            tracker.destStation = "";
+            tracker.memo = "";
+            if (typeof onClearBound === "function") onClearBound(tracker);
+        }
+        return false;
     }
 
     const makePorResult = (ok, reason = "Verified", totalLiabilitiesNah = 0n, porSeq = 0, equivocation = false) => ({
@@ -1520,7 +1579,7 @@
         const v7Uri = encodeNahPaymentUri({
             recipientAddress: "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr",
             stationUrl: "https://station.nahkahmotors.com",
-            memo: "SN (v5.7)"
+            memo: "SN (v5.8)"
         });
         if (buildQrMatrix(`https://pay.nahkahmotors.com/#${v7Uri}`).length < 45) {
             throw new Error("QR Version 7+ matrix self-test failed.");
@@ -1856,7 +1915,7 @@
         sessionVaultIv = null;
         sessionVaultCt = null;
         sessionExpiresAt = 0;
-        tabHiddenAt = 0;
+        tabHiddenAt = document.hidden ? Date.now() : 0;
         if (sessionTimer) {
             clearTimeout(sessionTimer);
             sessionTimer = null;
@@ -1893,13 +1952,16 @@
         if (typeof onAutoLock === "function") autoLockCallback = onAutoLock;
         const now = Date.now();
         sessionExpiresAt = now + SESSION_IDLE_MS;
-        if (document.hidden) tabHiddenAt = now;
+        tabHiddenAt = document.hidden ? now : 0;
         if (sessionTimer) clearTimeout(sessionTimer);
         sessionTimer = setTimeout(triggerSessionAutoLock, SESSION_IDLE_MS);
     }
 
     document.addEventListener("visibilitychange", () => {
-        if (!sessionAesKey && sessionExpiresAt === 0) return;
+        if (!sessionAesKey && sessionExpiresAt === 0) {
+            tabHiddenAt = document.hidden ? Date.now() : 0;
+            return;
+        }
         if (document.hidden) {
             tabHiddenAt = Date.now();
         } else {
@@ -2125,7 +2187,7 @@
             const safeUri = encodeNahPaymentUri({
                 recipientAddress: account.address,
                 stationUrl: "https://station.nahkahmotors.com",
-                memo: "SN (v5.7)"
+                memo: "SN (v5.8)"
             });
             const loopUri = encodeNahPaymentUri({
                 recipientAddress: account.address,
@@ -2143,17 +2205,24 @@
                 "https://station.nahkahmotors.com",
                 true
             );
+            const decPassthrough = decodeNahPaymentUri(decProse, "https://other.example.com", true);
             const decColon = decodeNahPaymentUri(
                 `100% backed: https://pay.nahkahmotors.com/#nah%3A${account.address}?station=https%3A%2F%2Fstation.nahkahmotors.com&memo=Coffee%20%26%20Tea`,
                 "https://station.nahkahmotors.com",
                 true
             );
+            const trTest = createBoundUriTracker();
+            syncBoundUriTracker(trTest, tryParseNahInput(safeUri, "https://station.nahkahmotors.com", true), null, { keepLocalStation: true });
+            const keptLocalSt = trTest.destStation;
+            syncBoundUriTracker(trTest, { isUri: false, address: cachedNumsColdAddress }, null);
             if (
                 safeUri.includes("(") || safeUri.includes(")") ||
-                decProse.memo !== "SN (v5.7)" || decProse.station_url !== "https://station.nahkahmotors.com" ||
-                decColon.memo !== "Coffee & Tea" || decColon.station_url !== "https://station.nahkahmotors.com"
+                decProse.memo !== "SN (v5.8)" || !decProse.is_local_station ||
+                decPassthrough.is_local_station || decPassthrough.station_url !== "https://station.nahkahmotors.com" ||
+                decColon.memo !== "Coffee & Tea" || decColon.station_url !== "https://station.nahkahmotors.com" ||
+                keptLocalSt !== "https://station.nahkahmotors.com" || trTest.boundAddr !== "" || trTest.destStation !== ""
             ) {
-                throw new Error("Embedded Markdown & colon-encoded URI codec self-test failed.");
+                throw new Error("Embedded Markdown, URI passthrough & bound tracker self-test failed.");
             }
             let multiRejected = false;
             try {
@@ -2165,7 +2234,7 @@
                 throw new Error("Multi-address ambiguity guard self-test failed.");
             }
 
-            const testDigest = await sha256(utf8Bytes("nah_pay_v57_selftest"));
+            const testDigest = await sha256(utf8Bytes("nah_pay_v58_selftest"));
             const sig64 = await signSchnorrBip340(testDigest, tweakedPriv32);
             if (!(await verifySchnorrHex(bytesToHex(sig64), testDigest, account.outputPubkeyHex))) {
                 throw new Error("BIP-340 Schnorr signature self-test failed.");
@@ -2194,7 +2263,8 @@
         isValidP2trAddress, getForbiddenRecipientReason, explainInvalidRecipientAddress,
         normalizeStationUrl, normalizeOptionalStationUrl, coerceStationInputUrl,
         isLoopbackStationUrl, canSwitchToStationUrl, inspectStationUrlBinding,
-        encodeNahPaymentUri, encodeNahWebQrUrl, unwrapNahPaymentInput, decodeNahPaymentUri, tryParseNahInput,
+        encodeNahPaymentUri, encodeNahWebQrUrl, unwrapNahPaymentInput, decodeNahPaymentUri,
+        tryParseNahInput, createBoundUriTracker, syncBoundUriTracker,
         verifyPaymentReceipt, verifyPorRootDetailed, verifyPorLeafProofDetailed,
         buildQrSvgHtml, requestRawWithTimeout,
         ensureWordlistReady, isWordlistReady, isValidBip39Word, matchBip39WordsByPrefix, getValidNextBip39Letters,
