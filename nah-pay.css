@@ -1,4 +1,4 @@
-/* nah-pay.css (v6.0) — 5-Color 3D Alien Banking Console (Dark Header, Bright Tab Dock, Flat GTA Title & Boxed Section Titles) */
+/* nah-pay.css (v6.1) — 5-Color 3D Alien Banking Console (Dark Header, Bright Tab Dock, Flat GTA Title & Boxed Section Titles) */
 
 :root {
     --white: #ffffff;
@@ -164,7 +164,8 @@ body {
 .az-key-btn,
 .zap-chip,
 .zap-inline-btn,
-.zap-mini-btn {
+.zap-mini-btn,
+button.receipt-code-tag {
     user-select: none;
     -webkit-user-select: none;
     -webkit-tap-highlight-color: transparent;
@@ -1511,6 +1512,19 @@ body {
     border-radius: 5px;
     padding: 0 5.5px;
     font-size: 10px;
+    line-height: 1.35;
+}
+
+button.receipt-code-tag {
+    appearance: none;
+    -webkit-appearance: none;
+    cursor: pointer;
+    margin: 0;
+}
+
+button.receipt-code-tag:hover {
+    background: rgba(255, 149, 0, 0.22);
+    border-color: var(--gold);
 }
 
 .receipt-proof-link {
