@@ -1,4 +1,4 @@
-<!-- index.html (v6.1) — 4-Tab nah pay Shell (Why nah pay, Zaps, Pocket & Keyless Shop Register + Public Inspector) -->
+<!-- index.html (v6.2) — 4-Tab nah pay Shell (Why nah pay, Zaps, Pocket & Keyless Shop Register + Public Inspector) -->
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -14,7 +14,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anton&family=IBM+Plex+Mono:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
-    <link rel="stylesheet" href="nah-pay.css?v=61">
+    <link rel="stylesheet" href="nah-pay.css?v=62">
 </head>
 <body>
     <div class="mainframe">
@@ -468,7 +468,7 @@
 
                 <div class="station-bar no-print">
                     <div class="mb-1">
-                        <span class="sub-heading mb-0">🏦 CONNECTED STATION</span>
+                        <span class="sub-heading mb-0">🏛️ CONNECTED STATION</span>
                     </div>
                     <div class="station-row pocket-station-row">
                         <input type="url" id="pocket-station-input" class="sovereign-input flex-1" value="https://station.nahkahmotors.com" placeholder="https://station.nahkahmotors.com" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false">
@@ -669,7 +669,7 @@
                     </div>
 
                     <div class="card-cream no-print">
-                        <div class="sub-heading mb-1">🧾 VERIFIED PAYMENT RECEIPTS</div>
+                        <div class="sub-heading mb-1">📜 VERIFIED PAYMENT RECEIPTS</div>
                         <div id="pocket-history-list" class="fs-sm">
                             No Pocket payments yet on this Station.
                         </div>
@@ -715,7 +715,7 @@
                         <input type="text" maxlength="60" id="pos-memo-input" class="sovereign-input mb-3" placeholder="e.g. Table 4 - Iced Latte">
 
                         <div class="cta-grid-2 mt-0">
-                            <button type="button" id="btn-pos-make-qr" class="btn-green">🧾 SHOW PAYMENT QR</button>
+                            <button type="button" id="btn-pos-make-qr" class="btn-green">📲 SHOW PAYMENT QR</button>
                             <button type="button" id="btn-pos-static-qr" class="btn-dark">🪧 STATIC COUNTER QR</button>
                         </div>
                         <button type="button" id="btn-pos-clear-qr" class="btn-cream mt-2">
@@ -791,7 +791,7 @@
                     </div>
                     <div class="tier-box pocket-tier">
                         <div>
-                            <span class="pill-badge pill-green">PATH 2 • $0 STARTER</span>
+                            <span class="pill-badge pill-green">PATH 2 • FREE STARTER</span>
                             <div class="tier-title txt-ink">Free Cloud Starter Server</div>
                             <p class="prose fs-sm">
                                 Free Google Cloud starter server (<span class="inline-code">e2-micro</span>) + free Cloudflare Tunnel using <span class="inline-code">api.nahkahmotors.com</span> + <span class="inline-code">mempool.space</span> cross-check.
@@ -961,7 +961,7 @@ COLD_SWEEP_MAX_FEERATE=5.0</div>
                         <span class="step-num">STEP 2</span><strong>Check Your Cold Wallet Address:</strong> Enter your Station web address at the top of this tab and tap <strong>LOAD REGISTER</strong>. Match the highlighted <strong>first 6 and last 6 characters</strong> of your Cold Wallet address against your paper backup.
                     </div>
                     <div class="step-item">
-                        <span class="step-num">STEP 3</span><strong>Ring Up Sales or Print a Counter Sign:</strong> Tap <strong>🧾 SHOW PAYMENT QR</strong> for an exact bill (or <strong>🪧 STATIC COUNTER QR</strong> where buyers enter the amount). Phone cameras can scan <strong>🌐 PHONE CAMERA QR</strong> straight from the lock screen. Local Pocket taps flash green <strong>PAID</strong> with a <span class="inline-code">#XXX-XXX</span> Receipt Code; direct Bitcoin timechain payments show an amber waiting notice and turn green once confirmed in a block.
+                        <span class="step-num">STEP 3</span><strong>Ring Up Sales or Print a Counter Sign:</strong> Tap <strong>📲 SHOW PAYMENT QR</strong> for an exact bill (or <strong>🪧 STATIC COUNTER QR</strong> where buyers enter the amount). Phone cameras can scan <strong>🌐 PHONE CAMERA QR</strong> straight from the lock screen. Local Pocket taps flash green <strong>PAID</strong> with a <span class="inline-code">#XXX-XXX</span> Receipt Code; direct Bitcoin timechain payments show an amber waiting notice and turn green once confirmed in a block.
                     </div>
                     <div class="step-item">
                         <span class="step-num">STEP 4</span><strong>Automatic Cold Sweeps:</strong> Local Pocket sales turn customer Pocket balances into shop surplus, which your Station sweeps onto the Bitcoin timechain to your offline Cold Wallet automatically when network fees are low.
@@ -983,10 +983,10 @@ COLD_SWEEP_MAX_FEERATE=5.0</div>
 
     </div>
 
-    <script data-cfasync="false" src="nah-pay-keys.js?v=61" defer></script>
-    <script data-cfasync="false" src="nah-pay-core.js?v=61" defer></script>
-    <script data-cfasync="false" src="nah-pay-pocket.js?v=61" defer></script>
-    <script data-cfasync="false" src="nah-pay-drawers.js?v=61" defer></script>
-    <script data-cfasync="false" src="nah-pay-app.js?v=61" defer></script>
+    <script data-cfasync="false" src="nah-pay-keys.js?v=62" defer></script>
+    <script data-cfasync="false" src="nah-pay-core.js?v=62" defer></script>
+    <script data-cfasync="false" src="nah-pay-pocket.js?v=62" defer></script>
+    <script data-cfasync="false" src="nah-pay-drawers.js?v=62" defer></script>
+    <script data-cfasync="false" src="nah-pay-app.js?v=62" defer></script>
 </body>
 </html>
