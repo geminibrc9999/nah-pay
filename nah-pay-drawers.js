@@ -1,9 +1,9 @@
-// nah-pay-drawers.js (v6.0) — Layer 3A: Drawer Shell, GET Quote Runner & Signed Ceremonies (Send, Top-Up & Withdraw)
+// nah-pay-drawers.js (v6.1) — Layer 3A: Drawer Shell, GET Quote Runner & Signed Ceremonies (Send, Top-Up & Withdraw)
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "6.0";
+    const BUILD_ID = "6.1";
     const K = window.NahPayKeys;
     const P = window.NahPayPocket;
     if (!K || typeof K.runSelfTest !== "function" || typeof K.assertBuildVersion !== "function" || !P) {
@@ -120,6 +120,23 @@
         );
     }
 
+    function doesReceiptMatchExpectedFields(rObj, {
+        rail,
+        senderAddr,
+        recipientAddr,
+        amountBig,
+        minFeeBig = 0n,
+        maxFeeBig = K.MAX_NAH_SUPPLY
+    }) {
+        if (!rObj || typeof rObj !== "object") return false;
+        if (String(rObj.rail || "").trim().toUpperCase() !== String(rail || "").trim().toUpperCase()) return false;
+        if (K.normLower(rObj.sender_address) !== K.normLower(senderAddr)) return false;
+        if (K.normLower(rObj.recipient_address) !== K.normLower(recipientAddr)) return false;
+        if (K.nahBig(rObj.amount_nah) !== amountBig) return false;
+        const hitFeeBig = K.nahBig(rObj.operator_fee_nah ?? 0);
+        return hitFeeBig >= minFeeBig && hitFeeBig <= maxFeeBig;
+    }
+
     async function findNewVerifiedTransferReceipt({
         afterSnap,
         prevTransferIds,
@@ -133,18 +150,13 @@
     }) {
         const recentList = (afterSnap && Array.isArray(afterSnap.recent_transfers)) ? afterSnap.recent_transfers : [];
         if (!recentList.length || !stationPubkeyHex) return null;
-        const wantRail = String(rail || "").trim().toUpperCase();
-        const wantSender = K.normLower(senderAddr);
-        const wantRecip = K.normLower(recipientAddr);
 
         for (const tx of recentList) {
             const tid = K.normLower(tx && tx.transfer_id);
             if (!tid || (prevTransferIds && prevTransferIds.has(tid))) continue;
-            if (String(tx.rail || "").trim().toUpperCase() !== wantRail) continue;
-            if (K.normLower(tx.sender_address) !== wantSender || K.normLower(tx.recipient_address) !== wantRecip) continue;
-            if (K.nahBig(tx.amount_nah) !== amountBig) continue;
-            const hitFeeBig = K.nahBig(tx.operator_fee_nah ?? 0);
-            if (hitFeeBig < minFeeBig || hitFeeBig > maxFeeBig) continue;
+            if (!doesReceiptMatchExpectedFields(tx, { rail, senderAddr, recipientAddr, amountBig, minFeeBig, maxFeeBig })) {
+                continue;
+            }
             if (await K.verifyPaymentReceipt(tx, stationPubkeyHex)) return tx;
         }
         return null;
@@ -821,9 +833,12 @@
     }
 
     function renderSendSuccessCardHtml({ amtBig, receipt, rcptOk, stationUrl, remainingBal }) {
-        const tid = receipt && receipt.transfer_id;
+        const tid = K.normLower(receipt && receipt.transfer_id);
         const matchCode = K.formatReceiptMatchCode(tid);
         const proofLink = P.renderReceiptProofAnchorHtml(stationUrl, tid, true);
+        const copyIdHtml = K.isHexStr(tid, 32)
+            ? `<div class="btn-row mt-2" style="justify-content:center;"><button type="button" class="zap-mini-btn" data-copy-text="${esc(tid)}">📋 COPY RECEIPT ID</button></div>`
+            : "";
         return `
             <div class="card-dark mb-0 text-center">
                 <div class="mono fw-700 txt-gold mb-1" style="font-size:15px;">
@@ -836,6 +851,7 @@
                     ${rcptOk ? "✓ Signed Station Receipt Verified" : "🚨 Receipt signature verification failed"}${proofLink}<br>
                     Remaining Pocket: <strong class="txt-blue">${K.formatNahInt(remainingBal)}</strong>
                 </div>
+                ${copyIdHtml}
             </div>
         `;
     }
@@ -1390,7 +1406,15 @@
                         stationPubkeyHex: ctx.info.station_pubkey_hex,
                         expectedAddress: senderAddr
                     });
-                    const rcptOk = await K.verifyPaymentReceipt(resp.receipt, ctx.info.station_pubkey_hex);
+                    const rcptFieldsOk = doesReceiptMatchExpectedFields(resp && resp.receipt, {
+                        rail: "POCKET_TO_POCKET",
+                        senderAddr,
+                        recipientAddr: cleanR,
+                        amountBig: amtBig,
+                        minFeeBig: feeBig,
+                        maxFeeBig: feeBig + 2n
+                    });
+                    const rcptOk = rcptFieldsOk && (await K.verifyPaymentReceipt(resp.receipt, ctx.info.station_pubkey_hex));
                     finalizeLocalZapSuccess(resp.receipt, rcptOk);
                     return renderSendSuccessCardHtml({
                         amtBig,
@@ -2702,13 +2726,18 @@
             }, "MAX");
         }
 
-        const renderWdBroadcastSuccessHtml = (amtBig, cleanR, txid) => renderTimechainBroadcastCard({
-            headline: "✅ BITCOIN TIMECHAIN PAYOUT SENT!",
-            detailHtml: `Sent <strong>${K.formatNahInt(amtBig)}</strong> to ${esc(cleanR)}`,
-            txid
-        });
+        const renderWdBroadcastSuccessHtml = (amtBig, cleanR, txid, rcptOk = true) => {
+            const warnLine = rcptOk
+                ? ""
+                : `<br><span class="txt-gold">⚠️ Station receipt signature could not be verified — verify TxID on nahkahmotors.com.</span>`;
+            return renderTimechainBroadcastCard({
+                headline: "✅ BITCOIN TIMECHAIN PAYOUT SENT!",
+                detailHtml: `Sent <strong>${K.formatNahInt(amtBig)}</strong> to ${esc(cleanR)}${warnLine}`,
+                txid
+            });
+        };
 
-        const postWithdrawConfirm = async (sc, liveStation, liveInfo) => {
+        const postWithdrawConfirm = async (sc, liveStation, liveInfo, cleanR, amtBig) => {
             const finalResp = await P.postSignedPocketAction({
                 path: "/station/v1/pocket/withdraw/confirm",
                 action: "withdraw_conf",
@@ -2721,9 +2750,25 @@
                 stationPubkeyHex: liveInfo.station_pubkey_hex,
                 expectedAddress: myAddr
             });
+            const respTxid = K.cleanHex64(finalResp && finalResp.txid);
+            if (respTxid && respTxid !== sc.txid) {
+                throw new Error("Station confirmation returned a mismatched withdrawal transaction ID.");
+            }
+            let rcptOk = true;
+            if (finalResp && finalResp.receipt) {
+                const rcptFieldsOk = doesReceiptMatchExpectedFields(finalResp.receipt, {
+                    rail: "POCKET_WITHDRAW",
+                    senderAddr: myAddr,
+                    recipientAddr: cleanR,
+                    amountBig: amtBig,
+                    minFeeBig: 0n,
+                    maxFeeBig: 0n
+                });
+                rcptOk = rcptFieldsOk && (await K.verifyPaymentReceipt(finalResp.receipt, liveInfo.station_pubkey_hex));
+            }
             K.markSessionOutpointsSpent(sc.spent_user_outpoints);
             retryableSignedWd = null;
-            return finalResp.txid || sc.txid;
+            return { txid: sc.txid, rcptOk };
         };
 
         const submitWithdrawFlow = async (reuseSigned = null) => {
@@ -2779,19 +2824,22 @@
             let preparedTxid = reuseSigned ? reuseSigned.signedConf.txid : "";
             let selectedFeeOps = reuseSigned ? (reuseSigned.signedConf.spent_user_outpoints || []) : [];
 
-            const finalizeWithdrawSuccess = (outTxid) => {
-                if (cleanR !== myAddr && cleanR !== P.getStationColdAddress(liveInfo)) {
-                    P.rememberZapPeer(cleanR, peerMemoToSave, peerStationToSave, false);
+            const finalizeWithdrawSuccess = (outTxid, rcptVerified = true) => {
+                const cleanTx = K.cleanHex64(outTxid);
+                if (cleanTx && rcptVerified) {
+                    if (cleanR !== myAddr && cleanR !== P.getStationColdAddress(liveInfo)) {
+                        P.rememberZapPeer(cleanR, peerMemoToSave, peerStationToSave, false);
+                    }
+                    P.notifyPaymentSettled({
+                        rail: isSpons ? "SPONSORED_WITHDRAW" : "POCKET_WITHDRAW",
+                        stationUrl: liveStation,
+                        senderAddress: myAddr,
+                        recipientAddress: cleanR,
+                        amountNah: amtBig.toString(),
+                        txid: cleanTx
+                    });
                 }
-                P.notifyPaymentSettled({
-                    rail: isSpons ? "SPONSORED_WITHDRAW" : "POCKET_WITHDRAW",
-                    stationUrl: liveStation,
-                    senderAddress: myAddr,
-                    recipientAddress: cleanR,
-                    amountNah: amtBig.toString(),
-                    txid: K.normLower(outTxid)
-                });
-                return renderWdBroadcastSuccessHtml(amtBig, cleanR, outTxid);
+                return renderWdBroadcastSuccessHtml(amtBig, cleanR, cleanTx || outTxid, rcptVerified);
             };
 
             await runDrawerSubmission({
@@ -2805,8 +2853,8 @@
                 resBox,
                 executeFn: async () => {
                     if (reuseSigned) {
-                        const outTxid = await postWithdrawConfirm(reuseSigned.signedConf, liveStation, liveInfo);
-                        return finalizeWithdrawSuccess(outTxid);
+                        const confRes = await postWithdrawConfirm(reuseSigned.signedConf, liveStation, liveInfo, cleanR, amtBig);
+                        return finalizeWithdrawSuccess(confRes.txid, confRes.rcptOk);
                     }
 
                     if (isSpons) {
@@ -2826,7 +2874,20 @@
                             stationPubkeyHex: liveInfo.station_pubkey_hex,
                             expectedAddress: myAddr
                         });
-                        return finalizeWithdrawSuccess(finalResp.txid);
+                        const outTxid = K.cleanHex64(finalResp && finalResp.txid);
+                        if (!outTxid) {
+                            throw new Error("Station returned an invalid Bitcoin transaction ID for withdrawal.");
+                        }
+                        const rcptFieldsOk = doesReceiptMatchExpectedFields(finalResp && finalResp.receipt, {
+                            rail: "SPONSORED_WITHDRAW",
+                            senderAddr: myAddr,
+                            recipientAddr: cleanR,
+                            amountBig: amtBig,
+                            minFeeBig: 1n,
+                            maxFeeBig
+                        });
+                        const rcptOk = rcptFieldsOk && (await K.verifyPaymentReceipt(finalResp.receipt, liveInfo.station_pubkey_hex));
+                        return finalizeWithdrawSuccess(outTxid, rcptOk);
                     }
 
                     const coins = await P.fetchPocketTimechainCoins(false);
@@ -2939,35 +3000,53 @@
                         expiresAtMs: P.serverTsToLocalMs(prepResp.expires_at, 120, liveStation)
                     };
 
-                    const outTxid = await postWithdrawConfirm(signedConf, liveStation, liveInfo);
-                    return finalizeWithdrawSuccess(outTxid);
+                    const confRes = await postWithdrawConfirm(signedConf, liveStation, liveInfo, cleanR, amtBig);
+                    return finalizeWithdrawSuccess(confRes.txid, confRes.rcptOk);
                 },
                 recoverAfterErrorFn: async (err) => {
                     const afterSnap = P.getWalletStateSnap();
                     const pendWds = (afterSnap && afterSnap.pending_withdrawals) || [];
                     const recentTxs = (afterSnap && afterSnap.recent_transfers) || [];
                     let hitTxid = "";
+                    let hitVerified = false;
 
                     if (preparedWdId) {
                         const hitPend = pendWds.find((w) => w && w.withdrawal_id === preparedWdId && w.status !== "PREPARED" && w.status !== "EVICTED_REVERTED");
-                        if (hitPend && hitPend.txid) hitTxid = hitPend.txid;
-                        else if (preparedTxid && recentTxs.some((t) => t && K.normLower(t.transfer_id) === preparedWdId)) {
+                        if (hitPend && K.cleanHex64(hitPend.txid)) {
+                            hitTxid = preparedTxid || K.cleanHex64(hitPend.txid);
+                            hitVerified = true;
+                        } else if (preparedTxid && recentTxs.some((t) => t && K.normLower(t.transfer_id) === preparedWdId)) {
                             hitTxid = preparedTxid;
+                            hitVerified = true;
                         }
                     } else if (isSpons && prevWdIds) {
                         const hitSpons = pendWds.find((w) =>
                             w && !prevWdIds.has(w.withdrawal_id) && Boolean(w.is_sponsored) &&
                             w.status !== "EVICTED_REVERTED" &&
                             K.normLower(w.recipient_address) === cleanR &&
-                            K.nahBig(w.amount_nah) === amtBig
+                            K.nahBig(w.amount_nah) === amtBig &&
+                            K.cleanHex64(w.txid)
                         );
-                        if (hitSpons && hitSpons.txid) hitTxid = hitSpons.txid;
+                        if (hitSpons) {
+                            hitTxid = K.cleanHex64(hitSpons.txid);
+                            const hitRcpt = recentTxs.find((t) => t && K.normLower(t.transfer_id) === K.normLower(hitSpons.withdrawal_id));
+                            const gateNow = P.getPocketStationGate();
+                            hitVerified = hitRcpt
+                                ? (doesReceiptMatchExpectedFields(hitRcpt, {
+                                    rail: "SPONSORED_WITHDRAW",
+                                    senderAddr: myAddr,
+                                    recipientAddr: cleanR,
+                                    amountBig: amtBig,
+                                    minFeeBig: 1n
+                                }) && (await K.verifyPaymentReceipt(hitRcpt, liveInfo.station_pubkey_hex)))
+                                : Boolean(gateNow.urlOk && !gateNow.severeAlert);
+                        }
                     }
 
                     if (hitTxid) {
                         if (selectedFeeOps.length > 0) K.markSessionOutpointsSpent(selectedFeeOps);
                         retryableSignedWd = null;
-                        return finalizeWithdrawSuccess(hitTxid);
+                        return finalizeWithdrawSuccess(hitTxid, hitVerified);
                     }
                     if (retryableSignedWd && ((err && err.isClientReject) || !isPreparedLockStillWaiting(preparedWdId, retryableSignedWd))) {
                         retryableSignedWd = null;
