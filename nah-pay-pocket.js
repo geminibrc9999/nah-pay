@@ -1,9 +1,9 @@
-// nah-pay-pocket.js (v5.8) — Layer 2: Station Transport, Unified PoR Gate, Seed Pad, Dashboard & Zap Hub
+// nah-pay-pocket.js (v5.9) — Layer 2: Station Transport, Unified PoR Gate, Seed Pad, Dashboard & Zap Hub
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "5.8";
+    const BUILD_ID = "5.9";
     const K = window.NahPayKeys;
     if (!K || typeof K.runSelfTest !== "function" || typeof K.assertBuildVersion !== "function") {
         throw new Error("Wallet modules (nah-pay-keys.js & nah-pay-core.js) must load before nah-pay-pocket.js.");
@@ -43,7 +43,6 @@
     let pocketUrlBinding = null;
     let pocketStationHealth = null;
     let lastStationInfoVerifiedAt = 0;
-    let serverClockOffsetSec = 0;
     let pocketConnectSeq = 0;
     let inFlightConnect = null;
     let pocketRefreshSeq = 0;
@@ -74,6 +73,7 @@
     let zapPeerAutoMemo = false;
 
     const VAULT_TIMECHAIN_CACHE = new Map();
+    const STATION_CLOCK_OFFSETS = new Map();
 
     function clearSyncedPocketSnapshot() {
         walletStateSnap = null;
@@ -101,6 +101,12 @@
     function tryConsumePendingDeepLink(keepPocketHash = true, forceManual = false) {
         if (!hasPendingDeepLink() || typeof deepLinkCtrl.maybeConsume !== "function") return false;
         return Boolean(deepLinkCtrl.maybeConsume(Boolean(keepPocketHash), Boolean(forceManual)));
+    }
+
+    function notifyPaymentSettled(settlementInfo) {
+        if (deepLinkCtrl && typeof deepLinkCtrl.onPaymentSettled === "function") {
+            try { deepLinkCtrl.onPaymentSettled(settlementInfo || {}); } catch (e) {}
+        }
     }
 
     // --- 2. SHARED DOM, QR STAGE, STORAGE, CLIPBOARD, EXPLORER LINKS & RECEIPT PRIMITIVES ---
@@ -578,25 +584,41 @@
         return (stateProof && stateSeq >= infoSeq) ? stateProof : infoRoot;
     }
 
-    function updateServerClockOffset(srvUnixSec) {
-        const srv = Number(srvUnixSec || 0);
-        if (!Number.isFinite(srv) || srv <= 1700000000) return;
-        const rawDelta = Math.round(srv - (Date.now() / 1000));
-        serverClockOffsetSec = Math.max(-MAX_CLOCK_OFFSET_SEC, Math.min(MAX_CLOCK_OFFSET_SEC, rawDelta));
+    function normalizeClockKey(stationUrl) {
+        const raw = String(stationUrl || activePocketStationUrl || "").trim();
+        if (!raw) return "";
+        try { return K.normalizeStationUrl(raw, true); } catch (e) { return raw; }
     }
 
-    function serverTsToLocalMs(serverUnixSec, fallbackDurationSec = 120) {
+    function getServerClockOffsetSec(stationUrl = activePocketStationUrl) {
+        const key = normalizeClockKey(stationUrl);
+        return key ? (STATION_CLOCK_OFFSETS.get(key) || 0) : 0;
+    }
+
+    function updateServerClockOffset(stationUrl, srvUnixSec) {
+        const srv = Number(srvUnixSec || 0);
+        if (!Number.isFinite(srv) || srv <= 1700000000) return;
+        const key = normalizeClockKey(stationUrl);
+        if (!key) return;
+        const rawDelta = Math.round(srv - (Date.now() / 1000));
+        const clamped = Math.max(-MAX_CLOCK_OFFSET_SEC, Math.min(MAX_CLOCK_OFFSET_SEC, rawDelta));
+        K.putBoundedLru(STATION_CLOCK_OFFSETS, key, clamped, 32);
+    }
+
+    function serverTsToLocalMs(serverUnixSec, fallbackDurationSec = 120, stationUrl = activePocketStationUrl) {
         const nowMs = Date.now();
         const srvSec = Number(serverUnixSec || 0);
         if (!Number.isFinite(srvSec) || srvSec <= 1700000000) {
             return nowMs + Math.max(5, Number(fallbackDurationSec) || 120) * 1000;
         }
-        const rawLocalMs = (srvSec - serverClockOffsetSec) * 1000;
+        const rawLocalMs = (srvSec - getServerClockOffsetSec(stationUrl)) * 1000;
         if (rawLocalMs <= (nowMs - 5000)) return nowMs;
         return nowMs + Math.max(2000, Math.min(3600000, rawLocalMs - nowMs));
     }
 
-    async function requestStationJson(url, options = {}, timeoutMs = 10000) {
+    async function requestStationJson(stationUrl, path, options = {}, timeoutMs = 10000) {
+        const normSt = K.normalizeStationUrl(stationUrl || activePocketStationUrl, true);
+        const url = `${normSt}${path.startsWith("/") ? path : "/" + path}`;
         let res;
         try {
             res = await K.requestRawWithTimeout(url, { cache: "no-store", ...options }, timeoutMs);
@@ -623,23 +645,28 @@
             httpErr.isClientReject = res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429;
             throw httpErr;
         }
-        if (parsed && typeof parsed === "object" && parsed.server_unix_time) updateServerClockOffset(parsed.server_unix_time);
+        if (parsed && typeof parsed === "object" && parsed.server_unix_time) {
+            updateServerClockOffset(normSt, parsed.server_unix_time);
+        }
         return parsed;
     }
 
     const fetchStationJson = async (stationUrl, path, timeoutMs = 10000) =>
-        await requestStationJson(stationEndpointUrl(stationUrl, path), { method: "GET", headers: { "Accept": "application/json" } }, timeoutMs);
+        await requestStationJson(stationUrl, path, { method: "GET", headers: { "Accept": "application/json" } }, timeoutMs);
 
     async function fetchStateAndFreshInfo({ stationUrl, address, curStationInfo, shouldRefreshInfo = false }) {
         let [stSnap, freshInfo] = await Promise.all([
             fetchStationJson(stationUrl, `/station/v1/state/${encodeURIComponent(address)}`, 10000),
             shouldRefreshInfo ? fetchStationJson(stationUrl, "/station/v1/info", 10000).catch(() => null) : Promise.resolve(null)
         ]);
+        if (!stSnap || typeof stSnap !== "object" || !stSnap.por_proof || typeof stSnap.por_proof !== "object") {
+            throw new Error("Station returned an incomplete wallet state response.");
+        }
         const prevInfoLiab = K.nahBig(
             (curStationInfo && curStationInfo.por_root && curStationInfo.por_root.por_total_liabilities_nah) ??
             (curStationInfo && curStationInfo.pocket_liabilities_nahs)
         );
-        const snapLiab = K.nahBig(stSnap && stSnap.por_proof && stSnap.por_proof.por_total_liabilities_nah);
+        const snapLiab = K.nahBig(stSnap.por_proof.por_total_liabilities_nah);
         if (!freshInfo && curStationInfo && snapLiab > prevInfoLiab) {
             freshInfo = await fetchStationJson(stationUrl, "/station/v1/info", 10000).catch(() => null);
         }
@@ -662,7 +689,7 @@
     }
 
     const postStationJson = async (stationUrl, path, payload, timeoutMs = 12000) =>
-        await requestStationJson(stationEndpointUrl(stationUrl, path), {
+        await requestStationJson(stationUrl, path, {
             method: "POST",
             headers: { "Content-Type": "application/json", "Accept": "application/json" },
             body: JSON.stringify(payload || {})
@@ -671,7 +698,11 @@
     async function postSignedPocketAction({ path, action, parts, payload, stationUrl = activePocketStationUrl, stationPubkeyHex = "", expectedAddress = "" }) {
         const pkHex = stationPubkeyHex || (pocketStationInfo && pocketStationInfo.station_pubkey_hex) || "";
         const auth = await K.buildSignedStationAuth({
-            stationPubkeyHex: pkHex, action, parts, serverTimeOffsetSec: serverClockOffsetSec, expectedAddress
+            stationPubkeyHex: pkHex,
+            action,
+            parts,
+            serverTimeOffsetSec: getServerClockOffsetSec(stationUrl),
+            expectedAddress
         });
         return await postStationJson(stationUrl, path, { ...payload, ...auth }, K.HTTP_CEREMONY_TIMEOUT_MS);
     }
@@ -769,12 +800,12 @@
 
     const resolveStationBindUrl = (stationInfo, urlBind) => (urlBind && urlBind.bindUrl) || String((stationInfo && stationInfo.public_url) || "").trim();
 
-    function porVerifyOpts(bindUrl, reqStartMs = Date.now(), expectedLiabilityBig = undefined) {
+    function porVerifyOpts(bindUrl, reqStartMs = Date.now(), expectedLiabilityBig = undefined, stationUrl = activePocketStationUrl) {
         return {
             expectedLiabilityBig,
             requireVaultBind: true,
             publicUrl: bindUrl,
-            serverTimeOffsetSec: serverClockOffsetSec,
+            serverTimeOffsetSec: getServerClockOffsetSec(stationUrl),
             requestStartedAtMs: reqStartMs
         };
     }
@@ -880,6 +911,7 @@
     }
 
     async function verifyWalletStateSnapshot({
+        stationUrl = activePocketStationUrl,
         stationInfo,
         urlBind,
         address,
@@ -891,12 +923,13 @@
         nonBlockingVaultRefresh = true
     }) {
         const porProof = stateSnap && stateSnap.por_proof;
+        const bindUrl = resolveStationBindUrl(stationInfo, urlBind);
         const leafProof = await K.verifyPorLeafProofDetailed(
             porProof,
             address,
             stationInfo.station_pubkey_hex,
             stationInfo.vault_address,
-            porVerifyOpts(resolveStationBindUrl(stationInfo, urlBind), requestStartedAtMs, expectedLiabilityBig)
+            porVerifyOpts(bindUrl, requestStartedAtMs, expectedLiabilityBig, stationUrl || bindUrl)
         );
         const combinedProof = (infoRootCheck && !infoRootCheck.ok) ? infoRootCheck : leafProof;
         const { vaultStatus, health } = await evaluateVerifiedStationHealth({
@@ -924,7 +957,7 @@
             info.por_root,
             info.station_pubkey_hex,
             info.vault_address,
-            porVerifyOpts(resolveStationBindUrl(info, urlBind), requestStartedAtMs)
+            porVerifyOpts(resolveStationBindUrl(info, urlBind), requestStartedAtMs, undefined, normUrl)
         );
         const { vaultStatus, health } = await evaluateVerifiedStationHealth({
             stationInfo: info,
@@ -937,8 +970,18 @@
         return { info, urlBind, rootProof, vaultStatus, health };
     }
 
-    async function verifyPosStateProof({ stationInfo, urlBind, coldAddress, stateSnap, requestStartedAtMs = Date.now(), nonBlockingVaultRefresh = true }) {
+    async function verifyPosStateProof({
+        stationUrl = "",
+        stationInfo,
+        urlBind,
+        coldAddress,
+        stateSnap,
+        requestStartedAtMs = Date.now(),
+        nonBlockingVaultRefresh = true
+    }) {
+        const effUrl = stationUrl || resolveStationBindUrl(stationInfo, urlBind);
         const { health } = await verifyWalletStateSnapshot({
+            stationUrl: effUrl,
             stationInfo,
             urlBind,
             address: coldAddress,
@@ -1963,7 +2006,8 @@
                 confirming_coins: base.confirmingCoins || [], incoming_confirming_nah: base.incomingConfirmingNah || 0n,
                 locked_nah_coins_count: 0, locked_nah_total: 0n,
                 locked_btc_fee_coins_count: 0, locked_btc_fee_sats: 0n,
-                cloud_unverified_fee_coins_count: 0, cloud_unverified_fee_sats: 0n
+                cloud_unverified_fee_coins_count: 0, cloud_unverified_fee_sats: 0n,
+                fee_coins_sync_uncertain: false, nah_coins_sync_uncertain: false
             };
         }
 
@@ -1978,6 +2022,8 @@
         let lockedFeeSats = 0n;
         let cloudUnverifiedCnt = 0;
         let cloudUnverifiedSats = 0n;
+        let feeCoinsSyncUncertain = false;
+        let nahCoinsSyncUncertain = false;
 
         if (activePocketStationUrl) {
             const orderedHints = [];
@@ -2010,6 +2056,13 @@
                 }
                 const syncMode = String((pocketStationInfo && pocketStationInfo.sync_mode) || "").toUpperCase();
                 const isExplorerBacked = syncMode !== "SOVEREIGN_NODE";
+                const snapKnown = walletStateSnap !== null;
+                const hasVisibleStationLocks = Boolean(
+                    walletStateSnap && (
+                        (Array.isArray(walletStateSnap.pending_deposits) && walletStateSnap.pending_deposits.length > 0) ||
+                        (Array.isArray(walletStateSnap.pending_withdrawals) && walletStateSnap.pending_withdrawals.length > 0)
+                    )
+                );
 
                 if (!isExplorerBacked || stNahSet.size > 0 || rawNah.some((nc) => stConfirmingMap.has(nc.outpoint))) {
                     availNah = [];
@@ -2058,6 +2111,8 @@
                 availDepositFee = rawFee.filter(
                     (fc) => !lockedFeeOps.has(fc.outpoint) && !(base.nahPaginated && !seenHints.has(fc.outpoint))
                 );
+                feeCoinsSyncUncertain = Boolean(isExplorerBacked && snapKnown && !hasVisibleStationLocks && lockedFeeCnt > 0);
+                nahCoinsSyncUncertain = Boolean(isExplorerBacked && snapKnown && !hasVisibleStationLocks && lockedNahCnt > 0);
             }
         }
 
@@ -2067,7 +2122,8 @@
             incoming_confirming_nah: (base.incomingConfirmingNah || 0n) + extraConfirmingNah,
             locked_nah_coins_count: lockedNahCnt, locked_nah_total: lockedNahTot,
             locked_btc_fee_coins_count: lockedFeeCnt, locked_btc_fee_sats: lockedFeeSats,
-            cloud_unverified_fee_coins_count: cloudUnverifiedCnt, cloud_unverified_fee_sats: cloudUnverifiedSats
+            cloud_unverified_fee_coins_count: cloudUnverifiedCnt, cloud_unverified_fee_sats: cloudUnverifiedSats,
+            fee_coins_sync_uncertain: feeCoinsSyncUncertain, nah_coins_sync_uncertain: nahCoinsSyncUncertain
         };
     }
 
@@ -2098,9 +2154,6 @@
                 shouldRefreshInfo
             });
             if (mySeq !== pocketRefreshSeq || !isUnlockedFor(myAddr) || myStUrl !== activePocketStationUrl) return false;
-            if (!stSnap || typeof stSnap !== "object") {
-                throw new Error("Station returned an invalid Pocket state response.");
-            }
 
             if (hasStationIdentityChanged(pocketStationInfo, freshInfo) || hasStationIdentityChanged(pocketStationInfo, stSnap)) {
                 walletProofStatus = { ok: false, equivocation: true, reason: "Station changed its signing key or Bitcoin timechain Vault address while your Pocket was open." };
@@ -2119,7 +2172,7 @@
                         freshInfo.por_root,
                         freshInfo.station_pubkey_hex,
                         freshInfo.vault_address,
-                        porVerifyOpts(resolveStationBindUrl(freshInfo, freshBind), reqStartMs)
+                        porVerifyOpts(resolveStationBindUrl(freshInfo, freshBind), reqStartMs, undefined, myStUrl)
                     );
                 }
                 pocketStationInfo = freshInfo;
@@ -2129,6 +2182,7 @@
 
             const expBalBig = getPocketBalanceBig(stSnap);
             const { combinedProof, vaultStatus: vaultTc, health } = await verifyWalletStateSnapshot({
+                stationUrl: myStUrl,
                 stationInfo: pocketStationInfo,
                 urlBind: pocketUrlBinding,
                 address: myAddr,
@@ -2654,7 +2708,7 @@
         renderReceiptProofAnchorHtml, renderVerifiedReceiptList,
         setNoticeBox, renderErrorNoticeHtml, showPocketNotice, hidePocketNotice,
         clearTransientPocketNotice, withButtonBusy,
-        setDeepLinkController, tryConsumePendingDeepLink,
+        setDeepLinkController, tryConsumePendingDeepLink, notifyPaymentSettled,
         loadSavedShopsFromStorage, renderSavedShopsBar, removeSavedShop,
         getActivePocketStationUrl, setActivePocketStationUrl, getPocketStationInfo,
         getPocketStationGate, getStationColdAddress, getValidStationColdAddress, hasStationIdentityChanged,
