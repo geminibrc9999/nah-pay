@@ -1,4 +1,4 @@
-<!-- index.html (v6.0) — 4-Tab nah pay Shell (Why nah pay, Zaps, Pocket & Keyless Shop Register + Public Inspector) -->
+<!-- index.html (v6.1) — 4-Tab nah pay Shell (Why nah pay, Zaps, Pocket & Keyless Shop Register + Public Inspector) -->
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -14,7 +14,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anton&family=IBM+Plex+Mono:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
-    <link rel="stylesheet" href="nah-pay.css?v=60">
+    <link rel="stylesheet" href="nah-pay.css?v=61">
 </head>
 <body>
     <div class="mainframe">
@@ -759,13 +759,16 @@
                 <div class="card-cream pos-hide-print">
                     <div class="sub-heading mb-1">🔎 PUBLIC bc1p ADDRESS &amp; RECEIPT ID LOOKUP</div>
                     <p class="prose fs-sm mb-2">
-                        Inspect any <span class="inline-code">bc1p</span> Pocket address (live 1-for-1 proof + latest 50 verified transactions) or verify any 32-character Receipt ID on this Station:
+                        Inspect any <span class="inline-code">bc1p</span> Pocket address (live 1-for-1 proof + latest 50 verified transactions) or verify any <span class="inline-code">#XXX-XXX</span> Receipt Code / 32-character Receipt ID on this Station:
                     </p>
                     <div class="input-row">
-                        <input type="text" id="pos-lookup-input" class="sovereign-input flex-1" placeholder="Paste bc1p... address, #nah: link, or 32-char Receipt ID" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false">
+                        <input type="text" id="pos-lookup-input" class="sovereign-input flex-1" placeholder="Paste bc1p..., #nah: link, #XXX-XXX code, or Receipt ID" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false">
                         <button type="button" id="btn-pos-lookup" class="btn-primary btn-auto">INSPECT</button>
                         <button type="button" id="btn-pos-lookup-clear" class="btn-cream btn-auto" style="display: none;">✕</button>
                     </div>
+                    <p class="prose fs-xs txt-muted mt-1 mb-0">
+                        ⛓️ For direct Bitcoin timechain checks, use the nah sovereign explorer at <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer" class="txt-blue fw-700 nowrap">nahkahmotors.com ↗</a>.
+                    </p>
                     <div id="pos-lookup-result" class="fs-sm" style="display: none;"></div>
                 </div>
             </div>
@@ -980,10 +983,10 @@ COLD_SWEEP_MAX_FEERATE=5.0</div>
 
     </div>
 
-    <script data-cfasync="false" src="nah-pay-keys.js?v=60" defer></script>
-    <script data-cfasync="false" src="nah-pay-core.js?v=60" defer></script>
-    <script data-cfasync="false" src="nah-pay-pocket.js?v=60" defer></script>
-    <script data-cfasync="false" src="nah-pay-drawers.js?v=60" defer></script>
-    <script data-cfasync="false" src="nah-pay-app.js?v=60" defer></script>
+    <script data-cfasync="false" src="nah-pay-keys.js?v=61" defer></script>
+    <script data-cfasync="false" src="nah-pay-core.js?v=61" defer></script>
+    <script data-cfasync="false" src="nah-pay-pocket.js?v=61" defer></script>
+    <script data-cfasync="false" src="nah-pay-drawers.js?v=61" defer></script>
+    <script data-cfasync="false" src="nah-pay-app.js?v=61" defer></script>
 </body>
 </html>
