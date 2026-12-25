@@ -1,9 +1,9 @@
-// nah-pay-keys.js (v5.9) — Layer 1A: Secp256k1, BIP-340 Schnorr, Bech32m, URIs, QR SVG, PoR Verifiers & AES-GCM Vault
+// nah-pay-keys.js (v6.0) — Layer 1A: Secp256k1, BIP-340 Schnorr, Bech32m, URIs, Public Lookup Parser, QR SVG, PoR Verifiers & AES-GCM Vault
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "5.9";
+    const BUILD_ID = "6.0";
     const cipherApi = window.crypto;
 
     function assertCipherApiReady() {
@@ -73,6 +73,10 @@
     const MARKDOWN_ZAP_LINK_RE = /^\[[\s\S]+\]\(([^()\s]+)\)[.,;:!?]*$/;
     const EMBEDDED_NAH_TOKEN_RE = /https?:\/\/[^\s<>")\]]+#(?:nah|bitcoin)(?::|%3a)[^\s<>")\]]+|#?(?:nah|bitcoin)(?::|%3a)(?:\/\/|%2f%2f)?[^\s<>")\]]+|(?:bc1|tb1|bcrt1)[a-z0-9]{11,87}/gi;
     const EMBEDDED_BECH32_SCAN_RE = /(?:^|[^a-z0-9])((?:bc1|tb1|bcrt1)[a-z0-9]{11,87})/gi;
+    const RECEIPT_URL_RE = /^(https?:\/\/[^\s?#]+?)\/(?:station\/v1\/)?receipt\/([0-9a-f]{32})\/?$/i;
+    const STATE_OR_PROOF_URL_RE = /^(https?:\/\/[^\s?#]+?)\/(?:station\/v1\/)?(?:state|por\/proof)\/(bc1p[a-z0-9]{11,87})\/?$/i;
+    const EXPLORER_TX_URL_RE = /\/tx\/([0-9a-f]{64})(?:[/?#]|$)/i;
+    const SHORT_MATCH_CODE_RE = /^#?([0-9a-f]{3})-([0-9a-f]{3})$/i;
 
     const TAG_PREFIX_CACHE = new Map();
     const P2TR_DECODE_CACHE = new Map();
@@ -298,10 +302,10 @@
         const s2 = mod(y2 * z1 * z1z1);
         if (u1 === u2) return s1 === s2 ? jacDouble(p1) : null;
         const h = mod(u2 - u1);
-        const i = mod(4n * h * h);
-        const j = mod(h * i);
+        const i = (4n * h * h) % P;
+        const j = (h * i) % P;
         const r = mod(2n * (s2 - s1));
-        const v = mod(u1 * i);
+        const v = (u1 * i) % P;
         const x3 = mod(r * r - j - 2n * v);
         const y3 = mod(r * (v - x3) - 2n * s1 * j);
         const z3 = mod(((z1 + z2) * (z1 + z2) - z1z1 - z2z2) * h);
@@ -447,7 +451,7 @@
         return sig64;
     }
 
-    // --- 4. BECH32M P2TR ADDRESSES, SSRF GUARD, NAH: URIS & RECEIPT / POR VERIFIERS ---
+    // --- 4. BECH32M P2TR ADDRESSES, SSRF GUARD, NAH: URIS, PUBLIC LOOKUP PARSER & POR VERIFIERS ---
     function bech32Polymod(values) {
         const GEN = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3];
         let chk = 1;
@@ -1060,6 +1064,73 @@
         });
     }
 
+    function parsePublicLookupQuery(rawInput, localStationUrl = "", allowLoopbackHttp = true) {
+        const cleaned = stripTrailingUriPunctuation(stripOuterUriWrappers(rawInput));
+        if (!cleaned) {
+            throw new Error("Paste a bc1p... address, #nah: link, or 32-character Receipt ID to inspect.");
+        }
+
+        const tryNormOptUrl = (rawU) => {
+            try { return normalizeOptionalStationUrl(rawU, allowLoopbackHttp); } catch (e) { return ""; }
+        };
+
+        const rcptUrlMatch = RECEIPT_URL_RE.exec(cleaned);
+        if (rcptUrlMatch) {
+            return {
+                kind: "receipt",
+                transferId: rcptUrlMatch[2].toLowerCase(),
+                stationUrl: tryNormOptUrl(rcptUrlMatch[1])
+            };
+        }
+
+        const stateUrlMatch = STATE_OR_PROOF_URL_RE.exec(cleaned);
+        if (stateUrlMatch && isValidP2trAddress(stateUrlMatch[2])) {
+            return {
+                kind: "address",
+                address: stateUrlMatch[2].toLowerCase(),
+                stationUrl: tryNormOptUrl(stateUrlMatch[1])
+            };
+        }
+
+        const hexCand = cleaned.replace(/^0x/i, "");
+        if (isHexStr(hexCand, 32)) {
+            return { kind: "receipt", transferId: hexCand.toLowerCase(), stationUrl: "" };
+        }
+        if (isHexStr(hexCand, 64)) {
+            return { kind: "txid", txid: hexCand.toLowerCase() };
+        }
+
+        const txUrlMatch = EXPLORER_TX_URL_RE.exec(cleaned);
+        if (txUrlMatch) {
+            return { kind: "txid", txid: txUrlMatch[1].toLowerCase() };
+        }
+
+        const shortCodeMatch = SHORT_MATCH_CODE_RE.exec(cleaned);
+        if (shortCodeMatch) {
+            const p1 = shortCodeMatch[1].toUpperCase();
+            const p2 = shortCodeMatch[2].toUpperCase();
+            return {
+                kind: "match_code",
+                matchCode: `#${p1}-${p2}`,
+                prefixHex: (p1 + p2).toLowerCase()
+            };
+        }
+
+        if (/^bc1q[a-z0-9]{11,87}$/i.test(cleaned) || /^[13][a-km-zA-HJ-NP-Z1-9]{24,35}$/.test(cleaned)) {
+            return {
+                kind: "l1_address",
+                address: /^bc1/i.test(cleaned) ? cleaned.toLowerCase() : cleaned
+            };
+        }
+
+        const dec = decodeNahPaymentUri(cleaned, localStationUrl, allowLoopbackHttp);
+        return {
+            kind: "address",
+            address: dec.recipient_address,
+            stationUrl: dec.station_url || ""
+        };
+    }
+
     function tryParseNahInput(rawInput, localStationUrl = "", strictUri = false) {
         if (rawInput && typeof rawInput === "object" && typeof rawInput.recipient_address === "string") {
             const dec = decodeNahPaymentUri(rawInput, localStationUrl, true);
@@ -1309,14 +1380,14 @@
             const cleanA = normLower(address);
             if (!isValidP2trAddress(cleanA)) return fail("Invalid Pocket address.");
             if (proof.address && normLower(proof.address) !== cleanA) {
-                return fail("Reserve proof address does not match your Pocket.");
+                return fail("Reserve proof address does not match this bc1p address.");
             }
 
             const liabBig = parseNonNegBigInt(proof.liability_nah, MAX_NAH_SUPPLY);
             if (liabBig === null) return fail("Invalid Pocket balance in reserve proof.");
             if (opts.expectedLiabilityBig !== undefined && opts.expectedLiabilityBig !== null && liabBig !== BigInt(opts.expectedLiabilityBig)) {
                 return fail(
-                    `Reported Pocket balance (${formatNahInt(opts.expectedLiabilityBig)}) does not match your signed reserve proof (${formatNahInt(liabBig)}).`,
+                    `Reported Pocket balance (${formatNahInt(opts.expectedLiabilityBig)}) does not match the signed reserve proof (${formatNahInt(liabBig)}).`,
                     true
                 );
             }
@@ -1329,7 +1400,7 @@
 
             const key32 = await taggedHash(POR_LEAF_HASH_TAG, utf8Bytes("KEY|"), utf8Bytes(cleanA));
             if (proof.leaf_key_hex && cleanHex64(proof.leaf_key_hex) !== bytesToHex(key32)) {
-                return fail("Reserve proof key does not match your Pocket.", true);
+                return fail("Reserve proof key does not match this bc1p address.", true);
             }
             const keyInt = bytesToBigInt(key32);
             const emptyTree = await getEmptyPorSubtreeHashes();
@@ -1342,7 +1413,7 @@
                 return curH;
             };
 
-            const foldMismatch = () => fail("Your balance proof did not add up to the Station's signed reserve total.", true);
+            const foldMismatch = () => fail("Balance proof did not add up to the Station's signed reserve total.", true);
             if (env.leafCount === 0) {
                 return (liabBig === 0n && steps.length === 0 && !proof.leaf_blind_hex)
                     ? makePorResult(true, "Verified", env.totalLiabilitiesBig, env.porSeq, false)
@@ -1637,7 +1708,7 @@
         const v7Uri = encodeNahPaymentUri({
             recipientAddress: "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr",
             stationUrl: "https://station.nahkahmotors.com",
-            memo: "SN (v5.9)"
+            memo: "SN (v6.0)"
         });
         if (buildQrMatrix(`https://pay.nahkahmotors.com/#${v7Uri}`).length < 45) {
             throw new Error("QR Version 7+ matrix self-test failed.");
@@ -2245,7 +2316,7 @@
             const safeUri = encodeNahPaymentUri({
                 recipientAddress: account.address,
                 stationUrl: "https://station.nahkahmotors.com",
-                memo: "SN (v5.9)"
+                memo: "SN (v6.0)"
             });
             const loopUri = encodeNahPaymentUri({
                 recipientAddress: account.address,
@@ -2281,7 +2352,7 @@
             syncBoundUriTracker(trTest, { isUri: false, address: cachedNumsColdAddress }, null);
             if (
                 safeUri.includes("(") || safeUri.includes(")") ||
-                decProse.memo !== "SN (v5.9)" || !decProse.is_local_station ||
+                decProse.memo !== "SN (v6.0)" || !decProse.is_local_station ||
                 decAngle.station_url !== "https://station.nahkahmotors.com" ||
                 decBarePunct.recipient_address !== account.address ||
                 decPassthrough.is_local_station || decPassthrough.station_url !== "https://station.nahkahmotors.com" ||
@@ -2290,6 +2361,26 @@
             ) {
                 throw new Error("Embedded Markdown, autolink punctuation, URI passthrough & bound tracker self-test failed.");
             }
+
+            const sampleTid = "a1b2c3d4e5f60718293a4b5c6d7e8f90";
+            const sampleTxid = "99".repeat(32);
+            const lkRcpt = parsePublicLookupQuery(sampleTid.toUpperCase());
+            const lkRcptUrl = parsePublicLookupQuery(`<https://station.nahkahmotors.com/station/v1/receipt/${sampleTid}>.`);
+            const lkCode = parsePublicLookupQuery("#a1b-2c3");
+            const lkTxid = parsePublicLookupQuery(sampleTxid);
+            const lkAddr = parsePublicLookupQuery(safeUri, "https://station.nahkahmotors.com");
+            const lkLegacy = parsePublicLookupQuery("1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa");
+            if (
+                lkRcpt.kind !== "receipt" || lkRcpt.transferId !== sampleTid ||
+                lkRcptUrl.kind !== "receipt" || lkRcptUrl.transferId !== sampleTid || lkRcptUrl.stationUrl !== "https://station.nahkahmotors.com" ||
+                lkCode.kind !== "match_code" || lkCode.matchCode !== "#A1B-2C3" || lkCode.prefixHex !== "a1b2c3" ||
+                lkTxid.kind !== "txid" || lkTxid.txid !== sampleTxid ||
+                lkAddr.kind !== "address" || lkAddr.address !== account.address || lkAddr.stationUrl !== "https://station.nahkahmotors.com" ||
+                lkLegacy.kind !== "l1_address" || lkLegacy.address !== "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa"
+            ) {
+                throw new Error("Public lookup query parser self-test failed.");
+            }
+
             let multiRejected = false;
             try {
                 decodeNahPaymentUri(`${account.address} ${cachedNumsColdAddress}`, "https://station.nahkahmotors.com", true);
@@ -2300,7 +2391,7 @@
                 throw new Error("Multi-address ambiguity guard self-test failed.");
             }
 
-            const testDigest = await sha256(utf8Bytes("nah_pay_v59_selftest"));
+            const testDigest = await sha256(utf8Bytes("nah_pay_v60_selftest"));
             const sig64 = await signSchnorrBip340(testDigest, tweakedPriv32);
             if (!(await verifySchnorrHex(bytesToHex(sig64), testDigest, account.outputPubkeyHex))) {
                 throw new Error("BIP-340 Schnorr signature self-test failed.");
@@ -2334,7 +2425,7 @@
         normalizeStationUrl, normalizeOptionalStationUrl, coerceStationInputUrl,
         isLoopbackStationUrl, canSwitchToStationUrl, inspectStationUrlBinding,
         encodeNahPaymentUri, encodeNahWebQrUrl, unwrapNahPaymentInput, decodeNahPaymentUri,
-        tryParseNahInput, createBoundUriTracker, syncBoundUriTracker,
+        parsePublicLookupQuery, tryParseNahInput, createBoundUriTracker, syncBoundUriTracker,
         verifyPaymentReceipt, verifyPorRootDetailed, verifyPorLeafProofDetailed,
         buildQrSvgHtml, requestRawWithTimeout,
         ensureWordlistReady, isWordlistReady, isValidBip39Word, matchBip39WordsByPrefix, getValidNextBip39Letters,
