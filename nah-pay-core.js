@@ -1573,7 +1573,7 @@
         if (paginatedFeeCandidates.length > 0) {
             paginatedFeeCandidates.sort((a, b) => {
                 const aVoutRank = a.vout > 0 ? 0 : 1;
-                const bVoutRank = b.vout > 0 ? 1 : 0;
+                const bVoutRank = b.vout > 0 ? 0 : 1;
                 return aVoutRank !== bVoutRank ? (aVoutRank - bVoutRank) : cmpBigDesc(a.sats, b.sats);
             });
             const feeTracer = createTxTracer(snap.effNahTip);
@@ -1585,7 +1585,7 @@
 
         let unconfirmedHistNah = 0n;
         for (const h of (snap.nahData.history || [])) {
-            if (h && (h.confirmed === false || !h.height) && String(h.type || "").toUpperCase() === "RECEIVED") {
+            if (h && extractConfirmedBlockHeight(h, snap.effNahTip) === 0 && String(h.type || "").toUpperCase() === "RECEIVED") {
                 unconfirmedHistNah += readNahFieldBig(h);
             }
         }
