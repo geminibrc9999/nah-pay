@@ -1,9 +1,9 @@
-// nah-pay-core.js (v5.5) — Layer 1B: SegWit Wire, Runestones, Sparse Merkle-Sum PoR & Timechain Builders
+// nah-pay-core.js (v5.6) — Layer 1B: SegWit Wire, Runestones, Sparse Merkle-Sum PoR & Timechain Builders
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "5.5";
+    const BUILD_ID = "5.6";
     const baseKeysApi = window.NahPayKeys;
     const L1 = window.__NahPayL1;
     if (!baseKeysApi || !L1) {
@@ -43,8 +43,9 @@
     const MEMPOOL_API_BASE = "https://mempool.space/api";
     const PAGINATION_FLAG_KEYS = ["has_more", "truncated", "next_cursor", "next", "next_page", "next_offset"];
     const TIP_HEIGHT_KEYS = [
-        "synced_height", "synced_block", "tip_height", "block_height",
-        "height", "nah_tip", "btc_tip", "last_indexed_block", "sync_height", "blocks"
+        "synced_height", "synced_block", "last_synced_height", "last_synced_block",
+        "tip_height", "block_height", "height", "nah_tip", "btc_tip",
+        "last_indexed_block", "sync_height", "blocks"
     ];
     const RUNE_BLOCK_NUM = Number(NAH_RUNE_BLOCK);
 
@@ -100,13 +101,36 @@
         reason
     });
 
+    function extractConfirmedBlockHeight(obj, tipHeight = 0) {
+        if (!obj || typeof obj !== "object") return 0;
+        const stSub = (obj.status && typeof obj.status === "object") ? obj.status : null;
+        const rawConf = (stSub && "confirmed" in stSub) ? stSub.confirmed : obj.confirmed;
+        if (rawConf === false) return 0;
+        for (const cand of [
+            stSub && stSub.block_height,
+            obj.block_height,
+            obj.blockHeight,
+            obj.created_height,
+            obj.height
+        ]) {
+            const parsed = parseNonNegBigInt(cand, 100000000n);
+            if (parsed !== null && parsed > 0n) return Number(parsed);
+        }
+        const confs = parseNonNegBigInt(obj.confirmations, 100000000n);
+        const tip = Math.floor(Number(tipHeight || 0));
+        if (confs !== null && confs > 0n && tip >= RUNE_BLOCK_NUM) {
+            return Math.max(1, tip - Number(confs) + 1);
+        }
+        return 0;
+    }
+
     function normalizeFeeCoin(c) {
         const opInfo = parseOutpointFields(c);
         if (!opInfo) return null;
         return {
             ...opInfo,
             sats: parseNonNegBigInt(c.sats ?? c.sats_value ?? c.value ?? 0, MAX_SATS_SUPPLY) ?? 0n,
-            blockHeight: Math.floor(Number(c.blockHeight ?? c.block_height ?? 0)),
+            blockHeight: extractConfirmedBlockHeight(c),
             confirmed: c.confirmed !== false
         };
     }
@@ -1034,13 +1058,13 @@
     }
 
     // --- 4. TIMECHAIN TRACER, 2-SOURCE SNAPSHOT, TX BUILDERS & STARTUP SELF-TEST ---
-    function parseNahIndexerUtxo(u, fallbackAddress = "") {
+    function parseNahIndexerUtxo(u, fallbackAddress = "", tipHeight = 0) {
         const opInfo = parseOutpointFields(u);
         if (!opInfo) return null;
         const nBig = readNahFieldBig(u);
         const satsBig = parseNonNegBigInt(u.sats ?? u.sats_value ?? u.value ?? 0, MAX_SATS_SUPPLY) ?? 0n;
-        const bh = Math.floor(Number(u.height ?? u.block_height ?? u.created_height ?? 0));
-        const confirmed = u.confirmed !== false && Number.isInteger(bh) && bh >= RUNE_BLOCK_NUM;
+        const bh = extractConfirmedBlockHeight(u, tipHeight);
+        const confirmed = Number.isInteger(bh) && bh >= RUNE_BLOCK_NUM;
         return {
             ...opInfo,
             address: normalizeExplorerAddress(u.address ?? fallbackAddress ?? ""),
@@ -1134,7 +1158,7 @@
             }
             if (childNahTx && !childNahTx.notFound) {
                 const pSt = await fetchMempoolTxStatus(pTxid, onNetError);
-                const pBh = (pSt && pSt.confirmed) ? Math.floor(Number(pSt.block_height || 0)) : 0;
+                const pBh = extractConfirmedBlockHeight(pSt, effNahTip);
                 if (hasMinTimechainConfs(pBh, effNahTip, RUNE_BLOCK_NUM)) {
                     const viaChild = await resolveInputFromIndexedChildTx(childTxid, pTxid, pVout, childParsed, childNahTx);
                     if (viaChild) return traceRes(viaChild.nah, true, viaChild.vaultBackedNah, true, pBh);
@@ -1158,7 +1182,7 @@
             }
 
             const cleanSt = await fetchMempoolTxStatus(clean, onNetError);
-            const cleanBh = (cleanSt && cleanSt.confirmed) ? Math.floor(Number(cleanSt.block_height || 0)) : 0;
+            const cleanBh = extractConfirmedBlockHeight(cleanSt, effNahTip);
             const cleanNahTx = (cleanBh >= RUNE_BLOCK_NUM && cleanBh <= effNahTip) ? (await fetchNahIndexerTx(clean, onNetError)) : undefined;
 
             let totalInNah = 0n;
@@ -1230,7 +1254,7 @@
             }
 
             const nahTx = await fetchNahIndexerTx(clean, onNetError);
-            const nahHeight = (nahTx && !nahTx.notFound) ? Math.floor(Number(nahTx.height ?? nahTx.block_height ?? 0)) : 0;
+            const nahHeight = (nahTx && !nahTx.notFound) ? extractConfirmedBlockHeight(nahTx, effNahTip) : 0;
 
             if (nahTx && !nahTx.notFound && nahHeight > 0 && nahHeight < RUNE_BLOCK_NUM) {
                 return traceRes(0n, true, 0n, true, nahHeight);
@@ -1248,7 +1272,7 @@
             }
 
             const st = await fetchMempoolTxStatus(clean, onNetError);
-            const stBh = (st && st.confirmed) ? Math.floor(Number(stStBlockHeight(st))) : 0;
+            const stBh = extractConfirmedBlockHeight(st, effNahTip);
             if (stBh > 0 && stBh < RUNE_BLOCK_NUM) return traceRes(0n, true, 0n, true, stBh);
 
             if (hasMinTimechainConfs(stBh, effNahTip, RUNE_BLOCK_NUM) && (!nahTx || nahTx.notFound)) {
@@ -1278,7 +1302,7 @@
                         ]);
                         if (ownerNahData && Array.isArray(ownerNahData.utxos) && outspend) {
                             for (const rawNu of ownerNahData.utxos) {
-                                const p = parseNahIndexerUtxo(rawNu, ownerAddr);
+                                const p = parseNahIndexerUtxo(rawNu, ownerAddr, effNahTip);
                                 if (p && p.outpoint === op && p.nah > 0n) {
                                     const isVaultOwned = Boolean(cleanVault && ownerAddr.toLowerCase() === cleanVault);
                                     return traceRes(p.nah, true, isVaultOwned ? p.nah : 0n, true, stBh);
@@ -1290,7 +1314,7 @@
                             const authoritativeList = stBh <= ownerSyncedTip && !isPaginatedExplorerEnvelope(ownerNahData, ownerNahData.utxos.length);
                             const spTxid = cleanHex64(outspend.txid);
                             const spConf = Boolean(outspend.spent && outspend.status && outspend.status.confirmed);
-                            const spBh = spConf ? Math.floor(Number(outspend.status.block_height || 0)) : 0;
+                            const spBh = spConf ? extractConfirmedBlockHeight(outspend.status, effNahTip) : 0;
 
                             if (authoritativeList && (!outspend.spent || !spConf || (explicitOwnerTip >= RUNE_BLOCK_NUM && spBh > explicitOwnerTip))) {
                                 return traceRes(0n, true, 0n, true, stBh);
@@ -1323,10 +1347,6 @@
         };
 
         return { traceOutpointNah, traceTxOutputs };
-    }
-
-    function stStBlockHeight(st) {
-        return (st && st.block_height) || 0;
     }
 
     async function fetchDualSourceAddressSnapshot(address) {
@@ -1391,7 +1411,7 @@
                 const opInfo = parseOutpointFields(mu);
                 if (!opInfo) continue;
                 const rawConf = Boolean(mu.status && mu.status.confirmed);
-                const bh = Math.floor(Number((mu.status && mu.status.block_height) || 0));
+                const bh = rawConf ? extractConfirmedBlockHeight(mu, effNahTip) : 0;
                 const valBig = parseNonNegBigInt(mu.value ?? 0, MAX_SATS_SUPPLY) ?? 0n;
                 const conf3 = rawConf && hasMinTimechainConfs(bh, effNahTip, 1);
                 mpMap.set(opInfo.outpoint, { ...opInfo, confirmed: conf3, rawConfirmed: rawConf, blockHeight: bh, sats: valBig });
@@ -1413,7 +1433,7 @@
             let confirmingIndexedNah = 0n;
 
             for (const nu of nahData.utxos) {
-                const p = parseNahIndexerUtxo(nu, cleanA);
+                const p = parseNahIndexerUtxo(nu, cleanA, effNahTip);
                 if (!p || p.nah <= 0n) continue;
                 allIndexedNahOutpoints.add(p.outpoint);
                 if (isSessionOutpointSpent(p.outpoint)) continue;
@@ -1511,7 +1531,7 @@
                 const [pTx] = pOp.split(":");
                 const pSt = await fetchMempoolTxStatus(pTx, markNetError);
                 if (!pSt) return false;
-                const pBh = pSt.confirmed ? Math.floor(Number(pSt.block_height || 0)) : 0;
+                const pBh = extractConfirmedBlockHeight(pSt, snap.effNahTip);
                 if (hasMinTimechainConfs(pBh, snap.effNahTip, 1)) continue;
                 if (!(await isProvenVaultOriginTx(pTx, depthLeft - 1))) return false;
                 proven1to2Ops.add(pOp);
@@ -1553,7 +1573,7 @@
         if (paginatedFeeCandidates.length > 0) {
             paginatedFeeCandidates.sort((a, b) => {
                 const aVoutRank = a.vout > 0 ? 0 : 1;
-                const bVoutRank = b.vout > 0 ? 0 : 1;
+                const bVoutRank = b.vout > 0 ? 1 : 0;
                 return aVoutRank !== bVoutRank ? (aVoutRank - bVoutRank) : cmpBigDesc(a.sats, b.sats);
             });
             const feeTracer = createTxTracer(snap.effNahTip);
@@ -1566,7 +1586,7 @@
         let unconfirmedHistNah = 0n;
         for (const h of (snap.nahData.history || [])) {
             if (h && (h.confirmed === false || !h.height) && String(h.type || "").toUpperCase() === "RECEIVED") {
-                unconfirmedHistNah += nahBig(h.amount ?? 0);
+                unconfirmedHistNah += readNahFieldBig(h);
             }
         }
 
@@ -2276,7 +2296,7 @@
             for (const tx of txsRes.value) {
                 if (!tx || !tx.txid) continue;
                 txids.add(String(tx.txid).toLowerCase());
-                const bh = Math.floor(Number((tx.status && tx.status.confirmed && tx.status.block_height) || 0));
+                const bh = extractConfirmedBlockHeight(tx);
                 if (bh > startTipHeight) startTipHeight = bh;
             }
             return { ok: true, txids, startedAtSec, startTipHeight };
@@ -2317,7 +2337,7 @@
                 if (watchedSet.has(txid) || paidSet.has(txid)) continue;
                 const isConf = Boolean(tx.status && tx.status.confirmed);
                 if (!isConf) continue;
-                const bh = Math.floor(Number((tx.status && tx.status.block_height) || 0));
+                const bh = extractConfirmedBlockHeight(tx);
                 const blkTime = Number((tx.status && tx.status.block_time) || 0);
                 if (anchorHeight > 0 ? (bh > 0 && bh <= anchorHeight) : (startedAtSec === 0 || (blkTime > 0 && blkTime < (startedAtSec - 1800)))) {
                     baseSet.add(txid);
@@ -2333,7 +2353,7 @@
             const txid = String(tx.txid).toLowerCase();
             if (baseSet.has(txid) || paidSet.has(txid)) continue;
             const isConf = Boolean(tx.status && tx.status.confirmed);
-            const coldBh = isConf ? Math.floor(Number((tx.status && tx.status.block_height) || 0)) : 0;
+            const coldBh = isConf ? extractConfirmedBlockHeight(tx) : 0;
             if (watchedSet.has(txid) && !isConf) continue;
 
             const vouts = Array.isArray(tx.vout) ? tx.vout : [];
@@ -2361,7 +2381,7 @@
             coldNahTip = readIndexerHeightField(coldNahData) || freshNahTip;
             if (coldNahData && Array.isArray(coldNahData.utxos)) {
                 for (const rawNu of coldNahData.utxos) {
-                    const p = parseNahIndexerUtxo(rawNu, cleanCold);
+                    const p = parseNahIndexerUtxo(rawNu, cleanCold, coldNahTip);
                     if (p && p.nah > 0n) {
                         coldIndexedNahByTx.set(p.txid, (coldIndexedNahByTx.get(p.txid) || 0n) + p.nah);
                     }
@@ -2446,11 +2466,22 @@
             const account = await runKeysSelfTest();
             await getEmptyPorSubtreeHashes();
 
+            const sampleUtxo = parseNahIndexerUtxo({
+                txid: "11".repeat(32),
+                vout: 1,
+                amount_nah: 50000,
+                confirmations: 3
+            }, account.address, 950102);
+
             if (
                 !isPaginatedExplorerEnvelope({ total: 50 }, 25) ||
                 isPaginatedExplorerEnvelope({ utxos: [] }, 0) ||
                 readIndexerHeightField({ indexer: { synced_height: 950123 } }) !== 950123 ||
-                readIndexerHeightField({ status: { synced_block: 950124 } }) !== 950124 ||
+                readIndexerHeightField({ status: { last_synced_height: 950125 } }) !== 950125 ||
+                extractConfirmedBlockHeight({ status: { confirmed: true, block_height: 950100 } }) !== 950100 ||
+                extractConfirmedBlockHeight({ status: { confirmed: false, block_height: 950100 } }) !== 0 ||
+                extractConfirmedBlockHeight({ confirmations: 3 }, 950102) !== 950100 ||
+                !sampleUtxo || sampleUtxo.nah !== 50000n || sampleUtxo.blockHeight !== 950100 || !sampleUtxo.confirmed ||
                 !formatExplorerUnavailableMessage({ status: 429, message: "HTTP 429" }, true).includes("rate-limited")
             ) {
                 throw new Error("Explorer pagination, tip-height & error-translation self-test failed.");
