@@ -1,9 +1,9 @@
-// nah-pay-core.js (v6.2) — Layer 1B: SegWit Wire, Runestones, Dual-Explorer Tracer, Fast-Path L1 Vault Verifier & Tx Builders
+// nah-pay-core.js (v6.3) — Layer 1B: SegWit Wire, Runestones, Dual-Explorer Tracer, Fast-Path Timechain Vault Verifier & Tx Builders
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "6.2";
+    const BUILD_ID = "6.3";
     const baseKeysApi = window.NahPayKeys;
     const L1 = window.__NahPayL1;
     if (!baseKeysApi || !L1) {
@@ -30,7 +30,7 @@
         formatNahInt, formatSatsInt, isValidP2trAddress, requestRawWithTimeout
     } = baseKeysApi;
 
-    // --- 1. BITCOIN L1 & EXPLORER CONSTANTS, RUNE PARSERS & BOUNDED CACHES ---
+    // --- 1. BITCOIN TIMECHAIN & EXPLORER CONSTANTS, RUNE PARSERS & BOUNDED CACHES ---
     const NAH_RUNE_BLOCK = 946855n;
     const NAH_RUNE_TX = 118n;
     const NAH_RUNE_ID_STR = "946855:118";
@@ -91,10 +91,17 @@
     let spentSessionOutpoints = new Set();
 
     const sha256d = async (bytes) => await sha256(await sha256(bytes));
+    const txidFromBaseBytes = async (baseTxBytes) => bytesToHex((await sha256d(baseTxBytes)).reverse());
     const cenotaph = () => ({ status: "CENOTAPH", alloc: new Map(), openVouts: new Set() });
     const traceRes = (nah = 0n, ok = false, vaultBackedNah = 0n, confirmed3 = false, blockHeight = 0) => ({
         nah, ok, vaultBackedNah, confirmed3, blockHeight
     });
+
+    function clampFeerateSatVb(rateVal, fallback = 1.5) {
+        const n = Number(rateVal);
+        const eff = (Number.isFinite(n) && n > 0) ? n : fallback;
+        return Math.min(MAX_FEERATE_SAT_VB, Math.max(MIN_RELAY_FEERATE_SAT_VB, eff));
+    }
 
     function sumBigBy(items, pickFn) {
         let total = 0n;
@@ -246,8 +253,8 @@
         const { rawMsg, isRateLimit, isRawNetErr } = classifyExplorerError(err);
         if (isRateLimit) {
             return forVaultProof
-                ? "Public Bitcoin timechain explorer is busy (rate-limited) — signed 1-for-1 reserve proof verified."
-                : "Public Bitcoin timechain explorer is busy (rate-limited) — wait a few seconds and retry.";
+                ? "Public Bitcoin timechain explorer is busy right now — signed 1-for-1 reserve proof verified."
+                : "Public Bitcoin timechain explorer is busy right now — wait a few seconds and retry.";
         }
         if (isRawNetErr || !rawMsg) {
             return forVaultProof
@@ -396,7 +403,7 @@
         "nah",
         force,
         async () => readIndexerHeightField(await fetchJsonWithTimeout(`${EXPLORER_API_BASE}/status`, {}, 9000)),
-        "nah-core block height is temporarily unavailable."
+        "Bitcoin timechain verifier block height is temporarily unavailable."
     );
 
     async function resolveConsensusTipHeight() {
@@ -631,7 +638,7 @@
         return { version, inputs, outputs, witnesses, locktime, baseTxBytes, fullTxBytes: buf };
     }
 
-    const computeRawTxid = async (rawHex) => bytesToHex((await sha256d(parseRawBitcoinTx(rawHex).baseTxBytes)).reverse());
+    const computeRawTxid = async (rawHex) => await txidFromBaseBytes(parseRawBitcoinTx(rawHex).baseTxBytes);
 
     function decodeLeb128Stream(payload) {
         const vals = [];
@@ -1201,7 +1208,7 @@
             }
 
             if (!nahData || !Array.isArray(nahData.utxos) || !Array.isArray(mpUtxos) || !tipHeight) {
-                throw new Error("Live Bitcoin timechain check requires both the nah-core verifier and mempool explorer to respond cleanly.");
+                throw new Error("Live Bitcoin timechain check requires both Bitcoin timechain explorers to respond cleanly.");
             }
             writeTimedCache(NAH_ADDR_CACHE, cleanA, nahData, 128);
             const nahPaginated = isPaginatedExplorerEnvelope(nahData, nahData.utxos.length);
@@ -1212,10 +1219,10 @@
                 : (statusTip || addrTip);
 
             if (nahSyncedTip < RUNE_BLOCK_NUM) {
-                throw new Error("nah-core block height could not be verified — retry in a few seconds.");
+                throw new Error("Bitcoin timechain verifier block height could not be checked — retry in a few seconds.");
             }
             if (Math.abs(tipHeight - nahSyncedTip) > MAX_EXPLORER_TIP_DELTA_BLOCKS) {
-                throw new Error(`nah-core indexer (${nahSyncedTip}) is out of sync with Bitcoin tip (${tipHeight}).`);
+                throw new Error(`Bitcoin timechain explorers are momentarily out of sync (block ${nahSyncedTip} vs. ${tipHeight}) — retry in a few seconds.`);
             }
             TIP_CACHES.nah = { value: nahSyncedTip, fetchedAt: Date.now() };
             const effNahTip = Math.min(nahSyncedTip, tipHeight);
@@ -1376,10 +1383,61 @@
             neededVaultOps.length > 0 &&
             neededVaultOps.every((op) => vaultSnap.indexed3ConfNahByOp.has(op))
         ) {
-            return createTxTracer(effNahTip, cleanVault, vaultSnap.indexed3ConfNahByOp);
+            return {
+                tracer: createTxTracer(effNahTip, cleanVault, vaultSnap.indexed3ConfNahByOp),
+                vaultSnap
+            };
         }
         const proven = vaultSnap ? (await collectProvenVaultPreloadedOps(vaultSnap, cleanVault).catch(() => null)) : null;
-        return createTxTracer(effNahTip, cleanVault, proven ? proven.preloadedVaultOps : null);
+        return {
+            tracer: createTxTracer(effNahTip, cleanVault, proven ? proven.preloadedVaultOps : null),
+            vaultSnap
+        };
+    }
+
+    function extractPrevoutFromVaultSnap(vaultSnap, op) {
+        const hit = vaultSnap && vaultSnap.mpMap && vaultSnap.mpMap.get(op);
+        return (hit && hit.sats > 0n) ? { sats: hit.sats, spkOk: true } : null;
+    }
+
+    async function resolveVaultPrevoutOnTimechain(txid, vout, op, vaultSnap, cleanVault, vaultSpkHex) {
+        const snapHit = extractPrevoutFromVaultSnap(vaultSnap, op);
+        if (snapHit) return snapHit;
+
+        const mpPrev = await fetchMempoolTx(txid);
+        const voObj = (mpPrev && Array.isArray(mpPrev.vout)) ? mpPrev.vout[vout] : null;
+        if (voObj) {
+            return {
+                sats: parseNonNegBigInt(voObj.value ?? 0, MAX_SATS_SUPPLY) ?? 0n,
+                spkOk: normLower(voObj.scriptpubkey) === vaultSpkHex
+            };
+        }
+
+        const rawHex = await fetchMempoolTxHex(txid);
+        if (rawHex) {
+            try {
+                const parsed = parseRawBitcoinTx(rawHex);
+                if (parsed.outputs[vout]) {
+                    return {
+                        sats: parsed.outputs[vout].value,
+                        spkOk: bytesToHex(parsed.outputs[vout].scriptPubKey) === vaultSpkHex
+                    };
+                }
+            } catch (e) {}
+        }
+
+        const nahTx = await fetchNahIndexerTx(txid);
+        if (nahTx && !nahTx.notFound && Array.isArray(nahTx.outputs)) {
+            const hit = matchNahIndexerTxOutput(nahTx.outputs, vout);
+            if (hit && !hit.is_op_return) {
+                const sats = parseNonNegBigInt(hit.sats ?? hit.sats_value ?? hit.value ?? 0, MAX_SATS_SUPPLY) ?? 0n;
+                if (sats > 0n) {
+                    const spkOk = normLower(hit.scriptpubkey) === vaultSpkHex || normLower(hit.address) === cleanVault;
+                    return { sats, spkOk };
+                }
+            }
+        }
+        return null;
     }
 
     async function sumZeroConfVaultNah(
@@ -1616,7 +1674,7 @@
         if (!onlineRes.coversLiabilities && (networkIncomplete || hasUnprobedPaginatedVault)) {
             const offReason = hasUnprobedPaginatedVault
                 ? "Public nah explorer paginated a large Vault coin list — signed 1-for-1 reserve proof verified."
-                : "Public Bitcoin timechain explorer rate-limited while verifying active Vault change — signed 1-for-1 reserve proof verified.";
+                : "Public Bitcoin timechain explorer was busy while verifying active Vault change — signed 1-for-1 reserve proof verified.";
             return makeOfflineVaultRes(offReason, tipStats);
         }
 
@@ -1744,7 +1802,7 @@
     }) {
         const recMiner = Math.max(30, Math.floor(Number(recommendedFeeSats || 0)));
         const stFee = Math.max(0, Math.floor(Number(stationFeeSats || 0)));
-        const rate = Math.max(MIN_RELAY_FEERATE_SAT_VB, Number(feerateSatVb || 1.5));
+        const rate = clampFeerateSatVb(feerateSatVb, 1.5);
         const maxSafeFeeNum = Number(MAX_SAFE_MINER_FEE_SATS);
 
         const { asc, desc, candidates } = buildFeeCoinCandidates(btcFeeCoins, false);
@@ -1874,6 +1932,7 @@
 
         const feeMap = new Map((selectedFeeCoins || []).map((c) => [`${c.txid}:${c.vout}`, c]));
         const seenUserOps = new Set();
+        const seenVaultOps = new Set();
         const userIndices = [];
         const parsedInputs = new Array(parsedRaw.inputs.length);
         const vaultTasks = [];
@@ -1890,29 +1949,29 @@
                 userIndices.push(i);
                 userInSats += satsVal;
             } else {
+                if (seenVaultOps.has(op)) throw new Error(`Prepared withdrawal spends duplicate Station Vault coin ${op}.`);
+                seenVaultOps.add(op);
                 vaultTasks.push({ index: i, rawIn, op });
             }
         }
 
-        const tracer = await buildVaultAwareTracer(cleanVault, vaultTasks.map((t) => t.op));
+        const { tracer, vaultSnap } = await buildVaultAwareTracer(cleanVault, vaultTasks.map((t) => t.op));
 
         const resolvedVaultInputs = await Promise.all(vaultTasks.map(async ({ index, rawIn, op }) => {
-            const [mpPrev, tr] = await Promise.all([
-                fetchMempoolTx(rawIn.txid),
+            const [prevInfo, tr] = await Promise.all([
+                resolveVaultPrevoutOnTimechain(rawIn.txid, rawIn.vout, op, vaultSnap, cleanVault, vaultSpkHex),
                 tracer.traceOutpointNah(rawIn.txid, rawIn.vout, MAX_VAULT_MEMPOOL_DEPTH)
             ]);
-            const voObj = (mpPrev && Array.isArray(mpPrev.vout)) ? mpPrev.vout[rawIn.vout] : null;
-            if (!voObj) throw new Error(`Could not verify Station Vault coin ${op} on the Bitcoin timechain.`);
-            if (normLower(voObj.scriptpubkey) !== vaultSpkHex) {
+            if (!prevInfo) throw new Error(`Could not verify Station Vault coin ${op} on the Bitcoin timechain.`);
+            if (!prevInfo.spkOk) {
                 throw new Error(`Prepared withdrawal spends an unauthorized coin (${op}).`);
             }
-            const vSats = parseNonNegBigInt(voObj.value ?? 0, MAX_SATS_SUPPLY) ?? 0n;
-            if (vSats < INTERNAL_CARRIER_SATS) throw new Error("Station Vault coin carries an invalid sats amount.");
+            if (prevInfo.sats < INTERNAL_CARRIER_SATS) throw new Error("Station Vault coin carries an invalid sats amount.");
             if (!tr.ok) throw new Error(`Could not verify nahs backing on Station Vault coin ${op} — retry shortly.`);
             return {
                 index,
                 nah: tr.nah,
-                input: { txid: rawIn.txid.toLowerCase(), vout: rawIn.vout, value: vSats, scriptPubKey: vaultSpk, sequence: rawIn.sequence }
+                input: { txid: rawIn.txid.toLowerCase(), vout: rawIn.vout, value: prevInfo.sats, scriptPubKey: vaultSpk, sequence: rawIn.sequence }
             };
         }));
 
@@ -2036,7 +2095,7 @@
         }
 
         const changeNah = sumNah - wantNah;
-        const rate = Math.min(MAX_FEERATE_SAT_VB, Math.max(MIN_RELAY_FEERATE_SAT_VB, Number(feerateSatVb || 1.5)));
+        const rate = clampFeerateSatVb(feerateSatVb, 1.5);
         const userSpk = addressToP2trSpk(userAddress);
         const vaultSpk = addressToP2trSpk(vaultAddress);
 
@@ -2157,7 +2216,7 @@
         const witBytes = concatBytes(...sigs.map((s) => concatBytes(new Uint8Array([0x01, 0x40]), s)));
         const fullTx = concatBytes(u32le(2), new Uint8Array([0x00, 0x01]), inBytes, outBytes, witBytes, u32le(0));
 
-        const txid = bytesToHex((await sha256d(baseTx)).reverse());
+        const txid = await txidFromBaseBytes(baseTx);
         return {
             txid,
             vout: 1,
@@ -2365,6 +2424,10 @@
             const sortProbe = [mkCoin("a1", 0, 9000n), mkCoin("b2", 1, 3000n), mkCoin("c3", 2, 7000n)];
             sortProbe.sort((a, b) => ((a.vout === 0) - (b.vout === 0)) || cmpBigDesc(a.sats, b.sats));
 
+            const mockVaultOp = `${"44".repeat(32)}:1`;
+            const snapFastHit = extractPrevoutFromVaultSnap({ mpMap: new Map([[mockVaultOp, { sats: 330n }]]) }, mockVaultOp);
+            const snapFastMiss = extractPrevoutFromVaultSnap({ mpMap: new Map() }, mockVaultOp);
+
             if (
                 readNahFieldBig({ amount_nah: 42000 }) !== 42000n ||
                 readNahFieldBig({ nah: 0, amount: 5000 }) !== 0n ||
@@ -2381,9 +2444,10 @@
                 extractConfirmedBlockHeight({ confirmations: 3 }, 950102) !== 950100 ||
                 !sampleUtxo || sampleUtxo.nah !== 50000n || sampleUtxo.blockHeight !== 950100 || !sampleUtxo.confirmed ||
                 sortProbe[0].vout !== 2 || sortProbe[1].vout !== 1 || sortProbe[2].vout !== 0 ||
-                !formatExplorerUnavailableMessage({ status: 429, message: "HTTP 429" }, true).includes("rate-limited")
+                !snapFastHit || snapFastHit.sats !== 330n || !snapFastHit.spkOk || snapFastMiss !== null ||
+                !formatExplorerUnavailableMessage({ status: 429, message: "HTTP 429" }, true).includes("busy right now")
             ) {
-                throw new Error("Explorer pagination, rune-field, tip-height, vout-priority & error-translation self-test failed.");
+                throw new Error("Explorer pagination, rune-field, tip-height, vout-priority & Vault-prevout self-test failed.");
             }
 
             const sampleSpk = addressToP2trSpk(account.address);
