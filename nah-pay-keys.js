@@ -1,9 +1,9 @@
-// nah-pay-keys.js (v5.8) — Layer 1A: Secp256k1, BIP-340 Schnorr, Bech32m, URIs, QR SVG, PoR Verifiers & AES-GCM Vault
+// nah-pay-keys.js (v5.9) — Layer 1A: Secp256k1, BIP-340 Schnorr, Bech32m, URIs, QR SVG, PoR Verifiers & AES-GCM Vault
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "5.8";
+    const BUILD_ID = "5.9";
     const cipherApi = window.crypto;
 
     function assertCipherApiReady() {
@@ -48,6 +48,7 @@
     const POR_PROOF_MAX_AGE_SEC = 900;
     const POR_SEQ_MAX_TRACKED = 64;
     const MONO_SEQ_ROLLBACK_GRACE_MS = 30000;
+    const POR_SEQ_TS_INVERSION_MAX_SEC = 90;
 
     const P = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2Fn;
     const N = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141n;
@@ -69,7 +70,7 @@
     const BECH32_CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
     const BECH32M_CONST = 0x2bc830a3;
     const ALLOWED_URI_KEYS = new Set(["amount", "station", "rail", "memo"]);
-    const MARKDOWN_ZAP_LINK_RE = /^\[[\s\S]+\]\(([^()\s]+)\)$/;
+    const MARKDOWN_ZAP_LINK_RE = /^\[[\s\S]+\]\(([^()\s]+)\)[.,;:!?]*$/;
     const EMBEDDED_NAH_TOKEN_RE = /https?:\/\/[^\s<>")\]]+#(?:nah|bitcoin)(?::|%3a)[^\s<>")\]]+|#?(?:nah|bitcoin)(?::|%3a)(?:\/\/|%2f%2f)?[^\s<>")\]]+|(?:bc1|tb1|bcrt1)[a-z0-9]{11,87}/gi;
     const EMBEDDED_BECH32_SCAN_RE = /(?:^|[^a-z0-9])((?:bc1|tb1|bcrt1)[a-z0-9]{11,87})/gi;
 
@@ -846,17 +847,59 @@
         return out;
     }
 
+    function stripOuterUriWrappers(rawStr) {
+        let s = String(rawStr ?? "").trim();
+        const WRAP_PAIRS = [["<", ">"], ["\"", "\""], ["'", "'"], ["(", ")"]];
+        let changed = true;
+        while (changed && s.length > 2) {
+            changed = false;
+            const trimmedPunct = s.replace(/^([<"'(\[][\s\S]+?[>"')\]])[.,;:!?]+$/, "$1");
+            if (trimmedPunct !== s) s = trimmedPunct;
+            for (const [openCh, closeCh] of WRAP_PAIRS) {
+                if (s.startsWith(openCh) && s.endsWith(closeCh)) {
+                    const inner = s.slice(1, -1).trim();
+                    if (openCh === "(" && (inner.includes("(") || inner.includes(")"))) continue;
+                    s = inner;
+                    changed = true;
+                    break;
+                }
+            }
+        }
+        return s;
+    }
+
+    function stripTrailingUriPunctuation(rawStr) {
+        let out = String(rawStr ?? "").trim();
+        while (out.length > 0) {
+            const last = out[out.length - 1];
+            if (last === ">" && !out.includes("<")) { out = out.slice(0, -1); continue; }
+            if (last === ")" && (out.split(")").length > out.split("(").length)) { out = out.slice(0, -1); continue; }
+            if (last === "]" && (out.split("]").length > out.split("[").length)) { out = out.slice(0, -1); continue; }
+            if ((last === "\"" || last === "'") && out.indexOf(last) === out.length - 1) { out = out.slice(0, -1); continue; }
+            break;
+        }
+        if (!/[.,;:!?]$/.test(out)) return out;
+        const qIdx = out.indexOf("?");
+        if (qIdx < 0) return out.replace(/[.,;:!?]+$/g, "");
+        const qs = out.slice(qIdx + 1);
+        const lastAmp = qs.lastIndexOf("&");
+        const lastPair = lastAmp >= 0 ? qs.slice(lastAmp + 1) : qs;
+        const eqIdx = lastPair.indexOf("=");
+        const lastKey = (eqIdx >= 0 ? lastPair.slice(0, eqIdx) : lastPair).trim().toLowerCase();
+        return lastKey === "memo" ? out : out.replace(/[.,;:!?]+$/g, "");
+    }
+
     function unwrapNahPaymentInput(rawInput) {
-        let s = String(rawInput ?? "").trim();
+        let s = stripOuterUriWrappers(rawInput);
         if (!s) return "";
 
         const mdMatch = MARKDOWN_ZAP_LINK_RE.exec(s);
         if (mdMatch && mdMatch[1]) {
-            s = mdMatch[1].trim();
+            s = stripOuterUriWrappers(mdMatch[1]);
         } else if (!/^(?:https?:\/\/|#?(?:nah|bitcoin)(?::|%3a)|bc1|tb1|bcrt1|[13][a-km-zA-HJ-NP-Z1-9]{24,35})/i.test(s) || /\s/.test(s)) {
             if (extractEmbeddedBech32Set(s).size === 1) {
                 const tokens = (s.match(EMBEDDED_NAH_TOKEN_RE) || [])
-                    .map((t) => t.replace(/[.,;:]+$/, ""))
+                    .map((t) => stripTrailingUriPunctuation(t))
                     .filter(Boolean);
                 const bestTok = tokens.find((t) => /^https?:\/\//i.test(t) || t.includes("?"))
                     || tokens.find((t) => /^#?(?:nah|bitcoin)/i.test(t))
@@ -864,6 +907,8 @@
                 if (bestTok) s = bestTok;
             }
         }
+
+        s = stripTrailingUriPunctuation(s);
 
         if (/^https?:\/\//i.test(s)) {
             try {
@@ -883,7 +928,7 @@
         }
 
         if (s.startsWith("#")) s = s.slice(1).trim();
-        return normalizePercentEncodedScheme(s).trim();
+        return stripTrailingUriPunctuation(normalizePercentEncodedScheme(s));
     }
 
     function makeDecodedNahUri(recipientAddr, { amountBig = 0n, stationUrl = "", preferredRail = "", memo = "", isLocal = true, nahUri = "" } = {}) {
@@ -1145,13 +1190,13 @@
         ));
     }
 
-    function recordAndCheckPorSeq(stationPubkeyHex, vaultAddress, bindUrl, porMeta, leafCnt, totLiabBig, rHex, reqStartMs = Date.now()) {
-        const rawSeq = porMeta && porMeta.por_seq;
-        if (rawSeq === null || rawSeq === undefined) return makePorResult(true);
-        const seq = Number(rawSeq);
-        if (!Number.isSafeInteger(seq) || seq < 1) {
-            return makePorResult(false, "Invalid reserve proof number.");
+    function recordAndCheckPorSeq(stationPubkeyHex, vaultAddress, bindUrl, porMeta, leafCnt, totLiabBig, rHex, rTs, reqStartMs = Date.now()) {
+        const seqBig = parseNonNegBigInt(porMeta && porMeta.por_seq, BigInt(Number.MAX_SAFE_INTEGER));
+        if (seqBig === null || seqBig < 1n) {
+            return makePorResult(false, "Invalid or missing reserve proof sequence number.");
         }
+        const seq = Number(seqBig);
+        const rootTs = Number(rTs || 0);
 
         const cleanV = normLower(vaultAddress || (porMeta && porMeta.vault_address));
         const canonicalCommit = leafCnt === 0 ? "EMPTY:0:0" : `${rHex}:${totLiabBig.toString()}:${leafCnt}`;
@@ -1164,13 +1209,26 @@
 
         const monoKey = `${normLower(stationPubkeyHex)}|${cleanV}|${normalizeOptionalStationUrl(bindUrl, true)}`;
         const prevMono = POR_SEQ_MONO_TRACKER.get(monoKey);
-        if (prevMono && seq < prevMono.maxSeq && reqStartMs > (prevMono.recordedAtMs + MONO_SEQ_ROLLBACK_GRACE_MS)) {
-            return makePorResult(false, `Station reserve proof number went backward (#${seq} vs. #${prevMono.maxSeq}).`, 0n, 0, true);
+        if (prevMono) {
+            if (seq < prevMono.maxSeq) {
+                const graceExpired = reqStartMs > (prevMono.recordedAtMs + MONO_SEQ_ROLLBACK_GRACE_MS);
+                const tsInverted = rootTs > 0 && prevMono.maxSeqTs > 0 && rootTs > (prevMono.maxSeqTs + POR_SEQ_TS_INVERSION_MAX_SEC);
+                if (graceExpired || tsInverted) {
+                    return makePorResult(false, `Station reserve proof number went backward (#${seq} vs. #${prevMono.maxSeq}).`, 0n, 0, true);
+                }
+            } else if (
+                seq > prevMono.maxSeq &&
+                rootTs > 0 &&
+                prevMono.maxSeqTs > 0 &&
+                (rootTs + POR_SEQ_TS_INVERSION_MAX_SEC) < prevMono.maxSeqTs
+            ) {
+                return makePorResult(false, `Station reserve proof timestamp went backward at proof #${seq}.`, 0n, 0, true);
+            }
         }
-        if (!prevMono || seq > prevMono.maxSeq) {
-            putBoundedLru(POR_SEQ_MONO_TRACKER, monoKey, { maxSeq: seq, recordedAtMs: Date.now() }, 32);
+        if (!prevMono || seq > prevMono.maxSeq || (seq === prevMono.maxSeq && rootTs > prevMono.maxSeqTs)) {
+            putBoundedLru(POR_SEQ_MONO_TRACKER, monoKey, { maxSeq: seq, maxSeqTs: rootTs, recordedAtMs: Date.now() }, 32);
         }
-        return makePorResult(true);
+        return makePorResult(true, "Verified", totLiabBig, seq, false);
     }
 
     async function verifyPorRootEnvelope(porMeta, stationPubkeyHex, vaultAddress, opts = {}) {
@@ -1225,14 +1283,14 @@
         }
 
         const seqCheck = recordAndCheckPorSeq(
-            cleanStPk, cleanV, opts.publicUrl || "", porMeta, leafCnt, totLiabBig, rHex, opts.requestStartedAtMs || Date.now()
+            cleanStPk, cleanV, opts.publicUrl || "", porMeta, leafCnt, totLiabBig, rHex, rTs, opts.requestStartedAtMs || Date.now()
         );
         if (!seqCheck.ok) {
             const eqErr = new Error(seqCheck.reason);
             eqErr.isEquivocation = Boolean(seqCheck.equivocation);
             throw eqErr;
         }
-        return { rootHex: rHex, totalLiabilitiesBig: totLiabBig, leafCount: leafCnt, rootTs: rTs, porSeq: Number(porMeta.por_seq || 1) };
+        return { rootHex: rHex, totalLiabilitiesBig: totLiabBig, leafCount: leafCnt, rootTs: rTs, porSeq: seqCheck.porSeq };
     }
 
     async function verifyPorRootDetailed(porMeta, stationPubkeyHex, vaultAddress, opts = {}) {
@@ -1579,7 +1637,7 @@
         const v7Uri = encodeNahPaymentUri({
             recipientAddress: "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr",
             stationUrl: "https://station.nahkahmotors.com",
-            memo: "SN (v5.8)"
+            memo: "SN (v5.9)"
         });
         if (buildQrMatrix(`https://pay.nahkahmotors.com/#${v7Uri}`).length < 45) {
             throw new Error("QR Version 7+ matrix self-test failed.");
@@ -2187,7 +2245,7 @@
             const safeUri = encodeNahPaymentUri({
                 recipientAddress: account.address,
                 stationUrl: "https://station.nahkahmotors.com",
-                memo: "SN (v5.8)"
+                memo: "SN (v5.9)"
             });
             const loopUri = encodeNahPaymentUri({
                 recipientAddress: account.address,
@@ -2205,9 +2263,15 @@
                 "https://station.nahkahmotors.com",
                 true
             );
+            const decAngle = decodeNahPaymentUri(
+                `<https://pay.nahkahmotors.com/#nah:${account.address}?station=https%3A%2F%2Fstation.nahkahmotors.com>.`,
+                "https://station.nahkahmotors.com",
+                true
+            );
+            const decBarePunct = decodeNahPaymentUri(`${account.address}.`, "https://station.nahkahmotors.com", true);
             const decPassthrough = decodeNahPaymentUri(decProse, "https://other.example.com", true);
             const decColon = decodeNahPaymentUri(
-                `100% backed: https://pay.nahkahmotors.com/#nah%3A${account.address}?station=https%3A%2F%2Fstation.nahkahmotors.com&memo=Coffee%20%26%20Tea`,
+                `100% backed: https://pay.nahkahmotors.com/#nah%3A${account.address}?station=https%3A%2F%2Fstation.nahkahmotors.com&memo=Coffee%20%26%20Tea!`,
                 "https://station.nahkahmotors.com",
                 true
             );
@@ -2217,12 +2281,14 @@
             syncBoundUriTracker(trTest, { isUri: false, address: cachedNumsColdAddress }, null);
             if (
                 safeUri.includes("(") || safeUri.includes(")") ||
-                decProse.memo !== "SN (v5.8)" || !decProse.is_local_station ||
+                decProse.memo !== "SN (v5.9)" || !decProse.is_local_station ||
+                decAngle.station_url !== "https://station.nahkahmotors.com" ||
+                decBarePunct.recipient_address !== account.address ||
                 decPassthrough.is_local_station || decPassthrough.station_url !== "https://station.nahkahmotors.com" ||
-                decColon.memo !== "Coffee & Tea" || decColon.station_url !== "https://station.nahkahmotors.com" ||
+                decColon.memo !== "Coffee & Tea!" || decColon.station_url !== "https://station.nahkahmotors.com" ||
                 keptLocalSt !== "https://station.nahkahmotors.com" || trTest.boundAddr !== "" || trTest.destStation !== ""
             ) {
-                throw new Error("Embedded Markdown, URI passthrough & bound tracker self-test failed.");
+                throw new Error("Embedded Markdown, autolink punctuation, URI passthrough & bound tracker self-test failed.");
             }
             let multiRejected = false;
             try {
@@ -2234,18 +2300,22 @@
                 throw new Error("Multi-address ambiguity guard self-test failed.");
             }
 
-            const testDigest = await sha256(utf8Bytes("nah_pay_v58_selftest"));
+            const testDigest = await sha256(utf8Bytes("nah_pay_v59_selftest"));
             const sig64 = await signSchnorrBip340(testDigest, tweakedPriv32);
             if (!(await verifySchnorrHex(bytesToHex(sig64), testDigest, account.outputPubkeyHex))) {
                 throw new Error("BIP-340 Schnorr signature self-test failed.");
             }
 
-            const r1 = recordAndCheckPorSeq(account.outputPubkeyHex, account.address, "", { por_seq: 1 }, 0, 0n, "aa".repeat(32));
-            const r2 = recordAndCheckPorSeq(account.outputPubkeyHex, account.address, "", { por_seq: 1 }, 0, 0n, "bb".repeat(32));
+            const r1 = recordAndCheckPorSeq(account.outputPubkeyHex, account.address, "", { por_seq: 1 }, 0, 0n, "aa".repeat(32), 1700001000);
+            const r2 = recordAndCheckPorSeq(account.outputPubkeyHex, account.address, "", { por_seq: 1 }, 0, 0n, "bb".repeat(32), 1700001060);
+            const r3 = recordAndCheckPorSeq(account.outputPubkeyHex, account.address, "", { por_seq: 2 }, 0, 0n, "cc".repeat(32), 1700001100);
+            const rMissing = recordAndCheckPorSeq(account.outputPubkeyHex, account.address, "", {}, 0, 0n, "dd".repeat(32), 1700001110);
+            const rInvert = recordAndCheckPorSeq(account.outputPubkeyHex, account.address, "", { por_seq: 1 }, 0, 0n, "ee".repeat(32), 1700001300);
             POR_SEQ_TRACKER.delete(`${account.address}#1`);
+            POR_SEQ_TRACKER.delete(`${account.address}#2`);
             POR_SEQ_MONO_TRACKER.delete(`${account.outputPubkeyHex}|${account.address}|`);
-            if (!r1.ok || !r2.ok) {
-                throw new Error("Empty-tree PoR sequence tracker self-test failed.");
+            if (!r1.ok || !r2.ok || !r3.ok || rMissing.ok || rInvert.ok || !rInvert.equivocation) {
+                throw new Error("PoR sequence & timestamp-inversion tracker self-test failed.");
             }
             return account;
         } finally {
