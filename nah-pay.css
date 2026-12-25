@@ -1,4 +1,4 @@
-/* nah-pay.css (v5.6) — 5-Color 3D Alien Banking Console (Dark Header, Bright Tab Dock, Flat GTA Title & Boxed Section Titles) */
+/* nah-pay.css (v5.7) — 5-Color 3D Alien Banking Console (Dark Header, Bright Tab Dock, Flat GTA Title & Boxed Section Titles) */
 
 :root {
     --white: #ffffff;
@@ -791,15 +791,6 @@ body {
         0 2px 0 rgba(0, 136, 255, 0.26),
         0 2px 0 var(--white),
         0 4px 10px -2px rgba(0, 136, 255, 0.16);
-}
-
-.acquire-links a:hover {
-    background-color: var(--gold);
-    border-color: rgba(0, 0, 0, 0.28);
-    box-shadow:
-        inset 0 1px 0 rgba(255, 255, 255, 0.70),
-        0 2px 0 rgba(0, 0, 0, 0.35),
-        0 2px 0 var(--gold);
 }
 
 /* --- 3D TABLES & COMPARISON PLATES (DIAMOND-BLUE SHADED) --- */
@@ -1880,6 +1871,7 @@ body {
         0 2px 0 var(--white);
 }
 
+.acquire-links a:hover,
 .zap-mini-btn:hover:not(:disabled) {
     background-color: var(--gold);
     border-color: rgba(0, 0, 0, 0.26);
@@ -2110,10 +2102,6 @@ body {
     .tab-menu {
         grid-template-columns: repeat(2, 1fr);
         gap: 9px;
-    }
-    .tab-btn {
-        font-size: 11.8px;
-        padding: 10px 6px;
     }
     .sovereign-input,
     .sovereign-input.input-compact {
