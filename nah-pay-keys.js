@@ -1,9 +1,9 @@
-// nah-pay-keys.js (v5.6) — Layer 1A: Secp256k1, BIP-340 Schnorr, Bech32m, URIs, QR SVG & BIP-86 AES-GCM Vault
+// nah-pay-keys.js (v5.7) — Layer 1A: Secp256k1, BIP-340 Schnorr, Bech32m, URIs, QR SVG, PoR Verifiers & AES-GCM Vault
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "5.6";
+    const BUILD_ID = "5.7";
     const cipherApi = window.crypto;
 
     function assertCipherApiReady() {
@@ -24,27 +24,15 @@
         return mod;
     }
 
-    // --- 1. IMMUTABLE PROTOCOL, SECP256K1 & VAULT STORAGE CONSTANTS (v8.0 PARITY) ---
+    // --- 1. IMMUTABLE PROTOCOL, SECP256K1, POR & VAULT STORAGE CONSTANTS (v8.0 PARITY) ---
     const PROTOCOL_TAG_V = "v80";
-    const NAH_RUNE_BLOCK = 946855n;
-    const NAH_RUNE_TX = 118n;
-    const NAH_RUNE_ID_STR = "946855:118";
-    const NAH_RUNE_CLEAN = "NAHSOVEREIGNDIAMOND";
     const MAX_NAH_SUPPLY = 85300000000000n;
     const MAX_SATS_SUPPLY = 2100000000000000n;
     const MAX_SEND_FEE_PPM = 50000;
-
-    const INTERNAL_CARRIER_SATS = 330n;
-    const EXTERNAL_CARRIER_SATS = 546n;
-    const MIN_BTC_CHANGE_SATS = 600n;
-    const MIN_USER_SAT_UTXO = 1000n;
     const MAX_SAFE_MINER_FEE_SATS = 500000n;
-    const MAX_DEPOSIT_MINER_FEE_SATS = 50000n;
 
     const MIN_RELAY_FEERATE_SAT_VB = 0.1;
     const MAX_FEERATE_SAT_VB = 1000;
-    const MIN_TIMECHAIN_CONFIRMATIONS = 3;
-    const MAX_EXPLORER_TIP_DELTA_BLOCKS = 4;
     const MAX_DEPOSIT_PACKETS_PER_TX = 12;
     const MAX_USER_SAT_INPUTS_PER_WITHDRAW = 4;
     const HTTP_CEREMONY_TIMEOUT_MS = 25000;
@@ -56,6 +44,10 @@
     const STATION_AUTH_DOMAIN_TAG = "nah/station_auth/v8";
     const PAYMENT_RECEIPT_DOMAIN_TAG = "nah/payment_receipt/v8";
     const NUMS_DOMAIN_TAG = "nah/nums/v8";
+
+    const POR_PROOF_MAX_AGE_SEC = 900;
+    const POR_SEQ_MAX_TRACKED = 64;
+    const MONO_SEQ_ROLLBACK_GRACE_MS = 30000;
 
     const P = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2Fn;
     const N = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141n;
@@ -83,9 +75,12 @@
 
     const TAG_PREFIX_CACHE = new Map();
     const P2TR_DECODE_CACHE = new Map();
+    const POR_SEQ_TRACKER = new Map();
+    const POR_SEQ_MONO_TRACKER = new Map();
     const TEXT_ENC = new TextEncoder();
 
     let cachedNumsColdAddress = "";
+    let emptyPorSubtreePromise = null;
 
     // --- 2. BYTE, STRING, BIGINT, LRU & PAIRED UNIT PRIMITIVES ---
     function putBoundedLru(map, key, val, maxEntries = DEFAULT_LRU_MAX) {
@@ -93,20 +88,6 @@
         map.set(key, val);
         while (map.size > maxEntries) map.delete(map.keys().next().value);
         return val;
-    }
-
-    function readTimedCache(map, key, ttlMs) {
-        const entry = map.get(key);
-        if (!entry) return null;
-        if ((Date.now() - entry.at) > ttlMs) {
-            map.delete(key);
-            return null;
-        }
-        return entry.val;
-    }
-
-    function writeTimedCache(map, key, val, maxEntries = DEFAULT_LRU_MAX) {
-        putBoundedLru(map, key, { val, at: Date.now() }, maxEntries);
     }
 
     function escapeHtml(str) {
@@ -118,6 +99,7 @@
             .replace(/'/g, "&#39;");
     }
 
+    const normLower = (val) => String(val ?? "").trim().toLowerCase();
     const utf8Bytes = (str) => TEXT_ENC.encode(String(str ?? ""));
 
     function truncateUtf8Str(val, maxChars = 60) {
@@ -143,7 +125,7 @@
     const isEvenHexStr = (val) => typeof val === "string" && val.trim().length > 0 && (val.trim().length % 2 === 0) && isHexStr(val);
 
     function cleanHex64(val) {
-        const s = String(val ?? "").trim().toLowerCase();
+        const s = normLower(val);
         return isHexStr(s, 64) ? s : "";
     }
 
@@ -221,41 +203,6 @@
 
     const nahBig = (val) => parseNonNegBigInt(val, MAX_NAH_SUPPLY) ?? 0n;
 
-    function isNahRuneTag(val) {
-        if (val === null || val === undefined) return false;
-        const s = String(val).trim();
-        return s === NAH_RUNE_ID_STR || s.toUpperCase().replace(/[^A-Z]/g, "") === NAH_RUNE_CLEAN;
-    }
-
-    function readNahFieldBig(obj) {
-        if (!obj || typeof obj !== "object") return 0n;
-        if ((obj.rune_id !== undefined && obj.rune_id !== null && !isNahRuneTag(obj.rune_id)) ||
-            (obj.rune !== undefined && obj.rune !== null && !isNahRuneTag(obj.rune))) {
-            return 0n;
-        }
-        const direct = obj.nah ?? obj.nah_amount ?? obj.amount_nah ?? obj.amount;
-        if (direct !== undefined && direct !== null) return nahBig(direct);
-        const runes = obj.runes;
-        if (runes && typeof runes === "object") {
-            let tot = 0n;
-            if (Array.isArray(runes)) {
-                for (const ent of runes) {
-                    if (ent && typeof ent === "object" && (isNahRuneTag(ent.rune_id) || isNahRuneTag(ent.rune))) {
-                        tot += nahBig(ent.amount ?? ent.nah_amount ?? ent.amount_nah ?? ent.nah ?? 0);
-                    }
-                }
-            } else {
-                for (const [rk, rv] of Object.entries(runes)) {
-                    if (isNahRuneTag(rk)) {
-                        tot += nahBig((rv && typeof rv === "object") ? (rv.amount ?? rv.nah_amount ?? rv.amount_nah ?? 0) : rv);
-                    }
-                }
-            }
-            return tot > MAX_NAH_SUPPLY ? MAX_NAH_SUPPLY : tot;
-        }
-        return 0n;
-    }
-
     function parseStrictNahAmount(rawInput) {
         if (typeof rawInput === "bigint") {
             return (rawInput > 0n && rawInput <= MAX_NAH_SUPPLY) ? rawInput : null;
@@ -294,45 +241,6 @@
     function formatReceiptMatchCode(transferId) {
         const clean = String(transferId ?? "").trim().toUpperCase();
         return /^[0-9A-F]{12,64}$/.test(clean) ? `#${clean.slice(0, 3)}-${clean.slice(3, 6)}` : "#------";
-    }
-
-    function hasMinTimechainConfs(bh, effTip, minBlock = 1) {
-        const b = Math.floor(Number(bh || 0));
-        const t = Math.floor(Number(effTip || 0));
-        return Boolean(
-            Number.isInteger(b) && b >= Number(minBlock) &&
-            t >= Number(minBlock) && b <= t &&
-            (t - b + 1) >= MIN_TIMECHAIN_CONFIRMATIONS
-        );
-    }
-
-    function parseOutpointFields(item) {
-        if (!item) return null;
-        if (typeof item === "string") {
-            const idx = item.indexOf(":");
-            if (idx < 0) return null;
-            const txid = cleanHex64(item.slice(0, idx));
-            const voPart = item.slice(idx + 1).trim();
-            if (!txid || !/^\d+$/.test(voPart)) return null;
-            const vout = Number(voPart);
-            return (Number.isInteger(vout) && vout >= 0 && vout <= 65535)
-                ? { outpoint: `${txid}:${vout}`, txid, vout }
-                : null;
-        }
-        if (typeof item !== "object") return null;
-        if (typeof item.outpoint === "string") {
-            const fromOp = parseOutpointFields(item.outpoint);
-            if (fromOp) return fromOp;
-        }
-        const txid = cleanHex64(item.txid);
-        const rawVo = item.vout ?? item.output_index ?? item.n;
-        if (!txid || rawVo === null || rawVo === undefined || typeof rawVo === "boolean") return null;
-        const voStr = String(rawVo).trim();
-        if (!/^\d+$/.test(voStr)) return null;
-        const vout = Number(voStr);
-        return (Number.isInteger(vout) && vout >= 0 && vout <= 65535)
-            ? { outpoint: `${txid}:${vout}`, txid, vout }
-            : null;
     }
 
     // --- 3. SECP256K1, HASHING, TAGGED TRANSCRIPTS & BIP-340 SCHNORR ---
@@ -456,8 +364,6 @@
         return new Uint8Array(await cipherApi.subtle.digest("SHA-256", bytes));
     }
 
-    const sha256d = async (bytes) => await sha256(await sha256(bytes));
-
     async function hmacSha512(keyBytes, dataBytes) {
         assertCipherApiReady();
         const k = await cipherApi.subtle.importKey("raw", keyBytes, { name: "HMAC", hash: "SHA-512" }, false, ["sign"]);
@@ -540,7 +446,7 @@
         return sig64;
     }
 
-    // --- 4. BECH32M P2TR ADDRESSES, SINGLE-PASS SSRF GUARD & NAH: PAYMENT URIS ---
+    // --- 4. BECH32M P2TR ADDRESSES, SSRF GUARD, NAH: URIS & RECEIPT / POR VERIFIERS ---
     function bech32Polymod(values) {
         const GEN = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3];
         let chk = 1;
@@ -650,14 +556,14 @@
     const getNumsColdAddress = () => cachedNumsColdAddress;
 
     function getForbiddenRecipientReason(addr, stationInfo = null) {
-        const clean = String(addr ?? "").trim().toLowerCase();
+        const clean = normLower(addr);
         if (!clean) return "";
         if (cachedNumsColdAddress && clean === cachedNumsColdAddress) {
             return "Address matches the unspendable default Station placeholder address.";
         }
         if (stationInfo && typeof stationInfo === "object") {
-            const vAddr = String(stationInfo.vault_address ?? "").trim().toLowerCase();
-            const stAddr = String(stationInfo.station_address ?? "").trim().toLowerCase();
+            const vAddr = normLower(stationInfo.vault_address);
+            const stAddr = normLower(stationInfo.station_address);
             if (vAddr && clean === vAddr) {
                 return "Recipient cannot be the Station's internal Hot Vault address (use 📥 TOP UP instead).";
             }
@@ -694,7 +600,7 @@
     }
 
     function parseIpv6Words(rawHost) {
-        let h = String(rawHost ?? "").trim().replace(/^\[|\]$/g, "").toLowerCase();
+        let h = normLower(rawHost).replace(/^\[|\]$/g, "");
         if (!h || !h.includes(":") || !/^[0-9a-f:.]+$/.test(h)) return null;
 
         if (h.includes(".")) {
@@ -752,7 +658,7 @@
     }
 
     function classifyHostIp(rawHost) {
-        const h = String(rawHost ?? "").trim().replace(/^\[|\]$/g, "").toLowerCase();
+        const h = normLower(rawHost).replace(/^\[|\]$/g, "");
         if (!h) return "empty";
         if (h === "localhost") return "loopback";
         if (h.endsWith(".localhost")) return "restricted";
@@ -877,7 +783,7 @@
     }
 
     function encodeNahPaymentUri({ recipientAddress, amountNah = 0n, stationUrl = "", preferredRail = "", memo = "" }) {
-        const cleanR = String(recipientAddress ?? "").trim().toLowerCase();
+        const cleanR = normLower(recipientAddress);
         if (!isValidP2trAddress(cleanR)) {
             throw new Error("Payment link requires a valid Bitcoin (bc1p...) recipient address.");
         }
@@ -980,16 +886,18 @@
         return normalizePercentEncodedScheme(s).trim();
     }
 
-    const makeBareAddressDecodedUri = (cleanAddr) => ({
-        recipient_address: cleanAddr,
-        amount_nah: 0,
-        amount_nah_big: 0n,
-        station_url: "",
-        preferred_rail: "",
-        memo: "",
-        is_local_station: true,
-        nah_uri: `nah:${cleanAddr}`
-    });
+    function makeDecodedNahUri(recipientAddr, { amountBig = 0n, stationUrl = "", preferredRail = "", memo = "", isLocal = true, nahUri = "" } = {}) {
+        return {
+            recipient_address: recipientAddr,
+            amount_nah: toJsonSafeInt(amountBig),
+            amount_nah_big: amountBig,
+            station_url: stationUrl,
+            preferred_rail: preferredRail,
+            memo,
+            is_local_station: Boolean(isLocal),
+            nah_uri: nahUri || `nah:${recipientAddr}`
+        };
+    }
 
     function decodeNahPaymentUri(rawInput, localStationUrl = "", allowLoopbackHttp = true) {
         if (extractEmbeddedBech32Set(rawInput).size > 1) {
@@ -1008,7 +916,7 @@
             }
             const addrErr = explainInvalidRecipientAddress(bAddr);
             if (addrErr) throw new Error(addrErr);
-            return makeBareAddressDecodedUri(bAddr.trim().toLowerCase());
+            return makeDecodedNahUri(normLower(bAddr));
         }
 
         if (!/^nah:/i.test(unwrapped)) {
@@ -1018,7 +926,7 @@
             const addrPartOnly = unwrapped.split("?")[0].trim();
             const addrErr = explainInvalidRecipientAddress(addrPartOnly);
             if (addrErr) throw new Error(addrErr);
-            if (!unwrapped.includes("?")) return makeBareAddressDecodedUri(addrPartOnly.toLowerCase());
+            if (!unwrapped.includes("?")) return makeDecodedNahUri(addrPartOnly.toLowerCase());
         }
 
         const withoutScheme = /^nah:/i.test(unwrapped) ? unwrapped.slice(4).replace(/^\/+/, "") : unwrapped;
@@ -1066,22 +974,20 @@
         const prefRail = qMap.has("rail") ? truncateUtf8Str(qMap.get("rail"), 32).toUpperCase() : "";
         const memo = qMap.has("memo") ? truncateUtf8Str(qMap.get("memo"), 80) : "";
 
-        return {
-            recipient_address: cleanR,
-            amount_nah: toJsonSafeInt(amtBig),
-            amount_nah_big: amtBig,
-            station_url: stUrl,
-            preferred_rail: prefRail,
+        return makeDecodedNahUri(cleanR, {
+            amountBig: amtBig,
+            stationUrl: stUrl,
+            preferredRail: prefRail,
             memo,
-            is_local_station: Boolean(!stUrl || (locUrl && stUrl === locUrl)),
-            nah_uri: encodeNahPaymentUri({
+            isLocal: !stUrl || (locUrl && stUrl === locUrl),
+            nahUri: encodeNahPaymentUri({
                 recipientAddress: cleanR,
                 amountNah: amtBig,
                 stationUrl: stUrl,
                 preferredRail: prefRail,
                 memo
             })
-        };
+        });
     }
 
     function tryParseNahInput(rawInput, localStationUrl = "", strictUri = false) {
@@ -1107,6 +1013,269 @@
         }
         const candLow = unwrapped.toLowerCase();
         return { isUri: false, decoded: null, address: candLow, rawAddress: candLow };
+    }
+
+    const makePorResult = (ok, reason = "Verified", totalLiabilitiesNah = 0n, porSeq = 0, equivocation = false) => ({
+        ok: Boolean(ok),
+        equivocation: Boolean(equivocation),
+        totalLiabilitiesNah,
+        porSeq,
+        reason
+    });
+
+    async function porNodeHash(depth, leftHash32, leftSumBig, rightHash32, rightSumBig) {
+        return await taggedHash(
+            POR_NODE_HASH_TAG,
+            new Uint8Array([depth]),
+            leftHash32,
+            uint64BigEndianBytes(leftSumBig),
+            rightHash32,
+            uint64BigEndianBytes(rightSumBig)
+        );
+    }
+
+    async function combinePorPair(depth, keyInt, ownHash32, ownSumBig, sibHash32, sibSumBig) {
+        return ((keyInt >> BigInt(255 - depth)) & 1n) === 1n
+            ? await porNodeHash(depth, sibHash32, sibSumBig, ownHash32, ownSumBig)
+            : await porNodeHash(depth, ownHash32, ownSumBig, sibHash32, sibSumBig);
+    }
+
+    async function getEmptyPorSubtreeHashes() {
+        if (emptyPorSubtreePromise) return await emptyPorSubtreePromise;
+        emptyPorSubtreePromise = (async () => {
+            const arr = new Array(257);
+            arr[256] = await taggedHash(POR_LEAF_HASH_TAG, utf8Bytes("EMPTY"));
+            for (let d = 255; d >= 0; d--) arr[d] = await porNodeHash(d, arr[d + 1], 0n, arr[d + 1], 0n);
+            return Object.freeze(arr);
+        })();
+        try { return await emptyPorSubtreePromise; } catch (err) { emptyPorSubtreePromise = null; throw err; }
+    }
+
+    async function verifyPaymentReceipt(receipt, stationPubkeyHex) {
+        try {
+            if (!receipt || typeof receipt !== "object" || !isHexStr(receipt.transfer_id, 32)) return false;
+            const tid = normLower(receipt.transfer_id);
+            const sender = normLower(receipt.sender_address);
+            const recipient = normLower(receipt.recipient_address);
+            if (!isValidP2trAddress(sender) || !isValidP2trAddress(recipient)) return false;
+
+            const amtBig = parseNonNegBigInt(receipt.amount_nah, MAX_NAH_SUPPLY);
+            const feeBig = parseNonNegBigInt(receipt.operator_fee_nah ?? 0, MAX_NAH_SUPPLY);
+            const stSatsBig = parseNonNegBigInt(receipt.station_fee_sats ?? 0, MAX_SAFE_MINER_FEE_SATS);
+            const tsBig = parseNonNegBigInt(receipt.created_at, 10000000000n);
+            const rail = String(receipt.rail ?? "").trim().toUpperCase();
+            if (amtBig === null || feeBig === null || stSatsBig === null || !tsBig || !rail) return false;
+
+            const digest32 = await taggedProtocolDigest(
+                PAYMENT_RECEIPT_DOMAIN_TAG,
+                "receipt",
+                tid, sender, recipient,
+                amtBig.toString(), feeBig.toString(), stSatsBig.toString(),
+                rail, tsBig.toString()
+            );
+            return await verifySchnorrHex(receipt.receipt_sig_hex, digest32, stationPubkeyHex);
+        } catch (e) {
+            return false;
+        }
+    }
+
+    async function computePorEmptyRootHash(vaultAddress, rootTs) {
+        return bytesToHex(await taggedHash(
+            POR_ROOT_DOMAIN_TAG,
+            utf8Bytes(`${PROTOCOL_TAG_V}|EMPTY|${normLower(vaultAddress)}|${Number(rootTs)}`)
+        ));
+    }
+
+    function recordAndCheckPorSeq(stationPubkeyHex, vaultAddress, bindUrl, porMeta, leafCnt, totLiabBig, rHex, reqStartMs = Date.now()) {
+        const rawSeq = porMeta && porMeta.por_seq;
+        if (rawSeq === null || rawSeq === undefined) return makePorResult(true);
+        const seq = Number(rawSeq);
+        if (!Number.isSafeInteger(seq) || seq < 1) {
+            return makePorResult(false, "Invalid reserve proof number.");
+        }
+
+        const cleanV = normLower(vaultAddress || (porMeta && porMeta.vault_address));
+        const canonicalCommit = leafCnt === 0 ? "EMPTY:0:0" : `${rHex}:${totLiabBig.toString()}:${leafCnt}`;
+        const viewKey = `${cleanV}#${seq}`;
+        const prevView = POR_SEQ_TRACKER.get(viewKey);
+        if (prevView && prevView !== canonicalCommit) {
+            return makePorResult(false, `Reserve mismatch at proof #${seq}: Station showed two different signed reserve totals.`, 0n, 0, true);
+        }
+        putBoundedLru(POR_SEQ_TRACKER, viewKey, canonicalCommit, POR_SEQ_MAX_TRACKED);
+
+        const monoKey = `${normLower(stationPubkeyHex)}|${cleanV}|${normalizeOptionalStationUrl(bindUrl, true)}`;
+        const prevMono = POR_SEQ_MONO_TRACKER.get(monoKey);
+        if (prevMono && seq < prevMono.maxSeq && reqStartMs > (prevMono.recordedAtMs + MONO_SEQ_ROLLBACK_GRACE_MS)) {
+            return makePorResult(false, `Station reserve proof number went backward (#${seq} vs. #${prevMono.maxSeq}).`, 0n, 0, true);
+        }
+        if (!prevMono || seq > prevMono.maxSeq) {
+            putBoundedLru(POR_SEQ_MONO_TRACKER, monoKey, { maxSeq: seq, recordedAtMs: Date.now() }, 32);
+        }
+        return makePorResult(true);
+    }
+
+    async function verifyPorRootEnvelope(porMeta, stationPubkeyHex, vaultAddress, opts = {}) {
+        if (!porMeta || typeof porMeta !== "object") throw new Error("Station reserve proof is missing.");
+        const cleanStPk = cleanHex64(stationPubkeyHex);
+        if (!cleanStPk) throw new Error("Invalid Station signing public key.");
+
+        const cleanV = normLower(vaultAddress || porMeta.vault_address);
+        if (!isValidP2trAddress(cleanV)) throw new Error("Invalid Bitcoin timechain Vault address.");
+        const rHex = cleanHex64(porMeta.por_root_hex);
+        if (!rHex) throw new Error("Invalid reserve proof total hash.");
+        const totLiabBig = parseNonNegBigInt(porMeta.por_total_liabilities_nah, MAX_NAH_SUPPLY);
+        const leafCnt = Number(porMeta.por_leaf_count);
+        const rTs = Number(porMeta.por_root_ts);
+        if (totLiabBig === null || !Number.isInteger(leafCnt) || leafCnt < 0 || leafCnt > 50000000) {
+            throw new Error("Reserve proof totals are out of bounds.");
+        }
+        if (!Number.isSafeInteger(rTs) || rTs <= 0) throw new Error("Reserve proof timestamp is missing.");
+
+        const nowSec = Math.floor(Date.now() / 1000) + Math.round(Number(opts.serverTimeOffsetSec || 0));
+        const maxAge = Number(opts.maxAgeSec || POR_PROOF_MAX_AGE_SEC);
+        if (rTs > (nowSec + 60)) {
+            throw new Error("Device clock is out of sync with Station time — check your device's date & time settings and retry.");
+        }
+        if (rTs < (nowSec - maxAge)) {
+            throw new Error("Station reserve proof is out of date — check your device clock or refresh your Pocket.");
+        }
+
+        if (leafCnt === 0) {
+            if (totLiabBig !== 0n || rHex !== (await computePorEmptyRootHash(cleanV, rTs))) {
+                throw new Error("Empty Station reserve proof is invalid.");
+            }
+        } else if (totLiabBig < BigInt(leafCnt)) {
+            throw new Error("Reserve proof total is below active Pocket count.");
+        }
+
+        const rootDigest = await taggedProtocolDigest(
+            POR_ROOT_DOMAIN_TAG, "por_root", cleanV, rHex, totLiabBig.toString(), String(leafCnt), String(rTs)
+        );
+        if (!(await verifySchnorrHex(porMeta.por_sig_hex, rootDigest, cleanStPk))) {
+            throw new Error("Station reserve proof signature is invalid.");
+        }
+
+        if (opts.requireVaultBind) {
+            const normPub = opts.publicUrl ? normalizeOptionalStationUrl(opts.publicUrl, true) : "";
+            const bindDigest = await taggedProtocolDigest(
+                VAULT_BIND_DOMAIN_TAG, "vault_bind", normPub, cleanStPk, cleanV, rHex, String(rTs)
+            );
+            if (!(await verifySchnorrHex(porMeta.vault_bind_sig_hex, bindDigest, decodeP2trAddress(cleanV)))) {
+                throw new Error("Station could not prove cryptographic ownership of its Bitcoin timechain Vault address.");
+            }
+        }
+
+        const seqCheck = recordAndCheckPorSeq(
+            cleanStPk, cleanV, opts.publicUrl || "", porMeta, leafCnt, totLiabBig, rHex, opts.requestStartedAtMs || Date.now()
+        );
+        if (!seqCheck.ok) {
+            const eqErr = new Error(seqCheck.reason);
+            eqErr.isEquivocation = Boolean(seqCheck.equivocation);
+            throw eqErr;
+        }
+        return { rootHex: rHex, totalLiabilitiesBig: totLiabBig, leafCount: leafCnt, rootTs: rTs, porSeq: Number(porMeta.por_seq || 1) };
+    }
+
+    async function verifyPorRootDetailed(porMeta, stationPubkeyHex, vaultAddress, opts = {}) {
+        try {
+            const env = await verifyPorRootEnvelope(porMeta, stationPubkeyHex, vaultAddress, opts);
+            return makePorResult(true, "Verified", env.totalLiabilitiesBig, env.porSeq, false);
+        } catch (err) {
+            return makePorResult(false, (err && err.message) || "Station reserve proof check failed.", 0n, 0, Boolean(err && err.isEquivocation));
+        }
+    }
+
+    async function verifyPorLeafProofDetailed(proof, address, stationPubkeyHex, vaultAddress = "", opts = {}) {
+        const fail = (reason, equiv = false) => makePorResult(false, reason, 0n, 0, equiv);
+        try {
+            if (!proof || typeof proof !== "object") return fail("Pocket 1-for-1 reserve proof is missing.");
+            const cleanA = normLower(address);
+            if (!isValidP2trAddress(cleanA)) return fail("Invalid Pocket address.");
+            if (proof.address && normLower(proof.address) !== cleanA) {
+                return fail("Reserve proof address does not match your Pocket.");
+            }
+
+            const liabBig = parseNonNegBigInt(proof.liability_nah, MAX_NAH_SUPPLY);
+            if (liabBig === null) return fail("Invalid Pocket balance in reserve proof.");
+            if (opts.expectedLiabilityBig !== undefined && opts.expectedLiabilityBig !== null && liabBig !== BigInt(opts.expectedLiabilityBig)) {
+                return fail(
+                    `Reported Pocket balance (${formatNahInt(opts.expectedLiabilityBig)}) does not match your signed reserve proof (${formatNahInt(liabBig)}).`,
+                    true
+                );
+            }
+
+            const cleanV = normLower(vaultAddress || proof.vault_address);
+            const env = await verifyPorRootEnvelope(proof, stationPubkeyHex, cleanV, opts);
+
+            const steps = Array.isArray(proof.steps) ? proof.steps : [];
+            if (steps.length > 256) return fail("Reserve proof branch is invalid.", true);
+
+            const key32 = await taggedHash(POR_LEAF_HASH_TAG, utf8Bytes("KEY|"), utf8Bytes(cleanA));
+            if (proof.leaf_key_hex && cleanHex64(proof.leaf_key_hex) !== bytesToHex(key32)) {
+                return fail("Reserve proof key does not match your Pocket.", true);
+            }
+            const keyInt = bytesToBigInt(key32);
+            const emptyTree = await getEmptyPorSubtreeHashes();
+
+            const foldEmpty = async (hash32, sumBig, fromDepth, toDepth) => {
+                let curH = hash32;
+                for (let d = fromDepth - 1; d >= toDepth; d--) {
+                    curH = await combinePorPair(d, keyInt, curH, sumBig, emptyTree[d + 1], 0n);
+                }
+                return curH;
+            };
+
+            const foldMismatch = () => fail("Your balance proof did not add up to the Station's signed reserve total.", true);
+            if (env.leafCount === 0) {
+                return (liabBig === 0n && steps.length === 0 && !proof.leaf_blind_hex)
+                    ? makePorResult(true, "Verified", env.totalLiabilitiesBig, env.porSeq, false)
+                    : foldMismatch();
+            }
+            if (liabBig > env.totalLiabilitiesBig) return foldMismatch();
+            if (env.leafCount === 1) {
+                if ((liabBig > 0n && (steps.length !== 0 || liabBig !== env.totalLiabilitiesBig)) || (liabBig === 0n && steps.length !== 1)) {
+                    return foldMismatch();
+                }
+            } else if (liabBig > 0n && steps.length === 0) {
+                return foldMismatch();
+            }
+
+            let curH;
+            let curS = liabBig;
+            if (liabBig > 0n) {
+                if (!isHexStr(proof.leaf_blind_hex, 64)) return foldMismatch();
+                curH = await taggedHash(
+                    POR_LEAF_HASH_TAG, utf8Bytes("LEAF|"), key32, uint64BigEndianBytes(liabBig), hexToBytes(proof.leaf_blind_hex)
+                );
+            } else {
+                if (proof.leaf_blind_hex) return foldMismatch();
+                curH = emptyTree[256];
+            }
+
+            let curDepth = 256;
+            for (const st of steps) {
+                if (!st || typeof st !== "object") return foldMismatch();
+                const d = Number(st.depth);
+                if (!Number.isInteger(d) || d < 0 || d > 255 || d >= curDepth || !isHexStr(st.sibling_hash_hex, 64)) {
+                    return foldMismatch();
+                }
+                const sibS = parseNonNegBigInt(st.sibling_sum_nah, MAX_NAH_SUPPLY);
+                if (sibS === null || sibS <= 0n) return foldMismatch();
+
+                const folded = await foldEmpty(curH, curS, curDepth, d + 1);
+                curH = await combinePorPair(d, keyInt, folded, curS, hexToBytes(st.sibling_hash_hex), sibS);
+                curS += sibS;
+                if (curS > MAX_NAH_SUPPLY) return foldMismatch();
+                curDepth = d;
+            }
+
+            if (curS !== env.totalLiabilitiesBig || bytesToHex(await foldEmpty(curH, curS, curDepth, 0)) !== env.rootHex) {
+                return foldMismatch();
+            }
+            return makePorResult(true, "Verified", env.totalLiabilitiesBig, env.porSeq, false);
+        } catch (err) {
+            return fail((err && err.message) || "Reserve proof check failed.", Boolean(err && err.isEquivocation));
+        }
     }
 
     // --- 5. ISO/IEC 18004 QR CODE SVG GENERATOR (VERSIONS 1-20 LEVEL-L) ---
@@ -1294,21 +1463,17 @@
         for (let mask = 0; mask < 8; mask++) {
             let penalty = 0;
             const valAt = (r, c) => (reserved[r][c] ? grid[r][c] : (maskCond(mask, r, c) ? (grid[r][c] ^ 1) : grid[r][c]));
-            for (let r = 0; r < size; r++) {
-                let run = 1;
-                for (let c = 1; c < size; c++) {
-                    if (valAt(r, c) === valAt(r, c - 1)) run++;
-                    else { if (run >= 5) penalty += run - 2; run = 1; }
+            for (let axis = 0; axis < 2; axis++) {
+                for (let major = 0; major < size; major++) {
+                    let run = 1;
+                    for (let minor = 1; minor < size; minor++) {
+                        const cur = axis === 0 ? valAt(major, minor) : valAt(minor, major);
+                        const prev = axis === 0 ? valAt(major, minor - 1) : valAt(minor - 1, major);
+                        if (cur === prev) run++;
+                        else { if (run >= 5) penalty += run - 2; run = 1; }
+                    }
+                    if (run >= 5) penalty += run - 2;
                 }
-                if (run >= 5) penalty += run - 2;
-            }
-            for (let c = 0; c < size; c++) {
-                let run = 1;
-                for (let r = 1; r < size; r++) {
-                    if (valAt(r, c) === valAt(r - 1, c)) run++;
-                    else { if (run >= 5) penalty += run - 2; run = 1; }
-                }
-                if (run >= 5) penalty += run - 2;
             }
             if (penalty < bestPenalty) { bestPenalty = penalty; bestMask = mask; }
         }
@@ -1355,7 +1520,7 @@
         const v7Uri = encodeNahPaymentUri({
             recipientAddress: "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr",
             stationUrl: "https://station.nahkahmotors.com",
-            memo: "SN (v5.6)"
+            memo: "SN (v5.7)"
         });
         if (buildQrMatrix(`https://pay.nahkahmotors.com/#${v7Uri}`).length < 45) {
             throw new Error("QR Version 7+ matrix self-test failed.");
@@ -1403,7 +1568,8 @@
     ];
 
     const isWordlistReady = () => Array.isArray(WORDLIST) && WORDLIST.length === 2048;
-    const isValidBip39Word = (word) => Boolean(WORDLIST_INDEX && WORDLIST_INDEX.has(String(word ?? "").trim().toLowerCase()));
+    const isValidBip39Word = (word) => Boolean(WORDLIST_INDEX && WORDLIST_INDEX.has(normLower(word)));
+    const cleanAlphaPrefix = (rawPrefix) => String(rawPrefix ?? "").toLowerCase().replace(/[^a-z]/g, "");
 
     async function ensureWordlistReady() {
         if (isWordlistReady()) return WORDLIST;
@@ -1432,7 +1598,7 @@
 
     function matchBip39WordsByPrefix(rawPrefix, maxResults = 10) {
         if (!isWordlistReady()) return [];
-        const clean = String(rawPrefix ?? "").toLowerCase().replace(/[^a-z]/g, "");
+        const clean = cleanAlphaPrefix(rawPrefix);
         if (!clean) return [];
         const out = [];
         for (let i = 0; i < WORDLIST.length; i++) {
@@ -1446,7 +1612,7 @@
 
     function getValidNextBip39Letters(rawPrefix) {
         if (!isWordlistReady()) return "abcdefghijklmnopqrstuvwxyz".split("");
-        const clean = String(rawPrefix ?? "").toLowerCase().replace(/[^a-z]/g, "");
+        const clean = cleanAlphaPrefix(rawPrefix);
         if (!clean) return "abcdefghijklmnopqrstuvwxyz".split("");
         const nextSet = new Set();
         const pLen = clean.length;
@@ -1614,11 +1780,22 @@
     let sessionVaultCt = null;
     let sessionExpiresAt = 0;
     let sessionTimer = null;
-    let tabHiddenAt = 0;
+    let tabHiddenAt = document.hidden ? Date.now() : 0;
     let autoLockCallback = null;
     let ramFailures = 0;
     let ramLockoutUntil = 0;
     let isVaultBusy = false;
+
+    async function withVaultLock(busyMsg, asyncFn) {
+        assertCipherApiReady();
+        if (isVaultBusy) throw new Error(busyMsg);
+        isVaultBusy = true;
+        try {
+            return await asyncFn();
+        } finally {
+            isVaultBusy = false;
+        }
+    }
 
     function isValidVaultEnvelope(v) {
         return Boolean(
@@ -1632,20 +1809,18 @@
         );
     }
 
-    function hasStoredVault() {
+    function readStoredVaultEnvelope() {
         try {
             const raw = localStorage.getItem(POCKET_VAULT_STORAGE_KEY);
-            if (!raw) return false;
-            if (!isValidVaultEnvelope(JSON.parse(raw))) {
-                localStorage.removeItem(POCKET_VAULT_STORAGE_KEY);
-                return false;
-            }
-            return true;
-        } catch (e) {
-            try { localStorage.removeItem(POCKET_VAULT_STORAGE_KEY); } catch (err) {}
-            return false;
-        }
+            if (!raw) return null;
+            const parsed = JSON.parse(raw);
+            if (isValidVaultEnvelope(parsed)) return parsed;
+        } catch (e) {}
+        try { localStorage.removeItem(POCKET_VAULT_STORAGE_KEY); } catch (err) {}
+        return null;
     }
+
+    const hasStoredVault = () => readStoredVaultEnvelope() !== null;
 
     function getGuardState() {
         let sf = 0;
@@ -1703,9 +1878,22 @@
         return true;
     }
 
+    function isSessionReadyForBackgroundHandoff(marginMs = 15000) {
+        if (!isSessionUnlocked()) return false;
+        const now = Date.now();
+        const safeMargin = Math.max(0, Number(marginMs) || 0);
+        if ((now + safeMargin) > sessionExpiresAt) return false;
+        if (document.hidden && tabHiddenAt > 0 && (now - tabHiddenAt + safeMargin) > BACKGROUND_LOCK_MS) {
+            return false;
+        }
+        return true;
+    }
+
     function refreshSessionTimeout(onAutoLock) {
         if (typeof onAutoLock === "function") autoLockCallback = onAutoLock;
-        sessionExpiresAt = Date.now() + SESSION_IDLE_MS;
+        const now = Date.now();
+        sessionExpiresAt = now + SESSION_IDLE_MS;
+        if (document.hidden) tabHiddenAt = now;
         if (sessionTimer) clearTimeout(sessionTimer);
         sessionTimer = setTimeout(triggerSessionAutoLock, SESSION_IDLE_MS);
     }
@@ -1733,166 +1921,158 @@
     }
 
     async function importAndEncryptTaprootWallet(wordsOrPhrase, password, persistToStorage = true) {
-        assertCipherApiReady();
-        if (isVaultBusy) throw new Error("Pocket locking is already in progress — please wait.");
-        const normPwd = String(password ?? "").normalize("NFC");
-        const pwdCheck = evaluatePasswordStrength(normPwd);
-        if (!pwdCheck.valid) throw new Error(`${pwdCheck.label}: ${pwdCheck.hint}`);
+        return await withVaultLock("Pocket locking is already in progress — please wait.", async () => {
+            const normPwd = String(password ?? "").normalize("NFC");
+            const pwdCheck = evaluatePasswordStrength(normPwd);
+            if (!pwdCheck.valid) throw new Error(`${pwdCheck.label}: ${pwdCheck.hint}`);
 
-        const words = sanitizeSeedWords(wordsOrPhrase);
-        if (words.length !== 12 && words.length !== 24) {
-            throw new Error(`Select 12 or 24 seed words (${words.length} selected).`);
-        }
-        if (!(await validateMnemonic(words))) {
-            throw new Error("Those seed words have a typo or wrong word order — check your paper backup carefully.");
-        }
-
-        isVaultBusy = true;
-        let plainBytes = null;
-        let pwdBytes = null;
-        try {
-            plainBytes = utf8Bytes(words.join(" "));
-            words.fill("");
-            const { account } = await deriveTweakedTaprootKeyMaterial(plainBytes, false);
-
-            const salt = cipherApi.getRandomValues(new Uint8Array(32));
-            const iv = cipherApi.getRandomValues(new Uint8Array(12));
-            pwdBytes = utf8Bytes(normPwd);
-            const aesKey = await deriveVaultAesKey(pwdBytes, salt, PBKDF2_ROUNDS, ["encrypt", "decrypt"]);
-            const ctBytes = new Uint8Array(
-                await cipherApi.subtle.encrypt(
-                    { name: "AES-GCM", iv, additionalData: utf8Bytes(POCKET_VAULT_AAD) },
-                    aesKey,
-                    plainBytes
-                )
-            );
-
-            sessionAesKey = aesKey;
-            sessionVaultIv = new Uint8Array(iv);
-            sessionVaultCt = new Uint8Array(ctBytes);
-            sessionExpiresAt = Date.now() + SESSION_IDLE_MS;
-            setGuardState(0, 0);
-
-            let persisted = false;
-            if (persistToStorage) {
-                const vaultObj = {
-                    v: 1,
-                    kdf: "PBKDF2-SHA256",
-                    iterations: PBKDF2_ROUNDS,
-                    cipher: "AES-256-GCM",
-                    salt: bytesToHex(salt),
-                    iv: bytesToHex(iv),
-                    ct: bytesToHex(ctBytes)
-                };
-                try {
-                    if (navigator.storage && navigator.storage.persist) {
-                        await navigator.storage.persist().catch(() => {});
-                    }
-                    const serialized = JSON.stringify(vaultObj);
-                    localStorage.setItem(POCKET_VAULT_STORAGE_KEY, serialized);
-                    persisted = localStorage.getItem(POCKET_VAULT_STORAGE_KEY) === serialized;
-                } catch (e) {
-                    persisted = false;
-                }
-            } else {
-                try { localStorage.removeItem(POCKET_VAULT_STORAGE_KEY); } catch (e) {}
+            const words = sanitizeSeedWords(wordsOrPhrase);
+            if (words.length !== 12 && words.length !== 24) {
+                throw new Error(`Select 12 or 24 seed words (${words.length} selected).`);
             }
-            return { account, persisted };
-        } finally {
-            isVaultBusy = false;
-            zeroize(plainBytes, pwdBytes);
-        }
+            if (!(await validateMnemonic(words))) {
+                throw new Error("Those seed words have a typo or wrong word order — check your paper backup carefully.");
+            }
+
+            let plainBytes = null;
+            let pwdBytes = null;
+            try {
+                plainBytes = utf8Bytes(words.join(" "));
+                words.fill("");
+                const { account } = await deriveTweakedTaprootKeyMaterial(plainBytes, false);
+
+                const salt = cipherApi.getRandomValues(new Uint8Array(32));
+                const iv = cipherApi.getRandomValues(new Uint8Array(12));
+                pwdBytes = utf8Bytes(normPwd);
+                const aesKey = await deriveVaultAesKey(pwdBytes, salt, PBKDF2_ROUNDS, ["encrypt", "decrypt"]);
+                const ctBytes = new Uint8Array(
+                    await cipherApi.subtle.encrypt(
+                        { name: "AES-GCM", iv, additionalData: utf8Bytes(POCKET_VAULT_AAD) },
+                        aesKey,
+                        plainBytes
+                    )
+                );
+
+                const nowMs = Date.now();
+                sessionAesKey = aesKey;
+                sessionVaultIv = new Uint8Array(iv);
+                sessionVaultCt = new Uint8Array(ctBytes);
+                sessionExpiresAt = nowMs + SESSION_IDLE_MS;
+                tabHiddenAt = document.hidden ? nowMs : 0;
+                setGuardState(0, 0);
+
+                let persisted = false;
+                if (persistToStorage) {
+                    const vaultObj = {
+                        v: 1,
+                        kdf: "PBKDF2-SHA256",
+                        iterations: PBKDF2_ROUNDS,
+                        cipher: "AES-256-GCM",
+                        salt: bytesToHex(salt),
+                        iv: bytesToHex(iv),
+                        ct: bytesToHex(ctBytes)
+                    };
+                    try {
+                        if (navigator.storage && navigator.storage.persist) {
+                            await navigator.storage.persist().catch(() => {});
+                        }
+                        const serialized = JSON.stringify(vaultObj);
+                        localStorage.setItem(POCKET_VAULT_STORAGE_KEY, serialized);
+                        persisted = localStorage.getItem(POCKET_VAULT_STORAGE_KEY) === serialized;
+                    } catch (e) {
+                        persisted = false;
+                    }
+                } else {
+                    try { localStorage.removeItem(POCKET_VAULT_STORAGE_KEY); } catch (e) {}
+                }
+                return { account, persisted };
+            } finally {
+                zeroize(plainBytes, pwdBytes);
+            }
+        });
     }
 
     async function unlockStoredTaprootWallet(password) {
-        assertCipherApiReady();
-        if (isVaultBusy) throw new Error("Unlock is already in progress — please wait.");
-        const normPwd = String(password ?? "").normalize("NFC");
-        if (!normPwd) throw new Error("Enter your Pocket password.");
-        if (normPwd.length > 128) throw new Error("Password cannot exceed 128 characters.");
+        return await withVaultLock("Unlock is already in progress — please wait.", async () => {
+            const normPwd = String(password ?? "").normalize("NFC");
+            if (!normPwd) throw new Error("Enter your Pocket password.");
+            if (normPwd.length > 128) throw new Error("Password cannot exceed 128 characters.");
 
-        let vaultObj = null;
-        try {
-            const raw = localStorage.getItem(POCKET_VAULT_STORAGE_KEY);
-            if (raw) vaultObj = JSON.parse(raw);
-        } catch (e) {
-            vaultObj = null;
-        }
-        if (!isValidVaultEnvelope(vaultObj)) {
-            wipeStoredVaultAndSession();
-            const corruptErr = new Error("Saved Pocket data was missing or damaged and has been reset — re-import your 12 paper backup words.");
-            corruptErr.vaultWiped = true;
-            throw corruptErr;
-        }
-
-        const guard = getGuardState();
-        const now = Date.now();
-        if (now < guard.lockoutUntil) {
-            throw new Error(`Security pause active — wait ${Math.ceil((guard.lockoutUntil - now) / 1000)}s before trying again.`);
-        }
-
-        isVaultBusy = true;
-        let salt = null;
-        let iv = null;
-        let ct = null;
-        let pwdBytes = null;
-        try {
-            salt = hexToBytes(vaultObj.salt);
-            iv = hexToBytes(vaultObj.iv);
-            ct = hexToBytes(vaultObj.ct);
-            pwdBytes = utf8Bytes(normPwd);
-
-            const aesKey = await deriveVaultAesKey(pwdBytes, salt, Number(vaultObj.iterations), ["decrypt"]);
-            const { account } = await decryptVaultAndDerive(aesKey, iv, ct, false);
-
-            setGuardState(0, 0);
-            sessionAesKey = aesKey;
-            sessionVaultIv = new Uint8Array(iv);
-            sessionVaultCt = new Uint8Array(ct);
-            sessionExpiresAt = Date.now() + SESSION_IDLE_MS;
-            return account;
-        } catch (err) {
-            const nextFailures = guard.failures + 1;
-            const rem = MAX_UNLOCK_FAILURES - nextFailures;
-            if (rem <= 0) {
+            const vaultObj = readStoredVaultEnvelope();
+            if (!vaultObj) {
                 wipeStoredVaultAndSession();
-                const wipeErr = new Error("🚨 5 wrong password tries reached! For your safety, the saved Pocket on this browser has been erased. Re-import using your 12 paper backup words.");
-                wipeErr.vaultWiped = true;
-                throw wipeErr;
+                const corruptErr = new Error("Saved Pocket data was missing or damaged and has been reset — re-import your 12 paper backup words.");
+                corruptErr.vaultWiped = true;
+                throw corruptErr;
             }
-            const penaltyMs = nextFailures >= 2 ? Math.min(60000, Math.pow(2, nextFailures - 1) * 2000) : 0;
-            setGuardState(nextFailures, Date.now() + penaltyMs);
-            throw new Error(`Wrong password (${rem} ${rem === 1 ? "try" : "tries"} left before browser Pocket auto-erases).`);
-        } finally {
-            isVaultBusy = false;
-            zeroize(salt, iv, ct, pwdBytes);
-        }
+
+            const guard = getGuardState();
+            const now = Date.now();
+            if (now < guard.lockoutUntil) {
+                throw new Error(`Security pause active — wait ${Math.ceil((guard.lockoutUntil - now) / 1000)}s before trying again.`);
+            }
+
+            let salt = null;
+            let iv = null;
+            let ct = null;
+            let pwdBytes = null;
+            try {
+                salt = hexToBytes(vaultObj.salt);
+                iv = hexToBytes(vaultObj.iv);
+                ct = hexToBytes(vaultObj.ct);
+                pwdBytes = utf8Bytes(normPwd);
+
+                const aesKey = await deriveVaultAesKey(pwdBytes, salt, Number(vaultObj.iterations), ["decrypt"]);
+                const { account } = await decryptVaultAndDerive(aesKey, iv, ct, false);
+
+                const nowMs = Date.now();
+                setGuardState(0, 0);
+                sessionAesKey = aesKey;
+                sessionVaultIv = new Uint8Array(iv);
+                sessionVaultCt = new Uint8Array(ct);
+                sessionExpiresAt = nowMs + SESSION_IDLE_MS;
+                tabHiddenAt = document.hidden ? nowMs : 0;
+                return account;
+            } catch (err) {
+                const nextFailures = guard.failures + 1;
+                const rem = MAX_UNLOCK_FAILURES - nextFailures;
+                if (rem <= 0) {
+                    wipeStoredVaultAndSession();
+                    const wipeErr = new Error("🚨 5 wrong password tries reached! For your safety, the saved Pocket on this browser has been erased. Re-import using your 12 paper backup words.");
+                    wipeErr.vaultWiped = true;
+                    throw wipeErr;
+                }
+                const penaltyMs = nextFailures >= 2 ? Math.min(60000, Math.pow(2, nextFailures - 1) * 2000) : 0;
+                setGuardState(nextFailures, Date.now() + penaltyMs);
+                throw new Error(`Wrong password (${rem} ${rem === 1 ? "try" : "tries"} left before browser Pocket auto-erases).`);
+            } finally {
+                zeroize(salt, iv, ct, pwdBytes);
+            }
+        });
     }
 
     async function signTaprootDigestsWithSession(digestsArray, expectedAddress = "") {
-        assertCipherApiReady();
-        if (isVaultBusy) throw new Error("Signing is already in progress — please wait.");
-        if (!isSessionUnlocked()) throw new Error("Pocket locked due to inactivity — unlock with your password.");
-        if (!Array.isArray(digestsArray) || digestsArray.length === 0) throw new Error("Nothing to sign.");
+        return await withVaultLock("Signing is already in progress — please wait.", async () => {
+            if (!isSessionUnlocked()) throw new Error("Pocket locked due to inactivity — unlock with your password.");
+            if (!Array.isArray(digestsArray) || digestsArray.length === 0) throw new Error("Nothing to sign.");
 
-        isVaultBusy = true;
-        let tweakedPriv32 = null;
-        try {
-            const derived = await decryptVaultAndDerive(sessionAesKey, sessionVaultIv, sessionVaultCt, true);
-            tweakedPriv32 = derived.tweakedPriv32;
+            let tweakedPriv32 = null;
+            try {
+                const derived = await decryptVaultAndDerive(sessionAesKey, sessionVaultIv, sessionVaultCt, true);
+                tweakedPriv32 = derived.tweakedPriv32;
 
-            const wantAddr = String(expectedAddress ?? "").trim().toLowerCase();
-            if (wantAddr && derived.account.address !== wantAddr) {
-                throw new Error("Unlocked Pocket key does not match the active wallet address — lock and unlock your Pocket.");
+                const wantAddr = normLower(expectedAddress);
+                if (wantAddr && derived.account.address !== wantAddr) {
+                    throw new Error("Unlocked Pocket key does not match the active wallet address — lock and unlock your Pocket.");
+                }
+
+                const sigs = [];
+                for (const d32 of digestsArray) sigs.push(await signSchnorrBip340(d32, tweakedPriv32));
+                return sigs;
+            } finally {
+                zeroize(tweakedPriv32);
             }
-
-            const sigs = [];
-            for (const d32 of digestsArray) sigs.push(await signSchnorrBip340(d32, tweakedPriv32));
-            return sigs;
-        } finally {
-            isVaultBusy = false;
-            zeroize(tweakedPriv32);
-        }
+        });
     }
 
     async function buildSignedStationAuth({ stationPubkeyHex, action, parts, serverTimeOffsetSec = 0, expectedAddress = "" }) {
@@ -1909,21 +2089,18 @@
     async function runKeysSelfTest() {
         assertCipherApiReady();
         await ensureNumsColdAddress();
+        await getEmptyPorSubtreeHashes();
         runQrSelfTest();
 
         if (
             formatNahInt(1n) !== "1 nah" || formatNahInt(2n) !== "2 nahs" ||
             formatSatsInt(1n) !== "1 sat" || formatSatsInt(2n) !== "2 sats" ||
-            readNahFieldBig({ amount_nah: 42000 }) !== 42000n ||
-            readNahFieldBig({ nah: 0, amount: 5000 }) !== 0n ||
-            readNahFieldBig({ rune_id: "840000:1", amount: 999 }) !== 0n ||
-            readNahFieldBig({ runes: { "946855:118": { amount: "100" } } }) !== 100n
+            normLower("  BC1PABC  ") !== "bc1pabc" ||
+            cleanHex64("AA".repeat(32)) !== "aa".repeat(32)
         ) {
-            throw new Error("Unit formatter & rune-field parser self-test failed.");
+            throw new Error("Unit & string formatter self-test failed.");
         }
         if (
-            !hasMinTimechainConfs(950000, 950002, 946855) ||
-            hasMinTimechainConfs(950001, 950002, 946855) ||
             !isRestrictedNonPublicHost("::ffff:7f00:1", false) ||
             !isRestrictedNonPublicHost("64:ff9b::a9fe:a9fe", false) ||
             !isRestrictedNonPublicHost("2002:0a00:0001::1", false) ||
@@ -1934,7 +2111,7 @@
             canSwitchToStationUrl("http://127.0.0.1:8090", "https://station.nahkahmotors.com") ||
             !canSwitchToStationUrl("https://station.nahkahmotors.com", "https://station.nahkahmotors.com")
         ) {
-            throw new Error("IPv6/SSRF & confirmation guard self-test failed.");
+            throw new Error("IPv6/SSRF & URL guard self-test failed.");
         }
 
         const vecBytes = utf8Bytes("abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about");
@@ -1948,7 +2125,7 @@
             const safeUri = encodeNahPaymentUri({
                 recipientAddress: account.address,
                 stationUrl: "https://station.nahkahmotors.com",
-                memo: "SN (v5.6)"
+                memo: "SN (v5.7)"
             });
             const loopUri = encodeNahPaymentUri({
                 recipientAddress: account.address,
@@ -1973,7 +2150,7 @@
             );
             if (
                 safeUri.includes("(") || safeUri.includes(")") ||
-                decProse.memo !== "SN (v5.6)" || decProse.station_url !== "https://station.nahkahmotors.com" ||
+                decProse.memo !== "SN (v5.7)" || decProse.station_url !== "https://station.nahkahmotors.com" ||
                 decColon.memo !== "Coffee & Tea" || decColon.station_url !== "https://station.nahkahmotors.com"
             ) {
                 throw new Error("Embedded Markdown & colon-encoded URI codec self-test failed.");
@@ -1988,10 +2165,18 @@
                 throw new Error("Multi-address ambiguity guard self-test failed.");
             }
 
-            const testDigest = await sha256(utf8Bytes("nah_pay_v56_selftest"));
+            const testDigest = await sha256(utf8Bytes("nah_pay_v57_selftest"));
             const sig64 = await signSchnorrBip340(testDigest, tweakedPriv32);
             if (!(await verifySchnorrHex(bytesToHex(sig64), testDigest, account.outputPubkeyHex))) {
                 throw new Error("BIP-340 Schnorr signature self-test failed.");
+            }
+
+            const r1 = recordAndCheckPorSeq(account.outputPubkeyHex, account.address, "", { por_seq: 1 }, 0, 0n, "aa".repeat(32));
+            const r2 = recordAndCheckPorSeq(account.outputPubkeyHex, account.address, "", { por_seq: 1 }, 0, 0n, "bb".repeat(32));
+            POR_SEQ_TRACKER.delete(`${account.address}#1`);
+            POR_SEQ_MONO_TRACKER.delete(`${account.outputPubkeyHex}|${account.address}|`);
+            if (!r1.ok || !r2.ok) {
+                throw new Error("Empty-tree PoR sequence tracker self-test failed.");
             }
             return account;
         } finally {
@@ -2003,33 +2188,28 @@
         BUILD_ID, assertBuildVersion, SESSION_IDLE_MS,
         MAX_NAH_SUPPLY, MAX_SATS_SUPPLY, MIN_RELAY_FEERATE_SAT_VB, MAX_FEERATE_SAT_VB,
         MAX_DEPOSIT_PACKETS_PER_TX, MAX_USER_SAT_INPUTS_PER_WITHDRAW, HTTP_CEREMONY_TIMEOUT_MS,
-        putBoundedLru, escapeHtml, utf8Bytes, truncateUtf8Str, isHexStr,
+        putBoundedLru, escapeHtml, normLower, utf8Bytes, truncateUtf8Str, isHexStr, cleanHex64,
         cmpBigAsc, cmpBigDesc, parseNonNegBigInt, nahBig, parseStrictNahAmount, computeOperatorFeeNah,
         toJsonSafeInt, formatNahInt, formatSatsInt, formatReceiptMatchCode,
         isValidP2trAddress, getForbiddenRecipientReason, explainInvalidRecipientAddress,
         normalizeStationUrl, normalizeOptionalStationUrl, coerceStationInputUrl,
         isLoopbackStationUrl, canSwitchToStationUrl, inspectStationUrlBinding,
         encodeNahPaymentUri, encodeNahWebQrUrl, unwrapNahPaymentInput, decodeNahPaymentUri, tryParseNahInput,
+        verifyPaymentReceipt, verifyPorRootDetailed, verifyPorLeafProofDetailed,
         buildQrSvgHtml, requestRawWithTimeout,
         ensureWordlistReady, isWordlistReady, isValidBip39Word, matchBip39WordsByPrefix, getValidNextBip39Letters,
-        sanitizeSeedWords, validateMnemonic, evaluatePasswordStrength, hasStoredVault, isSessionUnlocked, refreshSessionTimeout,
+        sanitizeSeedWords, validateMnemonic, evaluatePasswordStrength, hasStoredVault,
+        isSessionUnlocked, isSessionReadyForBackgroundHandoff, refreshSessionTimeout,
         lockSessionRamKey, wipeStoredVaultAndSession, importAndEncryptTaprootWallet, unlockStoredTaprootWallet,
         buildSignedStationAuth
     });
 
     // Ephemeral Layer-1 internal handoff consumed and deleted immediately by nah-pay-core.js
     window.__NahPayL1 = Object.freeze({
-        BUILD_ID, PROTOCOL_TAG_V, NAH_RUNE_BLOCK, NAH_RUNE_TX,
-        INTERNAL_CARRIER_SATS, EXTERNAL_CARRIER_SATS, MIN_BTC_CHANGE_SATS,
-        MIN_USER_SAT_UTXO, MAX_SAFE_MINER_FEE_SATS, MAX_DEPOSIT_MINER_FEE_SATS,
-        MAX_EXPLORER_TIP_DELTA_BLOCKS,
-        POR_LEAF_HASH_TAG, POR_NODE_HASH_TAG, POR_ROOT_DOMAIN_TAG,
-        VAULT_BIND_DOMAIN_TAG, PAYMENT_RECEIPT_DOMAIN_TAG,
-        readTimedCache, writeTimedCache, isEvenHexStr, cleanHex64,
-        bytesToHex, hexToBytes, concatBytes, bytesToBigInt, uint64BigEndianBytes,
-        readNahFieldBig, hasMinTimechainConfs, parseOutpointFields,
-        sha256, sha256d, taggedHash, taggedProtocolDigest, verifySchnorrHex,
-        decodeP2trAddress, addressToP2trSpk, spkToP2trAddress,
+        BUILD_ID, MAX_SAFE_MINER_FEE_SATS,
+        isEvenHexStr, bytesToHex, hexToBytes, concatBytes,
+        sha256, taggedHash,
+        addressToP2trSpk, spkToP2trAddress,
         ensureNumsColdAddress, getNumsColdAddress,
         fetchJsonWithTimeout, fetchTextWithTimeout,
         signTaprootDigestsWithSession, runKeysSelfTest
