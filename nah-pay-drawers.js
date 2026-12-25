@@ -1,9 +1,9 @@
-// nah-pay-drawers.js (v6.2) — Layer 3A: Drawer Shell, GET Quote Runner & Signed Ceremonies (Send, Top-Up & Withdraw)
+// nah-pay-drawers.js (v6.3) — Layer 3A: Drawer Shell, GET Quote Runner & Signed Ceremonies (Send, Top-Up & Withdraw)
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "6.2";
+    const BUILD_ID = "6.3";
     const K = window.NahPayKeys;
     const P = window.NahPayPocket;
     if (!K || typeof K.runSelfTest !== "function" || typeof K.assertBuildVersion !== "function" || !P) {
@@ -470,10 +470,10 @@
         balSweepCandBig = 0n,
         floorKeepCandBig = 0n,
         floorSweepCandBig = 0n,
-        balKeepLabel = "MAX KEEP-OPEN",
-        balSweepLabel = "FULL SWEEP",
-        floorKeepLabel = "KEEP POCKET OPEN",
-        floorSweepLabel = "FULL SWEEP"
+        balKeepLabel = "KEEP OPEN",
+        balSweepLabel = "EMPTY TO 0",
+        floorKeepLabel = "KEEP OPEN",
+        floorSweepLabel = "EMPTY TO 0"
     }) {
         if (debitCheck.balWarnHtml) {
             const overBig = (balSweepCandBig >= minSweepBig && balSweepCandBig < amtBig) ? balSweepCandBig : 0n;
@@ -928,7 +928,7 @@
             const bounds = P.getPocketZapFloorBounds(P.getPocketStationInfo());
             if (curBal > 0n && curBal < bounds.minKeepOpenZapBig) {
                 const needMore = bounds.minKeepOpenZapBig - curBal;
-                return `💡 <strong>Keep-Open Zap Floor (${K.formatNahInt(bounds.minKeepOpenZapBig)}):</strong> Your Pocket holds <strong>${K.formatNahInt(curBal)}</strong> — receive or top up <strong>+${K.formatNahInt(needMore)}</strong> more to send zaps while keeping your Pocket open (or tap <strong>MAX</strong> to sweep your entire Pocket to 0 nahs).`;
+                return `💡 <strong>Keep-Open Zap Floor (${K.formatNahInt(bounds.minKeepOpenZapBig)}):</strong> Your Pocket holds <strong>${K.formatNahInt(curBal)}</strong> — receive or top up <strong>+${K.formatNahInt(needMore)}</strong> more to send zaps while keeping your Pocket open (or tap <strong>MAX</strong> to empty your Pocket to 0).`;
             }
             return "";
         };
@@ -1195,15 +1195,15 @@
                             balSweepCandBig: maxSpendableBig,
                             floorKeepCandBig: maxPartialBig,
                             floorSweepCandBig: fullSweepBig > 0n ? fullSweepBig : (maxPartialBig === 0n ? maxSpendableBig : 0n),
-                            balSweepLabel: (hasKeep) => (hasKeep ? "FULL SWEEP" : "MAX SPENDABLE")
+                            balSweepLabel: (hasKeep) => ((hasKeep || (fullSweepBig > 0n && maxSpendableBig === fullSweepBig)) ? "EMPTY TO 0" : "MAX SPENDABLE")
                         });
                     } else if (curBal > 0n && (curBal - totBig) === 0n) {
                         const keepChip = (maxPartialBig >= liveMinTap && maxPartialBig !== qAmtBig)
-                            ? renderSetAmountChipsRowHtml([{ amtBig: maxPartialBig, suffixLabel: "KEEP POCKET OPEN", forceMini: true }])
+                            ? renderSetAmountChipsRowHtml([{ amtBig: maxPartialBig, suffixLabel: "KEEP OPEN", forceMini: true }])
                             : "";
-                        warnLine = `<div class="mt-2"><span class="txt-gold">🧹 <strong>Full Pocket Sweep:</strong> Empties your Pocket to <strong>0 nahs</strong>.</span>${keepChip}</div>`;
+                        warnLine = `<div class="mt-2"><span class="txt-gold">🧹 <strong>Empty to 0:</strong> Empties your Pocket to <strong>0 nahs</strong>.</span>${keepChip}</div>`;
                     } else if (qAmtBig === maxPartialBig && maxSpendableBig > maxPartialBig) {
-                        warnLine = `<div class="txt-blue mt-2">✓ Keeps <strong>${K.formatNahInt(boundsNow.baseFloorBig)}</strong> open minimum in your Pocket.${renderSetAmountChipsRowHtml([{ amtBig: maxSpendableBig, suffixLabel: "FULL SWEEP TO 0", forceMini: true }])}</div>`;
+                        warnLine = `<div class="txt-blue mt-2">✓ Keeps <strong>${K.formatNahInt(boundsNow.baseFloorBig)}</strong> open minimum in your Pocket.${renderSetAmountChipsRowHtml([{ amtBig: maxSpendableBig, suffixLabel: "EMPTY TO 0", forceMini: true }])}</div>`;
                     } else if (
                         !q.direct_to_cold_register &&
                         qAmtBig === openFl &&
@@ -1282,7 +1282,7 @@
                     const curTypedBig = K.parseStrictNahAmount(amtInp.value);
                     const targetMax = (maxPartial >= liveMinTap && curTypedBig !== maxPartial) ? maxPartial : maxSpendable;
                     if (uriPrefilledAmt && curTypedBig && curTypedBig !== targetMax) {
-                        const targetDesc = targetMax === maxPartial ? "your maximum keep-open zap budget" : "your full Pocket balance";
+                        const targetDesc = targetMax === maxPartial ? "your maximum keep-open zap budget" : "emptying your Pocket to 0";
                         if (!confirm(`Replace the payment link's requested price (${K.formatNahInt(curTypedBig)}) with ${targetDesc} (${K.formatNahInt(targetMax)})?`)) {
                             return;
                         }
@@ -1585,7 +1585,7 @@
                         ? `
                             <div class="mb-1 break-all">• Target Station: <strong class="txt-gold">${esc(P.formatShopChipLabel(liveStUrl))}</strong></div>
                             <div class="mb-2 break-all">
-                                • Station Hot Vault: <strong>${P.formatAddressHighlight(liveVaultAddr)}</strong>
+                                • Hot Vault: <strong>${P.formatAddressHighlight(liveVaultAddr)}</strong>
                                 <button type="button" class="zap-mini-btn" data-copy-text="${esc(liveVaultAddr)}">📋 COPY</button>
                                 ${P.timechainAddrLinkHtml(liveVaultAddr, "nahkahmotors.com ↗", "txt-gold fw-700")}
                             </div>
@@ -2040,7 +2040,7 @@
         return true;
     }
 
-    // --- 4. CEREMONY 3: WITHDRAW TO BITCOIN TIMECHAIN (sats / nahs + MEMO + FULL-SWEEP COLD SUPPORT) ---
+    // --- 4. CEREMONY 3: WITHDRAW TO BITCOIN TIMECHAIN (sats / nahs + MEMO + EMPTY-TO-0 SUPPORT) ---
     function resolveSponsoredWithdrawFeeBig(sq, amtBig) {
         const maxWdBig = K.nahBig(sq && sq.max_withdraw_nah);
         const maxWdFeeBig = K.nahBig(sq && sq.max_withdraw_fee_nah);
@@ -2108,7 +2108,7 @@
             const liveBal = P.getPocketBalanceBig();
             const liveMin = P.getPolicyBound(P.getPocketStationInfo(), "min_l1_withdraw_nah", 1n);
             const hint = (selectedRail === "POCKET_WITHDRAW" && liveBal > 0n && liveBal < liveMin && lockedInvoiceAmtBig === 0n)
-                ? `FULL BALANCE SWEEP (${K.formatNahInt(liveBal)})`
+                ? `EMPTY TO 0 (${K.formatNahInt(liveBal)})`
                 : `MIN ${K.formatNahInt(liveMin)}`;
             return `AMOUNT IN WHOLE-NUMBER nahs (${hint})`;
         };
@@ -2354,8 +2354,8 @@
                 const isExactRemoteBill = Boolean(lockedInvoiceAmtBig > 0n && amtBig === lockedInvoiceAmtBig);
                 if (!isExactRemoteBill && selectedRail === "POCKET_WITHDRAW" && hasSnap && curBal > 0n && curBal < liveMinWd) {
                     return warnSpan(
-                        `⚠️ Minimum partial payout is <strong>${K.formatNahInt(liveMinWd)}</strong> — sweep your full <strong>${K.formatNahInt(curBal)}</strong> Pocket balance instead:`,
-                        renderSetAmountChipHtml(curBal, "FULL BALANCE SWEEP")
+                        `⚠️ Minimum partial payout is <strong>${K.formatNahInt(liveMinWd)}</strong> — empty your <strong>${K.formatNahInt(curBal)}</strong> Pocket to 0 instead:`,
+                        renderSetAmountChipHtml(curBal, "EMPTY TO 0")
                     );
                 }
                 const minPayoutChip = (!isExactRemoteBill && (!hasSnap || curBal >= liveMinWd))
@@ -2368,7 +2368,7 @@
             }
             if (selectedRail === "SPONSORED_WITHDRAW") {
                 if (hasSnap && curBal > 0n && curBal < liveMinWd) {
-                    return warnSpan(`⚠️ Minimum nahs-paid withdrawal is <strong>${K.formatNahInt(liveMinWd)}</strong> — tap <strong>⛓️ PAY FEE IN sats</strong> above to sweep your full <strong>${K.formatNahInt(curBal)}</strong> balance to your own bc1p address.`);
+                    return warnSpan(`⚠️ Minimum nahs-paid withdrawal is <strong>${K.formatNahInt(liveMinWd)}</strong> — tap <strong>⛓️ PAY FEE IN sats</strong> above to empty your <strong>${K.formatNahInt(curBal)}</strong> Pocket to 0.`);
                 }
                 return warnSpan(
                     `⚠️ Minimum nahs-paid withdrawal on this Station is <strong>${K.formatNahInt(liveMinWd)}</strong>.`,
@@ -2380,8 +2380,8 @@
             }
             if (curBal < liveMinWd) {
                 return warnSpan(
-                    `⚠️ Minimum partial withdrawal is <strong>${K.formatNahInt(liveMinWd)}</strong> — sweep your full <strong>${K.formatNahInt(curBal)}</strong> balance to your own bc1p address instead:`,
-                    renderSetAmountChipHtml(curBal, "FULL BALANCE SWEEP")
+                    `⚠️ Minimum partial withdrawal is <strong>${K.formatNahInt(liveMinWd)}</strong> — empty your <strong>${K.formatNahInt(curBal)}</strong> Pocket to 0 instead:`,
+                    renderSetAmountChipHtml(curBal, "EMPTY TO 0")
                 );
             }
             return warnSpan(
@@ -2490,7 +2490,7 @@
                         const approxKeepOpen = curBal > (debitCheck.minFloorBig + feeNah) ? (curBal - debitCheck.minFloorBig - feeNah) : 0n;
                         const maxWdBig = K.nahBig(sq.max_withdraw_nah);
                         const maxWdFeeBig = K.nahBig(sq.max_withdraw_fee_nah);
-                        const sponsSweepLbl = (maxWdBig > 0n && (maxWdBig + maxWdFeeBig) === curBal) ? "FULL SWEEP" : "MAX WITHDRAWABLE";
+                        const sponsSweepLbl = (maxWdBig > 0n && (maxWdBig + maxWdFeeBig) === curBal) ? "EMPTY TO 0" : "MAX WITHDRAWABLE";
 
                         activeQuote = {
                             ...q,
@@ -2554,7 +2554,7 @@
 
                         qBox.innerHTML = renderQuoteRowsHtml([
                             { label: "Bitcoin Timechain Payout to Recipient", valueHtml: `${esc(K.formatNahInt(amtBig))} (0 nahs fee)`, valueClass: "txt-blue" },
-                            { label: "Network + Exit Fee (paid in sats)", valueHtml: `${esc(K.formatSatsInt(totSats))} (1-coin est.)` }
+                            { label: "Network + Exit Fee (paid in sats)", valueHtml: `${esc(K.formatSatsInt(totSats))} (estimated)` }
                         ], `<div class="fs-xs txt-muted mt-2">🛡️ Your browser checks the Station's Bitcoin timechain Vault coins and confirms your exact nahs payout before signing.</div>${highFeeNote}${warnHtml}`);
                         bindSetAmountChips(qBox, amtInp, () => { lockedInvoiceAmtBig = 0n; refreshWdQuote(true); });
                         syncWdExecDisabled();
@@ -2640,7 +2640,7 @@
                             execBtn.disabled = true;
                             const minFeeBig = K.nahBig(sq.sponsored_fee_nah);
                             const reqTxt = minFeeBig > 0n ? `${K.formatNahInt(liveMinWd)} + ${K.formatNahInt(minFeeBig)} fee` : K.formatNahInt(liveMinWd);
-                            setQuoteErrorHtml(qBox, `⚠️ Balance (${K.formatNahInt(curBal)}) is below the nahs-paid withdrawal minimum (${reqTxt}) — tap <strong>⛓️ PAY FEE IN sats</strong> above to withdraw your full balance.`);
+                            setQuoteErrorHtml(qBox, `⚠️ Balance (${K.formatNahInt(curBal)}) is below the nahs-paid withdrawal minimum (${reqTxt}) — tap <strong>⛓️ PAY FEE IN sats</strong> above to empty your Pocket to 0.`);
                         }
                     } catch (err) {
                         if (activeDrawerMode !== "withdraw") return;
@@ -2729,6 +2729,9 @@
             const isSpons = !reuseSigned && selectedRail === "SPONSORED_WITHDRAW";
             const cleanR = reuseSigned ? reuseSigned.cleanR : activeQuote.recipientAddr;
             const amtBig = reuseSigned ? reuseSigned.amtBig : activeQuote.quotedAmtBig;
+            const sMaxFeeBig = isSpons
+                ? (activeQuote.resolvedSponsoredFeeBig ?? resolveSponsoredWithdrawFeeBig(activeQuote.sponsored_withdraw, amtBig))
+                : 0n;
             const quotedTotalSats = reuseSigned ? 0 : Number(activeQuote.quotedTotalSats || 0);
             const peerStationToSave = reuseSigned
                 ? (reuseSigned.peerStation || "")
@@ -2781,16 +2784,15 @@
                     }
 
                     if (isSpons) {
-                        const maxFeeBig = activeQuote.resolvedSponsoredFeeBig ?? resolveSponsoredWithdrawFeeBig(activeQuote.sponsored_withdraw, amtBig);
                         const finalResp = await P.postSignedPocketAction({
                             path: "/station/v1/pocket/withdraw/sponsored",
                             action: "withdraw_spons",
-                            parts: [myAddr, cleanR, amtBig.toString(), maxFeeBig.toString(), String(ctx.nonce)],
+                            parts: [myAddr, cleanR, amtBig.toString(), sMaxFeeBig.toString(), String(ctx.nonce)],
                             payload: {
                                 user_address: myAddr,
                                 recipient_address: cleanR,
                                 amount_nah: K.toJsonSafeInt(amtBig),
-                                max_sponsored_fee_nah: K.toJsonSafeInt(maxFeeBig),
+                                max_sponsored_fee_nah: K.toJsonSafeInt(sMaxFeeBig),
                                 auth_nonce: ctx.nonce
                             },
                             stationUrl: liveStation,
@@ -2807,7 +2809,7 @@
                             recipientAddr: cleanR,
                             amountBig: amtBig,
                             minFeeBig: 1n,
-                            maxFeeBig
+                            maxFeeBig: sMaxFeeBig
                         });
                         return finalizeWithdrawSuccess(outTxid, rcptOk);
                     }
@@ -2819,9 +2821,9 @@
                             const skippedTxt = K.formatSatsInt(coins.cloud_unverified_fee_sats || 0n);
                             const altHint = sponsAvailNow
                                 ? "switch to ⚡ PAY FEE IN nahs above"
-                                : "send a small self-transfer in Cool Wallet at nahkahmotors.com so your plain sats change lands on output #1";
+                                : "send a small self-transfer in Cool Wallet at nahkahmotors.com first";
                             throw new Error(
-                                `This Station could not verify your fee coin on output #0 (${skippedTxt} skipped) — ${altHint}.`
+                                `This cloud-hosted Station needs a plain sats fee coin from a recent change output (${skippedTxt} skipped for nah-burn safety) — ${altHint}.`
                             );
                         }
                         if (coins.fee_coins_sync_uncertain) {
@@ -2859,7 +2861,7 @@
                             `Fee Confirmation:\n\n` +
                             `Using ${coinCnt} fee coin${coinCnt > 1 ? "s" : ""} sets network fee to ${K.formatSatsInt(exactMinerSats)}${dustFoldNote} ` +
                             `+ ${K.formatSatsInt(quotedStationFeeSats)} exit fee = ${K.formatSatsInt(actualTotalSats)} total ` +
-                            `(quoted 1-coin estimate was ${K.formatSatsInt(quotedTotalSats)}).\n\n` +
+                            `(initial estimate was ${K.formatSatsInt(quotedTotalSats)}).\n\n` +
                             `Continue with ${K.formatSatsInt(actualTotalSats)} fee?`
                         );
                         if (!okFee) {
@@ -2929,46 +2931,63 @@
                     const afterSnap = P.getWalletStateSnap();
                     const pendWds = (afterSnap && afterSnap.pending_withdrawals) || [];
                     const recentTxs = (afterSnap && afterSnap.recent_transfers) || [];
-                    let hitTxid = "";
-                    let hitVerified = false;
+                    let hitPend = null;
+                    let targetWid = "";
+                    let candTxid = "";
+                    let expectedRcpt = null;
 
                     if (preparedWdId) {
-                        const hitPend = pendWds.find((w) => w && w.withdrawal_id === preparedWdId && w.status !== "PREPARED" && w.status !== "EVICTED_REVERTED");
-                        if (hitPend && K.cleanHex64(hitPend.txid)) {
-                            hitTxid = preparedTxid || K.cleanHex64(hitPend.txid);
-                            hitVerified = true;
-                        } else if (preparedTxid && recentTxs.some((t) => t && K.normLower(t.transfer_id) === preparedWdId)) {
-                            hitTxid = preparedTxid;
-                            hitVerified = true;
-                        }
+                        targetWid = preparedWdId;
+                        hitPend = pendWds.find((w) =>
+                            w && K.normLower(w.withdrawal_id) === preparedWdId &&
+                            w.status !== "PREPARED" && w.status !== "EVICTED_REVERTED" &&
+                            K.normLower(w.recipient_address || myAddr) === cleanR &&
+                            K.nahBig(w.amount_nah) === amtBig
+                        ) || null;
+                        candTxid = (hitPend && (preparedTxid || K.cleanHex64(hitPend.txid))) || preparedTxid;
+                        expectedRcpt = {
+                            rail: "POCKET_WITHDRAW",
+                            senderAddr: myAddr,
+                            recipientAddr: cleanR,
+                            amountBig: amtBig,
+                            minFeeBig: 0n,
+                            maxFeeBig: 0n
+                        };
                     } else if (isSpons && prevWdIds) {
-                        const hitSpons = pendWds.find((w) =>
+                        hitPend = pendWds.find((w) =>
                             w && !prevWdIds.has(w.withdrawal_id) && Boolean(w.is_sponsored) &&
                             w.status !== "EVICTED_REVERTED" &&
                             K.normLower(w.recipient_address) === cleanR &&
                             K.nahBig(w.amount_nah) === amtBig &&
                             K.cleanHex64(w.txid)
-                        );
-                        if (hitSpons) {
-                            hitTxid = K.cleanHex64(hitSpons.txid);
-                            const hitRcpt = recentTxs.find((t) => t && K.normLower(t.transfer_id) === K.normLower(hitSpons.withdrawal_id));
-                            const gateNow = P.getPocketStationGate();
-                            hitVerified = hitRcpt
-                                ? await verifyExpectedReceipt(hitRcpt, liveInfo.station_pubkey_hex, {
-                                    rail: "SPONSORED_WITHDRAW",
-                                    senderAddr: myAddr,
-                                    recipientAddr: cleanR,
-                                    amountBig: amtBig,
-                                    minFeeBig: 1n
-                                })
-                                : Boolean(gateNow.urlOk && !gateNow.severeAlert);
+                        ) || null;
+                        if (hitPend) {
+                            targetWid = K.normLower(hitPend.withdrawal_id);
+                            candTxid = K.cleanHex64(hitPend.txid);
+                            expectedRcpt = {
+                                rail: "SPONSORED_WITHDRAW",
+                                senderAddr: myAddr,
+                                recipientAddr: cleanR,
+                                amountBig: amtBig,
+                                minFeeBig: 1n,
+                                maxFeeBig: sMaxFeeBig
+                            };
                         }
                     }
 
-                    if (hitTxid) {
-                        if (selectedFeeOps.length > 0) K.markSessionOutpointsSpent(selectedFeeOps);
-                        retryableSignedWd = null;
-                        return finalizeWithdrawSuccess(hitTxid, hitVerified);
+                    const hitRcpt = targetWid
+                        ? (recentTxs.find((t) => t && K.normLower(t.transfer_id) === targetWid) || null)
+                        : null;
+                    if ((hitPend || hitRcpt) && candTxid && expectedRcpt) {
+                        const gateNow = P.getPocketStationGate();
+                        const hitVerified = hitRcpt
+                            ? await verifyExpectedReceipt(hitRcpt, liveInfo.station_pubkey_hex, expectedRcpt)
+                            : Boolean(hitPend && gateNow.urlOk && !gateNow.severeAlert);
+                        if (hitPend || hitVerified) {
+                            if (selectedFeeOps.length > 0) K.markSessionOutpointsSpent(selectedFeeOps);
+                            retryableSignedWd = null;
+                            return finalizeWithdrawSuccess(candTxid, hitVerified);
+                        }
                     }
                     if (retryableSignedWd && ((err && err.isClientReject) || !isPreparedLockStillWaiting(preparedWdId, retryableSignedWd))) {
                         retryableSignedWd = null;
