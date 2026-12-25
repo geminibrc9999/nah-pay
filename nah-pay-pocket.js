@@ -1,9 +1,9 @@
-// nah-pay-pocket.js (v6.2) — Layer 2: Station Transport, Unified PoR Gate, Keyless-Pad Seed Import, Dashboard & Zap Hub
+// nah-pay-pocket.js (v6.3) — Layer 2: Station Transport, Unified PoR Gate, Keyless-Pad Seed Import, Dashboard & Zap Hub
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "6.2";
+    const BUILD_ID = "6.3";
     const K = window.NahPayKeys;
     if (!K || typeof K.runSelfTest !== "function" || typeof K.assertBuildVersion !== "function") {
         throw new Error("Wallet modules (nah-pay-keys.js & nah-pay-core.js) must load before nah-pay-pocket.js.");
@@ -229,6 +229,10 @@
 
     const canPersistPrivatePrefs = () => !(unlockedAccount && isStatelessSession);
 
+    function writePrivateJsonPref(key, list, maxItems) {
+        if (canPersistPrivatePrefs()) writeStorageStr(key, JSON.stringify(list.slice(0, maxItems)));
+    }
+
     function maybePersistVerifiedStation(storageKey, normUrl, urlBind, health) {
         const verifiedOk = Boolean(
             normUrl && (!urlBind || urlBind.ok) && health && health.proofsOk && !health.confirmedDeficit
@@ -380,11 +384,12 @@
             : `<a href="${esc(proofUrl)}" target="_blank" rel="noopener noreferrer" class="receipt-proof-link" title="Open signed Station receipt">Receipt ↗</a>`;
     }
 
-    function renderReceiptCodeAndProofHtml(tx, stationUrl, sigOk, inspectableCodes = false) {
+    function renderReceiptCodeAndProofHtml(tx, stationUrl, sigOk) {
         const tid = K.normLower(tx && tx.transfer_id);
         const matchCode = K.formatReceiptMatchCode(tid);
-        const codeTagHtml = (inspectableCodes && K.isHexStr(tid, 32))
-            ? `<button type="button" class="receipt-code-tag" data-inspect-query="${esc(tid)}" title="Inspect Receipt ${esc(tid)}">${esc(matchCode)}</button>`
+        const stAttr = stationUrl ? ` data-inspect-station="${esc(stationUrl)}"` : "";
+        const codeTagHtml = K.isHexStr(tid, 32)
+            ? `<button type="button" class="receipt-code-tag" data-inspect-query="${esc(tid)}"${stAttr} title="Inspect Receipt ${esc(tid)}">${esc(matchCode)}</button>`
             : `<span class="receipt-code-tag">${esc(matchCode)}</span>`;
         const sigHtml = sigOk
             ? `<span class="txt-blue fs-xs fw-700"> ✓</span>`
@@ -510,7 +515,6 @@
         stationUrl,
         emptyHtml,
         includeSeconds = false,
-        inspectableCodes = false,
         isStaleFn,
         describeTxFn
     }) {
@@ -544,7 +548,7 @@
             rows.push(`
                 <div class="receipt-row flex-between">
                     <div class="flex-1">
-                        <strong class="mono ${esc(amtCls)}">${esc(meta.sign || "+")}${K.formatNahInt(tx.amount_nah)}</strong>${renderReceiptCodeAndProofHtml(tx, stationUrl, sigOk, inspectableCodes)}${meta.badgeHtml || ""}
+                        <strong class="mono ${esc(amtCls)}">${esc(meta.sign || "+")}${K.formatNahInt(tx.amount_nah)}</strong>${renderReceiptCodeAndProofHtml(tx, stationUrl, sigOk)}${meta.badgeHtml || ""}
                         <div class="fs-xs">${meta.subHtml || ""}</div>
                     </div>
                     <span class="fs-xs txt-muted nowrap">${esc(formatLocalTime(tx.created_at, includeSeconds))}</span>
@@ -576,7 +580,6 @@
                     stationUrl,
                     emptyHtml,
                     includeSeconds,
-                    inspectableCodes,
                     isStaleFn,
                     describeTxFn
                 }).catch(() => {});
@@ -638,10 +641,7 @@
         savedShops = out;
     }
 
-    function saveShopsToStorage() {
-        if (!canPersistPrivatePrefs()) return;
-        writeStorageStr(SAVED_SHOPS_KEY, JSON.stringify(savedShops.slice(0, 8)));
-    }
+    const saveShopsToStorage = () => writePrivateJsonPref(SAVED_SHOPS_KEY, savedShops, 8);
 
     function rememberVerifiedShop(normUrl) {
         if (!normUrl) return;
@@ -1185,16 +1185,19 @@
         }
 
         const urlOk = Boolean(!pocketUrlBinding || pocketUrlBinding.ok);
-        const switchBtnHtml = buildSafeBoundSwitchBtn(activePocketStationUrl, pocketUrlBinding, "data-switch-station", "SWITCH TO VERIFIED STATION ADDRESS");
-        if (!urlOk) {
-            return { urlOk: false, reserveHealthy: false, severeAlert: true, allowSend: false, allowDeposit: false, allowWithdraw: false, reason: pocketUrlBinding.reason, switchBtnHtml };
-        }
-        if (isColdRegisterUnlocked()) {
+        const isColdReg = isColdRegisterUnlocked();
+        if (!urlOk || isColdReg) {
             return {
-                urlOk: true, reserveHealthy: Boolean(pocketStationHealth && pocketStationHealth.reserveHealthy), severeAlert: false,
-                allowSend: false, allowDeposit: false, allowWithdraw: false,
-                reason: "This bc1p address is this Station's Cold Wallet register — open 🏪 MERCHANT for counter QRs, or unlock a separate personal daily Pocket wallet to zap.",
-                switchBtnHtml: ""
+                urlOk,
+                reserveHealthy: Boolean(urlOk && pocketStationHealth && pocketStationHealth.reserveHealthy),
+                severeAlert: !urlOk,
+                allowSend: false,
+                allowDeposit: false,
+                allowWithdraw: !isColdReg,
+                reason: !urlOk
+                    ? pocketUrlBinding.reason
+                    : "This bc1p address is this Station's Cold Wallet register — open 🏪 MERCHANT for counter QRs, or unlock a separate personal daily Pocket wallet to zap.",
+                switchBtnHtml: urlOk ? "" : buildSafeBoundSwitchBtn(activePocketStationUrl, pocketUrlBinding, "data-switch-station", "SWITCH TO VERIFIED STATION ADDRESS")
             };
         }
 
@@ -1995,7 +1998,7 @@
             balWarnHtml: "",
             floorWarnHtml: floorOk
                 ? ""
-                : `<div class="txt-purple mt-2">⚠️ Remaining Pocket balance (${K.formatNahInt(remBig)}) cannot sit between 1 and ${K.formatNahInt(minFloorBig - 1n)} — keep at least <strong>${K.formatNahInt(minFloorBig)}</strong> or sweep your full balance.</div>`
+                : `<div class="txt-purple mt-2">⚠️ Remaining Pocket balance (${K.formatNahInt(remBig)}) cannot sit between 1 and ${K.formatNahInt(minFloorBig - 1n)} — keep at least <strong>${K.formatNahInt(minFloorBig)}</strong> or empty to 0.</div>`
         };
     }
 
@@ -2378,10 +2381,10 @@
                 } else if (balBig < minKeepOpenZapBig || maxPartial === 0n) {
                     const shortfall = minKeepOpenZapBig > balBig ? (minKeepOpenZapBig - balBig) : 1n;
                     subEl.textContent = maxSpend >= minTapBig
-                        ? `Keep-Open Zap Floor: ${K.formatNahInt(minKeepOpenZapBig)} (+${K.formatNahInt(shortfall)} more) • Full Sweep: ${K.formatNahInt(maxSpend)}`
+                        ? `Keep-Open Zap Floor: ${K.formatNahInt(minKeepOpenZapBig)} (+${K.formatNahInt(shortfall)} more) • Empty to 0: ${K.formatNahInt(maxSpend)}`
                         : `Below ${K.formatNahInt(minKeepOpenZapBig)} zap floor • Top up +${K.formatNahInt(shortfall)} more to zap`;
                 } else if (maxSpend > maxPartial) {
-                    subEl.textContent = `Zap Budget (Keep Open): ${K.formatNahInt(maxPartial)} • Full Sweep: ${K.formatNahInt(maxSpend)}`;
+                    subEl.textContent = `Zap Budget (Keep Open): ${K.formatNahInt(maxPartial)} • Empty to 0: ${K.formatNahInt(maxSpend)}`;
                 } else {
                     subEl.textContent = `1-Tap Zap Budget: ${K.formatNahInt(maxPartial)} • Min Open Balance: ${K.formatNahInt(baseFloorBig)}`;
                 }
@@ -2450,10 +2453,7 @@
         savedZapPeers = out;
     }
 
-    function saveZapPeersToStorage() {
-        if (!canPersistPrivatePrefs()) return;
-        writeStorageStr(SAVED_PEERS_KEY, JSON.stringify(savedZapPeers.slice(0, 32)));
-    }
+    const saveZapPeersToStorage = () => writePrivateJsonPref(SAVED_PEERS_KEY, savedZapPeers, 32);
 
     const findSavedPeer = (addr) => {
         const clean = K.normLower(addr);
