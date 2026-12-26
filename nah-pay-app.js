@@ -1,9 +1,9 @@
-// nah-pay-app.js (v6.4) — Layer 3B: 4-Tab Router, Deep-Link & Multi-Tab Zap Controller, Live Receive/Scan QR Drawers, Keyless Shop Register & Public Inspector
+// nah-pay-app.js (v6.5) — Layer 3B: 4-Tab Router, Deep-Link & Multi-Tab Zap Controller, Live Receive/Scan QR Drawers, Keyless Shop Register & Public Inspector
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "6.4";
+    const BUILD_ID = "6.5";
     const POS_POLL_MS = 2200;
     const POS_IDLE_POLL_MS = 5500;
     const RECV_POLL_MS = 2800;
@@ -106,6 +106,7 @@
     let posRecentRenderSeq = 0;
     let posLookupSeq = 0;
     let posLookupFromPocket = false;
+    let pocketScrollYBeforeInspect = null;
     let posLoadedOnce = false;
 
     const posKnownReceiptsByStation = new Map();
@@ -573,7 +574,7 @@
 
     function ingestIncomingPaymentUri(nahUri, { isInitialBoot = false, fromBroadcast = false } = {}) {
         if (!nahUri) return;
-        const deferBroadcastAuto = Boolean(fromBroadcast && (P.isPocketActionBusy() || D.getActiveDrawerMode()));
+        const deferBroadcastAuto = Boolean(fromBroadcast && D.isDrawerActivelyInUse());
         if (activeTabId !== "tab-pocket") openPayTab("tab-pocket", false);
 
         const canAutoRoute = D.canAutoRouteIncomingZap() && !deferBroadcastAuto;
@@ -1136,7 +1137,7 @@
                 D.bindSetAmountChips(warnEl, aInp, render);
                 curDisplayedUri = "";
                 curMarkdownSnippet = "";
-                if (headEl) { headEl.style.display = "none"; headEl.textContent = ""; }
+                P.hideAndClearElements(headEl);
                 [cpBtn, mdBtn, prBtn].forEach((b) => { if (b) b.disabled = true; });
                 if (qrSlot) {
                     qrSlot.innerHTML = `<div class="fs-xs fw-700 txt-purple text-center">Enter at least ${K.formatNahInt(minAllowedBig)} (or clear the optional amount box) to create a payable QR.</div>`;
@@ -1154,8 +1155,7 @@
                     headEl.style.display = "block";
                     headEl.textContent = cleanMemo ? `${amtLabel} • ${cleanMemo}` : amtLabel;
                 } else {
-                    headEl.style.display = "none";
-                    headEl.textContent = "";
+                    P.hideAndClearElements(headEl);
                 }
             }
 
@@ -1401,10 +1401,7 @@
         stopPosPolling();
         posActiveSale = null;
         syncScreenWakeLock().catch(() => {});
-        ["pos-paid-banner", "pos-mempool-banner"].forEach((id) => {
-            const el = byId(id);
-            if (el) { el.style.display = "none"; el.innerHTML = ""; }
-        });
+        P.hideAndClearElements("pos-paid-banner", "pos-mempool-banner");
         const qrBox = byId("pos-qr-display-box");
         if (qrBox) qrBox.style.display = "none";
         if (clearInputs) {
@@ -1423,16 +1420,13 @@
     function clearPosPublicLookup(clearInput = true) {
         posLookupSeq++;
         posLookupFromPocket = false;
+        pocketScrollYBeforeInspect = null;
         P.resetReceiptListExpansion("pos-lookup-tx-list");
         const inp = byId("pos-lookup-input");
         const clearBtn = byId("btn-pos-lookup-clear");
-        const resEl = byId("pos-lookup-result");
         if (clearInput && inp) inp.value = "";
         if (clearBtn) clearBtn.style.display = (inp && inp.value.trim()) ? "inline-flex" : "none";
-        if (resEl) {
-            resEl.style.display = "none";
-            resEl.innerHTML = "";
-        }
+        P.hideAndClearElements("pos-lookup-result");
     }
 
     function resetPosOnIdentityChange(cardMsgHtml, noticeHtml) {
@@ -1839,6 +1833,7 @@
         if (!resEl) return;
 
         posLookupFromPocket = Boolean(fromPocket || (keepFromPocket && posLookupFromPocket));
+        if (!posLookupFromPocket) pocketScrollYBeforeInspect = null;
         const renderBackToPocketHtml = () => (posLookupFromPocket
             ? `<div class="mt-2 mb-1"><button type="button" class="btn-cream btn-compact" data-back-to-pocket="1">⬅ BACK TO POCKET</button></div>`
             : "");
@@ -2576,10 +2571,7 @@
             hadReserveAlert: false
         };
 
-        ["pos-paid-banner", "pos-mempool-banner"].forEach((id) => {
-            const el = byId(id);
-            if (el) { el.style.display = "none"; el.innerHTML = ""; }
-        });
+        P.hideAndClearElements("pos-paid-banner", "pos-mempool-banner");
         const head = byId("pos-sale-headline");
         if (head) {
             head.textContent = isStaticMode
@@ -2713,8 +2705,15 @@
                 if (box) P.copyTextWithFeedback(box.textContent || "", el, el.getAttribute("data-copied-label") || "✓ COPIED!");
             }],
             ["[data-back-to-pocket]", () => {
+                const savedY = pocketScrollYBeforeInspect;
                 posLookupFromPocket = false;
+                pocketScrollYBeforeInspect = null;
                 openPayTab("tab-pocket", true);
+                if (savedY !== null && Number.isFinite(savedY)) {
+                    requestAnimationFrame(() => {
+                        try { window.scrollTo({ top: savedY, behavior: "smooth" }); } catch (e) { window.scrollTo(0, savedY); }
+                    });
+                }
             }],
             ["[data-retry-deeplink]", (el) => {
                 if (P.isPocketActionBusy() || D.isDrawerGateInFlight()) return;
@@ -2761,6 +2760,7 @@
                 const stHint = el.getAttribute("data-inspect-station") || "";
                 if (qVal) {
                     const cameFromPocket = activeTabId === "tab-pocket";
+                    if (cameFromPocket) pocketScrollYBeforeInspect = window.scrollY;
                     if (activeTabId !== "tab-merchant") openPayTab("tab-merchant", true, true);
                     runPosPublicLookup(qVal, {
                         scrollResult: true,
