@@ -1,9 +1,9 @@
-// nah-pay-app.js (v6.6) — Layer 3B: 4-Tab Router, Deep-Link & Multi-Tab Zap Controller, Live Receive/Scan QR Drawers, Keyless Shop Register & Public Inspector
+// nah-pay-app.js (v6.7) — Layer 3B: 4-Tab Router, Deep-Link & Multi-Tab Zap Controller, Live Receive/Scan QR Drawers, Keyless Shop Register & Public Inspector
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "6.6";
+    const BUILD_ID = "6.7";
     const POS_POLL_MS = 2200;
     const POS_IDLE_POLL_MS = 5500;
     const RECV_POLL_MS = 2800;
@@ -95,7 +95,6 @@
     let posColdAddress = "";
     let lastPosInfoFetchedAt = 0;
     let lastPosRegisterKey = "";
-    let lastPosRecentKey = "";
     let posQrFormat = "web";         // "web" | "raw"
     let posActiveSale = null;
     let posPollTimer = null;
@@ -247,7 +246,7 @@
         if (list.length > POS_STATIC_BANNER_MAX_TAPS) list.length = POS_STATIC_BANNER_MAX_TAPS;
         if (bannerEl) {
             bannerEl.style.display = "block";
-            bannerEl.innerHTML = list.join("");
+            P.setHtmlIfChanged(bannerEl, list.join(""));
         }
     }
 
@@ -834,7 +833,7 @@
         const hasDetector = await canUseNativeQrDetector();
         if (D.getActiveDrawerMode() !== "scan") return;
 
-        body.innerHTML = `
+        P.setHtmlIfChanged(body, `
             ${hasDetector ? `
                 <div class="scan-viewport">
                     <video id="scan-video-el" playsinline muted autoplay></video>
@@ -852,7 +851,7 @@
                 <button type="button" id="btn-scan-paste" class="btn-cream btn-auto">📋 PASTE</button>
             </div>
             <button type="button" id="btn-scan-continue" class="btn-orange">⚡ REVIEW ZAP / PAYMENT &rarr;</button>
-        `;
+        `);
 
         const inp = byId("scan-manual-input");
         const stEl = byId("scan-cam-status");
@@ -971,7 +970,7 @@
         primeAudioContext();
         recvLiveActive = true;
 
-        body.innerHTML = `
+        P.setHtmlIfChanged(body, `
             <div id="recv-zero-hint" class="notice-box no-print mt-0 mb-2 fs-xs" style="display:none;"></div>
             <div class="input-row no-print">
                 <input type="text" inputmode="numeric" maxlength="26" id="recv-amt-input" class="sovereign-input flex-1 mono" placeholder="Optional nahs amount" style="text-align:right;">
@@ -997,7 +996,7 @@
                     🖨️ PRINT RECEIVE QR SIGN
                 </button>
             </div>
-        `;
+        `);
 
         let curDisplayedUri = "";
         let curMarkdownSnippet = "";
@@ -1105,15 +1104,21 @@
             const hasSnap = P.getWalletStateSnap() !== null;
             const bounds = P.getPocketZapFloorBounds(stInfo);
             const curBal = P.getPocketBalanceBig();
-            const minAllowedBig = (!isColdReg && hasSnap && curBal === 0n) ? bounds.openFloorBig : bounds.minTapBig;
+            const atCapacity = Boolean(!isColdReg && hasSnap && curBal === 0n && P.isStationAtPocketCapacity(stInfo));
+            const minWdBig = P.getPolicyBound(stInfo, "min_l1_withdraw_nah", 1n);
+            const minAllowedBig = atCapacity
+                ? minWdBig
+                : ((!isColdReg && hasSnap && curBal === 0n) ? bounds.openFloorBig : bounds.minTapBig);
+            const maxAllowedBig = atCapacity ? K.MAX_NAH_SUPPLY : bounds.maxPayBig;
             return {
-                isColdReg, hasSnap, curBal,
+                isColdReg, hasSnap, curBal, atCapacity,
                 floorBig: bounds.openFloorBig,
                 minTapBig: bounds.minTapBig,
                 maxPayBig: bounds.maxPayBig,
                 minKeepOpenZapBig: bounds.minKeepOpenZapBig,
                 minFirstZapReadyBig: bounds.minFirstZapReadyBig,
-                minAllowedBig
+                minAllowedBig,
+                maxAllowedBig
             };
         };
 
@@ -1123,17 +1128,24 @@
             const rawAmtStr = String((aInp && aInp.value) || "").trim();
             const cleanMemo = K.truncateUtf8Str((mInp && mInp.value) || "", 40);
             const amtBig = rawAmtStr ? K.parseStrictNahAmount(rawAmtStr) : 0n;
-            const { isColdReg, hasSnap, curBal, minAllowedBig, maxPayBig } = computeRecvBounds();
+            const { isColdReg, hasSnap, curBal, atCapacity, minAllowedBig, maxAllowedBig } = computeRecvBounds();
 
-            if (rawAmtStr && (!amtBig || amtBig < minAllowedBig || amtBig > maxPayBig)) {
-                const targetSetBig = (!amtBig || amtBig < minAllowedBig) ? minAllowedBig : maxPayBig;
-                const reasonTxt = (!amtBig || amtBig < minAllowedBig)
-                    ? ((!isColdReg && hasSnap && curBal === 0n)
-                        ? `Your Pocket balance is currently 0 nahs, so an opening zap link must request at least <strong>${K.formatNahInt(minAllowedBig)}</strong> (or leave the amount blank).`
-                        : `Minimum zap on this Station is <strong>${K.formatNahInt(minAllowedBig)}</strong> (or leave the amount blank).`)
-                    : `Maximum single zap on this Station is <strong>${K.formatNahInt(maxPayBig)}</strong>.`;
+            if (rawAmtStr && (!amtBig || amtBig < minAllowedBig || amtBig > maxAllowedBig)) {
+                const isBelowMin = !amtBig || amtBig < minAllowedBig;
+                const chipHtml = minAllowedBig <= maxAllowedBig
+                    ? D.renderSetAmountChipHtml(isBelowMin ? minAllowedBig : maxAllowedBig)
+                    : "";
+                const reasonTxt = isBelowMin
+                    ? (atCapacity
+                        ? `This Station has reached its active Pocket limit, so a Bitcoin timechain payout link must request at least <strong>${K.formatNahInt(minAllowedBig)}</strong> (or leave the amount blank).`
+                        : ((!isColdReg && hasSnap && curBal === 0n)
+                            ? `Your Pocket balance is currently 0 nahs, so an opening zap link must request at least <strong>${K.formatNahInt(minAllowedBig)}</strong> (or leave the amount blank).`
+                            : `Minimum zap on this Station is <strong>${K.formatNahInt(minAllowedBig)}</strong> (or leave the amount blank).`))
+                    : (atCapacity
+                        ? `Amount cannot exceed circulating supply (<strong>${K.formatNahInt(maxAllowedBig)}</strong>).`
+                        : `Maximum single zap on this Station is <strong>${K.formatNahInt(maxAllowedBig)}</strong>.`);
 
-                P.setNoticeBox(warnEl, `⚠️ ${reasonTxt}${D.renderSetAmountChipHtml(targetSetBig)}`, true);
+                P.setNoticeBox(warnEl, `⚠️ ${reasonTxt}${chipHtml}`, true);
                 D.bindSetAmountChips(warnEl, aInp, render);
                 curDisplayedUri = "";
                 curMarkdownSnippet = "";
@@ -1141,7 +1153,7 @@
                 [cpBtn, mdBtn, prBtn].forEach((b) => { if (b) b.disabled = true; });
                 if (qrSlot) {
                     delete qrSlot.dataset.qrPayload;
-                    qrSlot.innerHTML = `<div class="fs-xs fw-700 txt-purple text-center">Enter at least ${K.formatNahInt(minAllowedBig)} (or clear the optional amount box) to create a payable QR.</div>`;
+                    P.setHtmlIfChanged(qrSlot, `<div class="fs-xs fw-700 txt-purple text-center">Enter at least ${K.formatNahInt(minAllowedBig)} (or clear the optional amount box) to create a payable QR.</div>`);
                 }
                 if (uriBox) uriBox.textContent = "Adjust optional nahs amount above to create link...";
                 return;
@@ -1164,6 +1176,7 @@
                 recipientAddress: curAcc.address,
                 amountNah: amtBig ? amtBig : 0n,
                 stationUrl: P.getActivePocketStationUrl(),
+                preferredRail: atCapacity ? "L1" : "",
                 memo: cleanMemo
             });
             const webUri = K.encodeNahWebQrUrl(rawNahUri);
@@ -1190,13 +1203,22 @@
 
         const syncRecvZeroHint = () => {
             if (!hintEl) return;
-            const { isColdReg, hasSnap, curBal, floorBig, minTapBig, maxPayBig, minKeepOpenZapBig, minFirstZapReadyBig } = computeRecvBounds();
+            const { isColdReg, hasSnap, curBal, atCapacity, floorBig, minTapBig, maxPayBig, minKeepOpenZapBig, minFirstZapReadyBig } = computeRecvBounds();
 
             if (isColdReg) {
                 P.setNoticeBox(
                     hintEl,
                     `❄️ <strong>Station Cold Register QR:</strong> This address is this Station's Cold Wallet — incoming taps start at <strong>${K.formatNahInt(minTapBig)}</strong> and sweep automatically to Bitcoin Cold Storage (use <strong>🏪 MERCHANT</strong> for live counter sound &amp; receipt tracking).`,
                     false
+                );
+                return;
+            }
+
+            if (atCapacity) {
+                P.setNoticeBox(
+                    hintEl,
+                    `⚠️ <strong>Station Active Pocket Limit Reached:</strong> This Station cannot open new 0-balance Pockets via local zaps right now — your QR &amp; link below route payers to direct Bitcoin timechain settlement (or receive at <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer" class="txt-blue fw-700">nahkahmotors.com ↗</a>).`,
+                    true
                 );
                 return;
             }
@@ -1294,7 +1316,6 @@
         posColdAddress = "";
         lastPosInfoFetchedAt = 0;
         lastPosRegisterKey = "";
-        lastPosRecentKey = "";
     }
 
     function shiftAmtQueue(queueMap, key) {
@@ -1335,7 +1356,7 @@
         const memBanner = byId("pos-mempool-banner");
         if (memBanner && (sale.isStatic || !preserveExistingSingleBanner || !sale.mempoolSeenTxid)) {
             memBanner.style.display = "block";
-            memBanner.innerHTML = `<div class="mono fs-xs fw-700 txt-gold mb-1">${esc(headline)}</div><div class="fs-xs txt-white">${bodyHtml}</div>`;
+            P.setHtmlIfChanged(memBanner, `<div class="mono fs-xs fw-700 txt-gold mb-1">${esc(headline)}</div><div class="fs-xs txt-white">${bodyHtml}</div>`);
         }
         if (!sale.isStatic && allowCounterTap) {
             setPosPollStatus("txt-gold", renderPosWaitingStatusText(sale));
@@ -1383,7 +1404,7 @@
             `
             : "";
 
-        card.innerHTML = `
+        P.setHtmlIfChanged(card, `
             <div class="mb-1">${desc.posHeadHtml}</div>
             ${desc.fixBtnHtml}
             <div class="mono fs-xs break-all txt-ink">
@@ -1394,7 +1415,7 @@
             <div class="fs-xs txt-muted mt-2">
                 Min counter sale: <strong>${K.formatNahInt(minTr)}</strong> • Fee: <strong>${esc(P.formatFeeRatePlain(feePpm))}</strong>
             </div>
-        `;
+        `);
     }
 
     function teardownActivePosSaleDom({ clearInputs = false } = {}) {
@@ -1434,8 +1455,7 @@
         teardownActivePosSaleDom({ clearInputs: false });
         clearPosPublicLookup(false);
         clearPosStationState();
-        const regCard = byId("pos-register-card");
-        if (regCard) regCard.innerHTML = cardMsgHtml;
+        P.setHtmlIfChanged("pos-register-card", cardMsgHtml);
         showPosNotice(noticeHtml);
     }
 
@@ -1578,11 +1598,11 @@
         if (memBanner) memBanner.style.display = "none";
         if (banner) {
             banner.style.display = "block";
-            banner.innerHTML = renderPaidBannerItemHtml({
+            P.setHtmlIfChanged(banner, renderPaidBannerItemHtml({
                 headline: `✅ ${verb} ${amtStr}${headlineSuffix}!`,
                 matchCode,
                 detailHtml
-            });
+            }));
         }
         setPosPollStatus("txt-blue", singlePaidStatusText);
     }
@@ -1629,8 +1649,8 @@
                 renderPosRegisterCard(true);
                 showPosNotice(`⚠️ ${esc(err.message)}`);
                 resumePosPollIfSaleActive();
-            } else if (card) {
-                card.innerHTML = `<span class="txt-purple fw-700">⚠️ ${esc(err.message)}</span>`;
+            } else {
+                P.setHtmlIfChanged(card, `<span class="txt-purple fw-700">⚠️ ${esc(err.message)}</span>`);
             }
             return false;
         }
@@ -1668,7 +1688,6 @@
                 if (!preserveLookup) clearPosPublicLookup(false);
             }
             lastPosRegisterKey = "";
-            lastPosRecentKey = "";
 
             activePosStationUrl = normUrl;
             posStationInfo = info;
@@ -1692,7 +1711,7 @@
                 resumePosPollIfSaleActive();
             } else {
                 clearPosStationState();
-                if (card) card.innerHTML = `<span class="txt-purple fw-700">❌ ${esc(errMsg)}</span>`;
+                P.setHtmlIfChanged(card, `<span class="txt-purple fw-700">❌ ${esc(errMsg)}</span>`);
             }
             return false;
         } finally {
@@ -1709,20 +1728,9 @@
     async function renderPosRecentReceipts(incomingList, stationPubkeyHex, stationUrl = activePosStationUrl, coldAddr = posColdAddress) {
         const topSlice = Array.isArray(incomingList) ? incomingList.slice(0, 50) : [];
         rememberKnownStationReceipts(stationUrl, topSlice);
-        const unlockedAcc = P.getUnlockedAccount();
-        const zapCapKey = (unlockedAcc && K.isSessionUnlocked())
-            ? `${unlockedAcc.address}:${P.isColdRegisterUnlocked() ? "COLD" : "PERSONAL"}`
-            : (K.hasStoredVault() ? "LOCKED_VAULT" : "KEYLESS");
-        const nextRecentKey = `${stationUrl}|${stationPubkeyHex}|${coldAddr}|${zapCapKey}|` + topSlice.map((tx) =>
-            tx ? `${tx.transfer_id}:${tx.amount_nah}:${tx.rail}:${tx.sender_address}:${tx.created_at}:${tx.receipt_sig_hex}` : ""
-        ).join(",");
-        const recentEl = byId("pos-recent-list");
-        if (recentEl && nextRecentKey === lastPosRecentKey && recentEl.innerHTML.trim() !== "") return;
-
         const myRenderSeq = ++posRecentRenderSeq;
-        const isStale = () => (myRenderSeq !== posRecentRenderSeq || stationUrl !== activePosStationUrl);
         await P.renderVerifiedReceiptList({
-            containerEl: recentEl,
+            containerEl: byId("pos-recent-list"),
             txList: topSlice,
             limit: 12,
             maxLimit: 50,
@@ -1730,7 +1738,7 @@
             stationUrl,
             emptyHtml: `No payments recorded yet for ${P.shortAddress(coldAddr)}.`,
             includeSeconds: true,
-            isStaleFn: isStale,
+            isStaleFn: () => (myRenderSeq !== posRecentRenderSeq || stationUrl !== activePosStationUrl),
             describeTxFn: (tx) => {
                 const isInstantPocket = String(tx.rail || "").trim().toUpperCase() === "POCKET_TO_POCKET";
                 const senderClean = K.normLower(tx && tx.sender_address);
@@ -1748,7 +1756,6 @@
                 };
             }
         });
-        if (!isStale()) lastPosRecentKey = nextRecentKey;
     }
 
     function describeRailLabel(rawRail, isColdTarget = false) {
@@ -1839,7 +1846,7 @@
             ? `<div class="mt-2 mb-1"><button type="button" class="btn-cream btn-compact" data-back-to-pocket="1">⬅ BACK TO POCKET</button></div>`
             : "");
         const setLookupResultHtml = (innerHtml) => {
-            resEl.innerHTML = renderBackToPocketHtml() + innerHtml;
+            P.setHtmlIfChanged(resEl, renderBackToPocketHtml() + innerHtml);
         };
 
         if (overrideRawQuery !== undefined && inp) {
@@ -2989,7 +2996,7 @@
         P = window.NahPayPocket || null;
         D = window.NahPayDrawers || null;
         if (
-            !K || typeof K.runSelfTest !== "function" || K.BUILD_ID !== BUILD_ID ||
+            !K || typeof K.runSelfTest !== "function" || K.BUILD_ID !== BUILD_ID || K.CORE_BUILD_ID !== BUILD_ID ||
             !P || P.BUILD_ID !== BUILD_ID ||
             !D || D.BUILD_ID !== BUILD_ID
         ) {
