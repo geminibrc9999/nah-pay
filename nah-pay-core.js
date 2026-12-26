@@ -1,9 +1,9 @@
-// nah-pay-core.js (v6.4) — Layer 1B: SegWit Wire, Runestones, Dual-Explorer Tracer, Fast-Path Timechain Vault Verifier & Tx Builders
+// nah-pay-core.js (v6.5) — Layer 1B: SegWit Wire, Runestones, Dual-Explorer Tracer, Fast-Path Timechain Vault Verifier & Tx Builders
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "6.4";
+    const BUILD_ID = "6.5";
     const baseKeysApi = window.NahPayKeys;
     const L1 = window.__NahPayL1;
     if (!baseKeysApi || !L1) {
@@ -92,6 +92,8 @@
 
     const sha256d = async (bytes) => await sha256(await sha256(bytes));
     const txidFromBaseBytes = async (baseTxBytes) => bytesToHex((await sha256d(baseTxBytes)).reverse());
+    const isOpReturnSpk = (spk) => Boolean(spk && spk.length > 0 && spk[0] === 0x6a);
+    const isRunestoneSpk = (spk) => Boolean(spk && spk.length >= 2 && spk[0] === 0x6a && spk[1] === 0x5d);
     const cenotaph = () => ({ status: "CENOTAPH", alloc: new Map(), openVouts: new Set() });
     const traceRes = (nah = 0n, ok = false, vaultBackedNah = 0n, confirmed3 = false, blockHeight = 0) => ({
         nah, ok, vaultBackedNah, confirmed3, blockHeight
@@ -666,7 +668,7 @@
     function extractRunestonePayload(outputs) {
         for (const out of (outputs || [])) {
             const spk = out.scriptPubKey;
-            if (!spk || spk.length < 2 || spk[0] !== 0x6a || spk[1] !== 0x5d) continue;
+            if (!isRunestoneSpk(spk)) continue;
             const chunks = [];
             let pos = 2;
             while (pos < spk.length) {
@@ -697,8 +699,7 @@
         const outs = Array.isArray(outputs) ? outputs : [];
         const nonOpret = [];
         for (let i = 0; i < outs.length; i++) {
-            const spk = outs[i].scriptPubKey;
-            if (!spk || spk[0] !== 0x6a) nonOpret.push(i);
+            if (!isOpReturnSpk(outs[i].scriptPubKey)) nonOpret.push(i);
         }
         const nonOpretSet = new Set(nonOpret);
         const firstNonOpret = nonOpret.length ? nonOpret[0] : null;
@@ -879,8 +880,7 @@
         const outs = Array.isArray(outputs) ? outputs : [];
         const vo = Number(vout);
         if (!Number.isInteger(vo) || vo < 0 || vo >= outs.length) return false;
-        const spk = outs[vo].scriptPubKey;
-        if (spk && spk[0] === 0x6a) return false;
+        if (isOpReturnSpk(outs[vo].scriptPubKey)) return false;
         const rsOpen = allocateRunestoneNahOutputs(outs, null);
         return rsOpen.status !== "CENOTAPH" && (rsOpen.openVouts.has(vo) || (rsOpen.alloc.get(vo) ?? 0n) > 0n);
     }
@@ -1199,13 +1199,10 @@
                     fetchMempoolTipHeight()
                 ]);
             } catch (err) {
-                const info = classifyExplorerError(err);
-                const netErr = new Error(formatExplorerUnavailableMessage(err, false));
-                netErr.status = info.status;
-                netErr.isTimeout = info.isTimeout;
-                netErr.isRateLimit = info.isRateLimit;
-                netErr.isRawNetErr = info.isRawNetErr;
-                throw netErr;
+                const { status, isTimeout, isRateLimit, isRawNetErr } = classifyExplorerError(err);
+                throw Object.assign(new Error(formatExplorerUnavailableMessage(err, false)), {
+                    status, isTimeout, isRateLimit, isRawNetErr
+                });
             }
 
             if (!nahData || !Array.isArray(nahData.utxos) || !Array.isArray(mpUtxos) || !tipHeight) {
@@ -1989,8 +1986,7 @@
 
         const parsedOutputs = parsedRaw.outputs;
         if (parsedOutputs.length < 2) throw new Error("Prepared withdrawal has an invalid output list.");
-        const opRetSpk = parsedOutputs[0].scriptPubKey;
-        if (parsedOutputs[0].value !== 0n || !opRetSpk || opRetSpk.length < 2 || opRetSpk[0] !== 0x6a || opRetSpk[1] !== 0x5d) {
+        if (parsedOutputs[0].value !== 0n || !isRunestoneSpk(parsedOutputs[0].scriptPubKey)) {
             throw new Error("Prepared withdrawal is missing its nah transfer instruction.");
         }
         if (bytesToHex(parsedOutputs[1].scriptPubKey) !== recipSpkHex || parsedOutputs[1].value !== EXTERNAL_CARRIER_SATS) {
@@ -2459,6 +2455,8 @@
             ];
             const rsExact = allocateRunestoneNahOutputs(tag22Outs, null);
             if (
+                !isOpReturnSpk(tag22Outs[0].scriptPubKey) || !isRunestoneSpk(tag22Outs[0].scriptPubKey) ||
+                isOpReturnSpk(sampleSpk) || isRunestoneSpk(sampleSpk) ||
                 rsExact.openVouts.size !== 0 || rsExact.alloc.get(1) !== 100000n ||
                 canVoutCarryRunestoneNah(tag22Outs, 0) || !canVoutCarryRunestoneNah(tag22Outs, 1) || canVoutCarryRunestoneNah(tag22Outs, 2)
             ) {
