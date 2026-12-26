@@ -1,16 +1,17 @@
-// nah-pay-core.js (v6.6) — Layer 1B: SegWit Wire, Runestones, Dual-Explorer Tracer, Fast-Path Timechain Vault Verifier & Tx Builders
+// nah-pay-core.js (v6.7) — Layer 1B: SegWit Wire, Runestones, Dual-Explorer Tracer, Fast-Path Timechain Vault Verifier & Tx Builders
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "6.6";
+    const BUILD_ID = "6.7";
     const baseKeysApi = window.NahPayKeys;
     const L1 = window.__NahPayL1;
-    if (!baseKeysApi || !L1) {
+    if (!baseKeysApi || !L1 || typeof baseKeysApi.assertBuildVersion !== "function") {
         throw new Error("Wallet key module (nah-pay-keys.js) must load before nah-pay-core.js.");
     }
     delete window.__NahPayL1;
-    baseKeysApi.assertBuildVersion(L1, "nah-pay-core.js (L1 bridge)");
+    baseKeysApi.assertBuildVersion(L1, "nah-pay-keys.js (L1 bridge)");
+    baseKeysApi.assertBuildVersion({ BUILD_ID }, "nah-pay-core.js");
 
     const {
         MAX_SAFE_MINER_FEE_SATS,
@@ -837,7 +838,7 @@
                     remNah -= give;
                     if (give > 0n && canCredit) addAlloc(tvo, give);
                 } else if (amt === 0n) {
-                    if (canCredit) openVouts.add(tvo) ;
+                    if (canCredit) openVouts.add(tvo);
                     remOpen = false;
                 } else if (canCredit) {
                     addAlloc(tvo, amt);
@@ -2508,6 +2509,7 @@
 
     window.NahPayKeys = Object.freeze({
         ...baseKeysApi,
+        CORE_BUILD_ID: BUILD_ID,
         markSessionOutpointsSpent,
         clearSessionOutpointsSpent,
         fetchMempoolTipHeight,
