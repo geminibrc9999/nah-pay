@@ -1,9 +1,9 @@
-// nah-pay-drawers.js (v6.7) — Layer 3A: Drawer Shell, GET Quote Runner & Signed Ceremonies (Send, Top-Up & Withdraw)
+// nah-pay-drawers.js (v6.8) — Layer 3A: Drawer Shell, GET Quote Runner & Signed Ceremonies (Send, Top-Up & Withdraw)
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "6.7";
+    const BUILD_ID = "6.8";
     const K = window.NahPayKeys;
     const P = window.NahPayPocket;
     if (!K || typeof K.runSelfTest !== "function" || typeof K.assertBuildVersion !== "function" || !P) {
@@ -202,7 +202,7 @@
             if (resBox) {
                 const amtLabel = settledAmtBig ? K.formatNahInt(settledAmtBig) : "payment";
                 resBox.style.display = "block";
-                P.setHtmlIfChanged(resBox, `<div class="notice-box notice-tight">✓ <strong>Paid in Another Open Tab:</strong> Sent <strong>${esc(amtLabel)}</strong> to ${P.shortAddress(liveCleanR)} — double-zap prevented.</div>`);
+                resBox.innerHTML = `<div class="notice-box notice-tight">✓ <strong>Paid in Another Open Tab:</strong> Sent <strong>${esc(amtLabel)}</strong> to ${P.shortAddress(liveCleanR)} — double-zap prevented.</div>`;
             }
             return true;
         };
@@ -350,13 +350,13 @@
         const box = byId("pocket-drawer-box");
         if (!box) return null;
         box.style.display = "block";
-        P.setHtmlIfChanged(box, `
+        box.innerHTML = `
             <div class="drawer-head no-print">
                 <span class="sub-heading mb-0">${esc(titleText)}</span>
                 <button type="button" id="btn-close-pocket-drawer" class="btn-cream btn-compact">✕</button>
             </div>
             <div id="pocket-drawer-body"></div>
-        `);
+        `;
         const closeBtn = byId("btn-close-pocket-drawer");
         if (closeBtn) closeBtn.onclick = () => closePocketDrawer(false);
         return byId("pocket-drawer-body");
@@ -569,9 +569,7 @@
             retryBtn.onclick = () => {
                 const payload = getRetryPayload();
                 if ((state && state.submitting) || P.isPocketActionBusy() || !payload) return;
-                retryBtn.disabled = true;
-                if (primaryBusyLabel) retryBtn.textContent = primaryBusyLabel;
-                onRetry(payload);
+                P.withButtonBusy(retryBtn, primaryBusyLabel, () => onRetry(payload));
             };
         }
         if (secondaryBtnId && typeof getCopyText === "function") {
@@ -614,7 +612,7 @@
         if (allowed) return true;
         if (resBox) {
             resBox.style.display = "block";
-            P.setHtmlIfChanged(resBox, P.renderErrorNoticeHtml(reason || "Station connection is not ready."));
+            resBox.innerHTML = P.renderErrorNoticeHtml(reason || "Station connection is not ready.");
         }
         if (execBtn) execBtn.disabled = true;
         return false;
@@ -706,7 +704,7 @@
             state.justSucceeded = true;
             if (resBox && resultHtml) {
                 resBox.style.display = "block";
-                P.setHtmlIfChanged(resBox, resultHtml);
+                resBox.innerHTML = resultHtml;
             }
             if (execBtn) {
                 execBtn.disabled = true;
@@ -743,12 +741,9 @@
                 }
                 if (resBox) {
                     resBox.style.display = "block";
-                    P.setHtmlIfChanged(
-                        resBox,
-                        typeof renderErrorHtmlFn === "function"
-                            ? renderErrorHtmlFn(err)
-                            : P.renderErrorNoticeHtml(err && err.message ? err.message : "Action failed")
-                    );
+                    resBox.innerHTML = typeof renderErrorHtmlFn === "function"
+                        ? renderErrorHtmlFn(err)
+                        : P.renderErrorNoticeHtml(err && err.message ? err.message : "Action failed");
                 }
                 if (typeof onAfterErrorRender === "function") onAfterErrorRender(err);
                 if (execBtn) execBtn.textContent = defaultBtnLabel;
@@ -877,7 +872,7 @@
         const DEFAULT_SEND_BTN_LABEL = "⚡ CONFIRM & ZAP nahs";
         const ZERO_BAL_HINT_HTML = `💡 <strong>Your Pocket Balance Is 0 nahs:</strong> Tap <button type="button" class="zap-mini-btn" data-open-deposit="1">📥 TOP UP</button> if you already hold <strong>nahs</strong> on your <span class="inline-code">bc1p</span> address (or get <strong>nahs</strong> on ${P.buildAcquireNahLinksHtml()}), or tap <button type="button" class="zap-mini-btn" data-open-recv="1">📲 MY ZAP LINK</button> to receive a zap.`;
 
-        P.setHtmlIfChanged(body, `
+        body.innerHTML = `
             <div id="send-reserve-notice" class="notice-box mt-0 mb-2 fs-xs" style="display:none;"></div>
             <div id="send-cooldown-notice" class="notice-box notice-error mt-0 mb-2 fs-xs" style="display:none;"></div>
             <div id="send-zero-hint" class="notice-box mt-0 mb-2 fs-xs" style="display:none;"></div>
@@ -902,7 +897,7 @@
                 ${esc(DEFAULT_SEND_BTN_LABEL)}
             </button>
             <div id="send-result-box" class="mt-3" style="display:none;"></div>
-        `);
+        `;
 
         let uriPrefilledAmt = Boolean(initAmt);
         let userEditedInputs = false;
@@ -1529,7 +1524,7 @@
             loadAttemptInFlight = true;
             const myDepSeq = ++depositLoadSeq;
 
-            P.setHtmlIfChanged(body, `<div class="fs-sm fw-600 text-center">Checking your confirmed coins on the Bitcoin timechain...</div>`);
+            body.innerHTML = `<div class="fs-sm fw-600 text-center">Checking your confirmed coins on the Bitcoin timechain...</div>`;
 
             try {
                 if (!P.getWalletStateSnap() && navigator.onLine !== false) {
@@ -1584,7 +1579,7 @@
 
                 const initDepBig = clampToCap(sumBatchableNah(), calcAvailCap());
 
-                P.setHtmlIfChanged(body, `
+                body.innerHTML = `
                     <div class="notice-box mt-0 mb-2 fs-xs">
                         💡 <strong>At a shop counter with 0 nahs Pocket balance?</strong> Top-ups take 3 Bitcoin timechain confirmations (~30 mins). To pay a counter QR right away from your confirmed <strong>nahs</strong>, copy the shop's <span class="inline-code">bc1p</span> address and send from your Cool Wallet at <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer" class="txt-blue fw-700">nahkahmotors.com ↗</a> — then top up this Pocket for 0.1s taps next visit.
                     </div>
@@ -1601,7 +1596,7 @@
                     <div id="dep-preview-box" class="quote-box"></div>
                     <button type="button" id="btn-exec-deposit" class="btn-green" disabled>${esc(DEFAULT_DEP_BTN_LABEL)}</button>
                     <div id="dep-result-box" class="mt-3" style="display:none;"></div>
-                `);
+                `;
 
                 const summaryCard = byId("dep-summary-card");
                 const amtInp = byId("dep-amt-input");
@@ -2031,12 +2026,12 @@
                 updatePreview(false);
             } catch (err) {
                 if (myDepSeq === depositLoadSeq && activeDrawerMode === "deposit") {
-                    P.setHtmlIfChanged(body, `
+                    body.innerHTML = `
                         ${P.renderErrorNoticeHtml(err.message || "Could not check Bitcoin timechain coins")}
                         <button type="button" id="btn-retry-dep-coins" class="btn-primary mt-2">
                             ↻ RETRY COIN CHECK
                         </button>
-                    `);
+                    `;
                     const retryBtn = byId("btn-retry-dep-coins");
                     if (retryBtn) retryBtn.onclick = () => { P.touchActivity(); loadDepositWorkspace(); };
                 }
@@ -2144,7 +2139,7 @@
             `
             : "";
 
-        P.setHtmlIfChanged(body, `
+        body.innerHTML = `
             <div id="wd-cross-station-banner" class="notice-box mt-0 mb-2 fs-xs" style="display:none;"></div>
             <div id="wd-reserve-warn" class="notice-box notice-error mt-0 mb-2 fs-xs" style="display:none;"></div>
             <div id="wd-inflight-box" class="notice-box mt-0 mb-2 fs-xs" style="display:none;"></div>
@@ -2168,7 +2163,7 @@
                 ${esc(DEFAULT_WD_BTN_LABEL)}
             </button>
             <div id="wd-result-box" class="mt-3" style="display:none;"></div>
-        `);
+        `;
 
         const crossBannerEl = byId("wd-cross-station-banner");
         const reserveWarnEl = byId("wd-reserve-warn");
@@ -2226,16 +2221,16 @@
         const bindInflightRefreshButtons = () => {
             if (!inflightBox) return;
             inflightBox.querySelectorAll("button[data-wd-refresh-status]").forEach((rBtn) => {
-                rBtn.onclick = async () => {
+                rBtn.onclick = () => {
                     if (wdState.submitting || P.isPocketActionBusy()) return;
                     P.touchActivity();
-                    rBtn.disabled = true;
-                    rBtn.textContent = "SYNCING...";
-                    await P.refreshPocketState(false);
-                    if (activeDrawerMode === "withdraw" && !wdState.submitting) {
-                        renderWdInflightStatus();
-                        if (!wdState.justSucceeded) refreshWdQuote(false);
-                    }
+                    P.withButtonBusy(rBtn, "SYNCING...", async () => {
+                        await P.refreshPocketState(false);
+                        if (activeDrawerMode === "withdraw" && !wdState.submitting) {
+                            renderWdInflightStatus();
+                            if (!wdState.justSucceeded) refreshWdQuote(false);
+                        }
+                    });
                 };
             });
         };
