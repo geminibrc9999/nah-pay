@@ -1,4 +1,4 @@
-// nah-pay-app.js (v6.8) — Layer 3B: 4-Tab Router, Deep-Link & Multi-Tab Zap Controller, Live Receive/Scan QR Drawers, Keyless Shop Register & Public Inspector
+// nah-pay-app.js (v6.8.1) — Layer 3B: 4-Tab Router, Deep-Link & Multi-Tab Zap Controller, Live Receive/Scan QR Drawers, Keyless Shop Register & Public Inspector
 
 (function () {
     "use strict";
@@ -1235,7 +1235,7 @@
             if (atCapacity) {
                 P.setNoticeBox(
                     hintEl,
-                    `⚠️ <strong>Station Active Pocket Limit Reached:</strong> This Station cannot open new 0-balance Pockets via local zaps right now — your QR &amp; link below route payers to direct Bitcoin timechain settlement (or receive at <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer" class="txt-blue fw-700">nahkahmotors.com ↗</a>).`,
+                    `⚠️ <strong>Station Active Pocket Limit Reached:</strong> This Station cannot open new 0-balance Pockets via local zaps right now — your QR &amp; link below route payers to direct Bitcoin timechain settlement (or receive at <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer" class="txt-blue fw-700 nowrap">nahkahmotors.com ↗</a>).`,
                     true
                 );
                 return;
@@ -1410,8 +1410,8 @@
         const vaultAddr = K.normLower(posStationInfo.vault_address);
         const vaultLineHtml = vaultAddr
             ? `
-                <div class="mono fs-xs break-all txt-ink mt-1">
-                    🏛️ Hot Vault: <strong>${P.formatAddressHighlight(vaultAddr)}</strong>
+                <div class="mono fs-xs txt-ink mt-1">
+                    🏛️ Hot Vault: <strong class="break-all">${P.formatAddressHighlight(vaultAddr)}</strong>
                     <button type="button" class="zap-mini-btn" data-inspect-query="${esc(vaultAddr)}" data-inspect-station="${esc(activePosStationUrl)}">🔎 INSPECT</button>
                     <button type="button" class="zap-mini-btn" data-copy-text="${esc(vaultAddr)}">📋 COPY</button>
                 </div>
@@ -1421,8 +1421,8 @@
         P.setHtmlIfChanged(card, `
             <div class="mb-1">${desc.posHeadHtml}</div>
             ${desc.fixBtnHtml}
-            <div class="mono fs-xs break-all txt-ink">
-                ❄️ Cold Wallet: <strong>${P.formatAddressHighlight(posColdAddress)}</strong>
+            <div class="mono fs-xs txt-ink">
+                ❄️ Cold Wallet: <strong class="break-all">${P.formatAddressHighlight(posColdAddress)}</strong>
                 <button type="button" class="zap-mini-btn" data-copy-text="${esc(posColdAddress)}">📋 COPY</button>
             </div>
             ${vaultLineHtml}
@@ -1759,13 +1759,14 @@
                 const senderLabel = savedName
                     ? `${esc(savedName)} (${P.shortAddress(senderClean)})`
                     : P.shortAddress(senderClean);
+                const tcTrail = isInstantPocket ? "" : ` • ${P.timechainAddrLinkHtml(coldAddr, "nahkahmotors.com ↗", "txt-blue fw-700 nowrap")}`;
                 return {
                     sign: "+",
                     amountClass: isInstantPocket ? "txt-blue" : "txt-gold",
                     badgeHtml: isInstantPocket
                         ? ` <span class="txt-blue fs-xs fw-700">⚡ INSTANT</span>`
                         : `<span class="rail-badge-tc">⛓️ BITCOIN TIMECHAIN (CHECK BLOCK)</span>`,
-                    subHtml: `<span class="txt-muted">From: ${senderLabel}</span>${renderPayerActionButtonsHtml(senderClean, stationUrl, { allowZap: true, allowInspect: true, onDarkBg: false })}`
+                    subHtml: `<span class="txt-muted">From: ${senderLabel}</span>${renderPayerActionButtonsHtml(senderClean, stationUrl, { allowZap: true, allowInspect: true, onDarkBg: false })}${tcTrail}`
                 };
             }
         });
@@ -1817,7 +1818,7 @@
         `;
     }
 
-    function renderLookupDarkCard({ prefixHtml = "", title, monoSubHtml, bodyHtml, copyText, copyLabel }) {
+    function renderLookupDarkCard({ prefixHtml = "", title, monoSubHtml, bodyHtml, copyText, copyLabel, extraActionsHtml = "" }) {
         return `
             ${prefixHtml}
             <div class="card-dark mt-2 mb-0 fs-xs">
@@ -1826,6 +1827,7 @@
                 ${bodyHtml}
                 <div class="btn-row mt-2">
                     <button type="button" class="zap-mini-btn" data-copy-text="${esc(copyText)}">${esc(copyLabel)}</button>
+                    ${extraActionsHtml}
                 </div>
             </div>
         `;
@@ -1890,9 +1892,10 @@
                     setLookupResultHtml(renderLookupDarkCard({
                         title: "⛓️ 64-Character Bitcoin Timechain Transaction ID",
                         monoSubHtml: esc(parsed.txid),
-                        bodyHtml: `<div>Station Receipt IDs are 32 hexadecimal characters — copy this 64-character Bitcoin timechain TxID to check it on the sovereign explorer above.</div>`,
+                        bodyHtml: `<div>Station Receipt IDs are 32 hexadecimal characters — copy this 64-character Bitcoin timechain TxID to check it on the sovereign explorer below.</div>`,
                         copyText: parsed.txid,
-                        copyLabel: "📋 COPY TxID"
+                        copyLabel: "📋 COPY TxID",
+                        extraActionsHtml: P.timechainTxLinkHtml(parsed.txid, "⛓️ Verify on nahkahmotors.com ↗", "zap-mini-btn")
                     }));
                     return;
                 }
@@ -1902,9 +1905,10 @@
                     setLookupResultHtml(renderLookupDarkCard({
                         title: "⛓️ Bitcoin Timechain Self-Custody Address",
                         monoSubHtml: esc(parsed.address),
-                        bodyHtml: `<div>Station Pockets use modern Bitcoin (<span class="inline-code">bc1p...</span>) addresses — copy this <span class="inline-code">bc1q</span>, <span class="inline-code">1...</span>, or <span class="inline-code">3...</span> address to check direct Bitcoin timechain holdings on the sovereign explorer above.</div>`,
+                        bodyHtml: `<div>Station Pockets use modern Bitcoin (<span class="inline-code">bc1p...</span>) addresses — copy this <span class="inline-code">bc1q</span>, <span class="inline-code">1...</span>, or <span class="inline-code">3...</span> address to check direct Bitcoin timechain holdings on the sovereign explorer below.</div>`,
                         copyText: parsed.address,
-                        copyLabel: "📋 COPY ADDRESS"
+                        copyLabel: "📋 COPY ADDRESS",
+                        extraActionsHtml: P.timechainAddrLinkHtml(parsed.address, "⛓️ Verify on nahkahmotors.com ↗", "zap-mini-btn")
                     }));
                     return;
                 }
@@ -1976,13 +1980,18 @@
                     const senderClean = K.normLower(rcpt.sender_address);
                     const recipClean = K.normLower(rcpt.recipient_address);
                     const railUpper = String(rcpt.rail || "").trim().toUpperCase();
+                    const isTimechainReceipt = railUpper === "POCKET_DEPOSIT" || railUpper === "POCKET_WITHDRAW" || railUpper === "SPONSORED_WITHDRAW";
                     const isColdRecip = recipClean === posColdAddress;
                     const amtBig = K.nahBig(rcpt.amount_nah);
                     const opFeeBig = K.nahBig(rcpt.operator_fee_nah ?? 0);
                     const stSatsBig = K.nahBig(rcpt.station_fee_sats ?? 0);
-                    const rawJsonUrl = P.buildReceiptProofUrl(stationUrl, tid);
                     const senderName = P.findSavedPeerHandle(senderClean);
                     const recipName = isColdRecip ? "Shop Cold Wallet Register" : P.findSavedPeerHandle(recipClean);
+                    const vaultTargetAddr = K.normLower(stationInfo.vault_address);
+                    const explorerTargetAddr = railUpper === "POCKET_DEPOSIT" ? (vaultTargetAddr || recipClean) : recipClean;
+                    const explorerBtnHtml = isTimechainReceipt
+                        ? ` ${P.timechainAddrLinkHtml(explorerTargetAddr, "⛓️ Verify on nahkahmotors.com ↗", "zap-mini-btn")}`
+                        : "";
 
                     setLookupResultHtml(`
                         ${remoteBannerHtml}
@@ -2015,10 +2024,16 @@
                                 <span>• Timestamp:</span>
                                 <strong class="mono">${esc(P.formatLocalTime(rcpt.created_at, true))}</strong>
                             </div>
-                            <div class="quote-row-total fs-xs break-all">
-                                <div>• <strong>Receipt ID:</strong> <span class="mono">${esc(tid)}</span> <button type="button" class="zap-mini-btn" data-copy-text="${esc(tid)}">📋 COPY ID</button>${rawJsonUrl ? ` <a href="${esc(rawJsonUrl)}" target="_blank" rel="noopener noreferrer" class="receipt-proof-link">Raw Receipt ↗</a>` : ""}</div>
-                                <div class="mt-2">• <strong>From${senderName ? ` (${esc(senderName)})` : ""}:</strong> <span class="mono">${P.formatAddressHighlight(senderClean)}</span>${renderPayerActionButtonsHtml(senderClean, stationUrl, { allowZap: true, allowInspect: true, onDarkBg: false })}</div>
-                                <div class="mt-2">• <strong>To${recipName ? ` (${esc(recipName)})` : ""}:</strong> <span class="mono">${P.formatAddressHighlight(recipClean)}</span>${renderPayerActionButtonsHtml(recipClean, stationUrl, { allowZap: !isColdRecip, allowInspect: true, onDarkBg: false })}</div>
+                            ${isTimechainReceipt ? `
+                                <div class="quote-row">
+                                    <span>• Sovereign Explorer:</span>
+                                    <span>${P.timechainAddrLinkHtml(explorerTargetAddr, "nahkahmotors.com ↗", "txt-blue fw-700 nowrap")}</span>
+                                </div>
+                            ` : ""}
+                            <div class="quote-row-total fs-xs">
+                                <div>• <strong>Receipt ID:</strong> <span class="mono break-all">${esc(tid)}</span> <button type="button" class="zap-mini-btn" data-copy-text="${esc(tid)}">📋 COPY ID</button>${explorerBtnHtml}</div>
+                                <div class="mt-2">• <strong>From${senderName ? ` (${esc(senderName)})` : ""}:</strong> <span class="mono break-all">${P.formatAddressHighlight(senderClean)}</span>${renderPayerActionButtonsHtml(senderClean, stationUrl, { allowZap: true, allowInspect: true, onDarkBg: false })}</div>
+                                <div class="mt-2">• <strong>To${recipName ? ` (${esc(recipName)})` : ""}:</strong> <span class="mono break-all">${P.formatAddressHighlight(recipClean)}</span>${renderPayerActionButtonsHtml(recipClean, stationUrl, { allowZap: !isColdRecip, allowInspect: true, onDarkBg: false })}</div>
                             </div>
                         </div>
                     `);
@@ -2076,7 +2091,8 @@
                             <div>• Signed Reserve Proof #${esc(porSeq)}: <strong>${esc(P.formatLocalTime(porRoot.por_root_ts, true))}</strong></div>
                         `,
                         copyText: vaultAddr,
-                        copyLabel: "📋 COPY VAULT bc1p"
+                        copyLabel: "📋 COPY VAULT bc1p",
+                        extraActionsHtml: P.timechainAddrLinkHtml(vaultAddr, "⛓️ Verify on nahkahmotors.com ↗", "zap-mini-btn")
                     }));
                     return;
                 }
@@ -2088,7 +2104,7 @@
                         monoSubHtml: P.formatAddressHighlight(stSignAddr),
                         bodyHtml: `
                             <div>
-                                This internal cryptographic signing key (<span class="mono">${esc(liveStationInfo.station_pubkey_hex)}</span>) signs payment receipts and 1-for-1 reserve proofs. Customer reserves are held in the Station's Hot Vault (<button type="button" class="zap-mini-btn" data-inspect-query="${esc(vaultAddr)}" data-inspect-station="${esc(stationUrl)}">🔎 INSPECT HOT VAULT</button>).
+                                This internal cryptographic signing key (<span class="mono break-all">${esc(liveStationInfo.station_pubkey_hex)}</span>) signs payment receipts and 1-for-1 reserve proofs. Customer reserves are held in the Station's Hot Vault (<button type="button" class="zap-mini-btn" data-inspect-query="${esc(vaultAddr)}" data-inspect-station="${esc(stationUrl)}">🔎 INSPECT HOT VAULT</button>).
                             </div>
                         `,
                         copyText: stSignAddr,
@@ -2147,7 +2163,7 @@
                     pendingDeposits: stSnap.pending_deposits,
                     pendingWithdrawals: stSnap.pending_withdrawals,
                     allowCancelPrep: false,
-                    showExplorerLinks: false,
+                    showExplorerLinks: true,
                     includeSeconds: true,
                     cardExtraClass: "mt-2"
                 });
@@ -2161,8 +2177,8 @@
                         <div class="mb-1">
                             <span class="mono fw-700 txt-ink">${esc(roleHeadline)}</span>
                         </div>
-                        <div class="mono fs-xs break-all mb-2">
-                            ${P.formatAddressHighlight(cleanAddr)}${renderPayerActionButtonsHtml(cleanAddr, stationUrl, { allowZap: !isColdReg, allowInspect: false, onDarkBg: false })}
+                        <div class="mono fs-xs mb-2">
+                            <span class="break-all">${P.formatAddressHighlight(cleanAddr)}</span>${renderPayerActionButtonsHtml(cleanAddr, stationUrl, { allowZap: !isColdReg, allowInspect: false, onDarkBg: false })} ${P.timechainAddrLinkHtml(cleanAddr, "⛓️ nahkahmotors.com ↗", "zap-mini-btn")}
                         </div>
                         <div class="quote-row">
                             <span>• Pocket Balance on Station:</span>
@@ -2331,8 +2347,7 @@
                                 sale: posActiveSale,
                                 allowCounterTap: true,
                                 headline: `⏳ PAYMENT SENT ON BITCOIN TIMECHAIN (WAITING FOR 1ST BLOCK • ${matchCode})`,
-                                bodyHtml: `Buyer sent <strong>${K.formatNahInt(txAmtBig)}</strong> on the Bitcoin timechain — turns green automatically once confirmed in a block.`,
-                                preserveExistingSingleBanner: true
+                                bodyHtml: `Buyer sent <strong>${K.formatNahInt(txAmtBig)}</strong> on the Bitcoin timechain — turns green automatically once confirmed in a block.`
                             });
                         }
                     }
@@ -2421,7 +2436,7 @@
                                 verb: "CONFIRMED",
                                 headlineSuffix: " ON BITCOIN TIMECHAIN",
                                 matchCode: confirmedCode,
-                                detailHtml: `${esc(blkTxt)}${payerTxt} • <button type="button" class="zap-mini-btn" data-copy-text="${esc(hit.txid)}">📋 COPY TxID</button>`,
+                                detailHtml: `${esc(blkTxt)}${payerTxt} • <button type="button" class="zap-mini-btn" data-copy-text="${esc(hit.txid)}">📋 COPY TxID</button> ${P.timechainTxLinkHtml(hit.txid, "nahkahmotors.com ↗", "zap-mini-btn")}`,
                                 singlePaidStatusText: `✓ Direct Bitcoin timechain payment confirmed (${blkTxt}).`,
                                 clearStaticMempool: Boolean(posActiveSale.verifiedExitCounts.size === 0 && posActiveSale.watchedMempoolTxids.size === 0)
                             });
@@ -2441,7 +2456,7 @@
                                 sale: posActiveSale,
                                 allowCounterTap,
                                 headline: `⏳ PAYMENT SEEN ON BITCOIN TIMECHAIN (WAITING FOR 1ST BLOCK${codeSuffix})`,
-                                bodyHtml: `Buyer sent <strong>${K.formatNahInt(hit.amountNahBig)}</strong> on the Bitcoin timechain — turns green automatically once confirmed in a block (<button type="button" class="zap-mini-btn" data-copy-text="${esc(hit.txid)}">📋 COPY TxID</button>).`
+                                bodyHtml: `Buyer sent <strong>${K.formatNahInt(hit.amountNahBig)}</strong> on the Bitcoin timechain — turns green automatically once confirmed in a block (<button type="button" class="zap-mini-btn" data-copy-text="${esc(hit.txid)}">📋 COPY TxID</button> ${P.timechainTxLinkHtml(hit.txid, "nahkahmotors.com ↗", "zap-mini-btn")}).`
                             });
                         }
                     }
