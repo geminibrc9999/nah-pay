@@ -1,4 +1,4 @@
-// nah-pay-pocket.js (v6.8.1) — Layer 2: Station Transport, Unified PoR Gate, Keyless-Pad Seed Import, Dashboard & Zap Hub
+// nah-pay-pocket.js (v6.8.2) — Layer 2: Station Transport, Unified PoR Gate, Keyless-Pad Seed Import, Dashboard & Zap Hub
 
 (function () {
     "use strict";
@@ -2459,28 +2459,20 @@
             } else if (!walletStateSnap) {
                 setHtmlIfChanged(subEl, esc(navigator.onLine === false ? "Reconnect to sync Pocket balance with your Station." : "Syncing Pocket balance with Station..."));
             } else {
-                const { baseFloorBig, openFloorBig, minTapBig, minKeepOpenZapBig, minFirstZapReadyBig } = getPocketZapFloorBounds(pocketStationInfo);
+                const { baseFloorBig, openFloorBig, sendFeePpm, minKeepOpenZapBig } = getPocketZapFloorBounds(pocketStationInfo);
                 const maxPartial = K.nahBig(walletStateSnap.pocket_bounds && walletStateSnap.pocket_bounds.max_partial_send_nah);
-                const maxSpend = K.nahBig(walletStateSnap.pocket_bounds && walletStateSnap.pocket_bounds.max_spendable_send_nah);
+                const feeLabel = sendFeePpm > 0 ? `${formatFeeRatePlain(sendFeePpm)} local zap fee` : "Free local zaps";
 
                 let subTxt;
                 if (balBig === 0n) {
-                    if (isStationAtPocketCapacity(pocketStationInfo)) {
-                        subTxt = "0-Balance Pocket • Station active Pocket limit reached (use nahkahmotors.com)";
-                    } else {
-                        subTxt = minFirstZapReadyBig > openFloorBig
-                            ? `0-Balance Pocket • Min ${K.formatNahInt(openFloorBig)} to open (${minFirstZapReadyBig.toLocaleString("en-US")}+ nahs to zap & stay open)`
-                            : `0-Balance Pocket • Min ${K.formatNahInt(openFloorBig)} first zap or top-up to open`;
-                    }
+                    subTxt = isStationAtPocketCapacity(pocketStationInfo)
+                        ? "Station active Pocket limit reached (use nahkahmotors.com)"
+                        : `Min ${K.formatNahInt(openFloorBig)} to open • ${feeLabel}`;
                 } else if (balBig < minKeepOpenZapBig || maxPartial === 0n) {
                     const shortfall = minKeepOpenZapBig > balBig ? (minKeepOpenZapBig - balBig) : 1n;
-                    subTxt = maxSpend >= minTapBig
-                        ? `Keep-Open Zap Floor: ${K.formatNahInt(minKeepOpenZapBig)} (+${K.formatNahInt(shortfall)} more) • Empty to 0: ${K.formatNahInt(maxSpend)}`
-                        : `Below ${K.formatNahInt(minKeepOpenZapBig)} zap floor • Top up +${K.formatNahInt(shortfall)} more to zap`;
-                } else if (maxSpend > maxPartial) {
-                    subTxt = `Zap Budget (Keep Open): ${K.formatNahInt(maxPartial)} • Empty to 0: ${K.formatNahInt(maxSpend)}`;
+                    subTxt = `Top up +${K.formatNahInt(shortfall)} to zap & keep Pocket open (${K.formatNahInt(baseFloorBig)} min)`;
                 } else {
-                    subTxt = `1-Tap Zap Budget: ${K.formatNahInt(maxPartial)} • Min Open Balance: ${K.formatNahInt(baseFloorBig)}`;
+                    subTxt = `Active Pocket • ${feeLabel}`;
                 }
                 setHtmlIfChanged(subEl, esc(subTxt));
             }
