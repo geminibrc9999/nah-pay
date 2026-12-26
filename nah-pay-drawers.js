@@ -1,4 +1,4 @@
-// nah-pay-drawers.js (v6.8) — Layer 3A: Drawer Shell, GET Quote Runner & Signed Ceremonies (Send, Top-Up & Withdraw)
+// nah-pay-drawers.js (v6.8.1) — Layer 3A: Drawer Shell, GET Quote Runner & Signed Ceremonies (Send, Top-Up & Withdraw)
 
 (function () {
     "use strict";
@@ -393,7 +393,7 @@
         badgeEl.style.display = "block";
         P.setHtmlIfChanged(badgeEl, `
             <div class="flex-between">
-                <div class="flex-1">${esc(prefixText)}${P.formatAddressHighlight(cleanAddr)}</div>
+                <div class="flex-1">${esc(prefixText)}<span class="break-all">${P.formatAddressHighlight(cleanAddr)}</span></div>
                 <button type="button" class="zap-mini-btn" data-copy-text="${esc(cleanAddr)}">📋 COPY</button>
             </div>
             ${memoHtml}
@@ -585,18 +585,25 @@
         }
     }
 
-    function renderTimechainBroadcastCard({ headline, detailHtml, txid }) {
+    function renderTimechainBroadcastCard({ headline, detailHtml, txid, receiptId = "", stationUrl = "" }) {
         const cleanTx = K.cleanHex64(txid) || String(txid ?? "").trim();
+        const cleanRid = K.normLower(receiptId);
+        const normSt = stationUrl ? K.tryNormalizeStationUrl(stationUrl, true) : "";
+        const stAttr = normSt ? ` data-inspect-station="${esc(normSt)}"` : "";
+        const inspectBtnHtml = K.isHexStr(cleanRid, 32)
+            ? `<button type="button" class="zap-mini-btn" data-inspect-query="${esc(cleanRid)}"${stAttr}>🔎 INSPECT RECEIPT</button>`
+            : "";
         return `
             <div class="card-dark mb-0">
                 <div class="txt-blue fw-700 mb-1">${esc(headline)}</div>
-                <div class="fs-xs break-all">
+                <div class="fs-xs">
                     ${detailHtml}<br>
-                    TxID: <span class="mono txt-white">${esc(cleanTx)}</span>
+                    TxID: <span class="mono txt-white break-all">${esc(cleanTx)}</span>
                 </div>
                 <div class="btn-row mt-2">
                     <button type="button" class="zap-mini-btn" data-copy-text="${esc(cleanTx)}">📋 COPY TxID</button>
                     ${P.timechainTxLinkHtml(cleanTx, "Verify on nahkahmotors.com ↗", "zap-mini-btn")}
+                    ${inspectBtnHtml}
                 </div>
             </div>
         `;
@@ -818,7 +825,7 @@
                 <div class="mb-1">
                     <span class="match-code-chip">RECEIPT CODE ${esc(matchCode)}</span>
                 </div>
-                <div class="fs-xs break-all">
+                <div class="fs-xs">
                     ${rcptOk ? "✓ Signed Station Receipt Verified" : "🚨 Receipt signature verification failed"}${proofLink}<br>
                     Remaining Pocket: <strong class="txt-blue">${K.formatNahInt(remainingBal)}</strong>
                 </div>
@@ -927,7 +934,7 @@
             const info = P.getPocketStationInfo();
             if (curBal === 0n) {
                 return P.isStationAtPocketCapacity(info)
-                    ? `⚠️ <strong>Station Active Pocket Limit Reached:</strong> Your Pocket balance is <strong>0 nahs</strong> and this Station cannot open new Pockets right now — send or receive directly on the Bitcoin timechain at <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer" class="txt-blue fw-700">nahkahmotors.com ↗</a>.`
+                    ? `⚠️ <strong>Station Active Pocket Limit Reached:</strong> Your Pocket balance is <strong>0 nahs</strong> and this Station cannot open new Pockets right now — send or receive directly on the Bitcoin timechain at <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer" class="txt-blue fw-700 nowrap">nahkahmotors.com ↗</a>.`
                     : ZERO_BAL_HINT_HTML;
             }
             const bounds = P.getPocketZapFloorBounds(info);
@@ -1135,7 +1142,7 @@
                 return;
             }
             if (amtBig > liveMaxPayNow) {
-                setQuoteErrorHtml(quoteEl, `⚠️ Single-zap limit on this Station is <strong>${K.formatNahInt(liveMaxPayNow)}</strong> — send larger payments directly on the Bitcoin timechain at <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer" class="txt-purple fw-700">nahkahmotors.com ↗</a>.`);
+                setQuoteErrorHtml(quoteEl, `⚠️ Single-zap limit on this Station is <strong>${K.formatNahInt(liveMaxPayNow)}</strong> — send larger payments directly on the Bitcoin timechain at <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer" class="txt-purple fw-700 nowrap">nahkahmotors.com ↗</a>.`);
                 return;
             }
 
@@ -1466,7 +1473,7 @@
     function renderEmptyNahDepositHtml(dc) {
         const leadCard = (leadHtml, subHtml, extraHtml = "") =>
             `<div class="txt-blue fw-700 mb-1">${leadHtml}</div><div class="fs-xs">${subHtml}</div>${extraHtml}`;
-        const bridgeHint = `<div class="fs-xs mt-2">🔄 Holding <strong>nahs</strong> in a <span class="inline-code">bc1q...</span> address on <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer" class="txt-blue fw-700">nahkahmotors.com ↗</a>? Send them to your <span class="inline-code">bc1p</span> address above first.</div>`;
+        const bridgeHint = `<div class="fs-xs mt-2">🔄 Holding <strong>nahs</strong> in a <span class="inline-code">bc1q...</span> address on <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer" class="txt-blue fw-700 nowrap">nahkahmotors.com ↗</a>? Send them to your <span class="inline-code">bc1p</span> address above first.</div>`;
 
         if (dc.lockedNahCnt > 0) {
             const plural = dc.lockedNahCnt > 1 ? "s" : "";
@@ -1581,7 +1588,7 @@
 
                 body.innerHTML = `
                     <div class="notice-box mt-0 mb-2 fs-xs">
-                        💡 <strong>At a shop counter with 0 nahs Pocket balance?</strong> Top-ups take 3 Bitcoin timechain confirmations (~30 mins). To pay a counter QR right away from your confirmed <strong>nahs</strong>, copy the shop's <span class="inline-code">bc1p</span> address and send from your Cool Wallet at <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer" class="txt-blue fw-700">nahkahmotors.com ↗</a> — then top up this Pocket for 0.1s taps next visit.
+                        💡 <strong>At a shop counter with 0 nahs Pocket balance?</strong> Top-ups take 3 Bitcoin timechain confirmations (~30 mins). To pay a counter QR right away from your confirmed <strong>nahs</strong>, copy the shop's <span class="inline-code">bc1p</span> address and send from your Cool Wallet at <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer" class="txt-blue fw-700 nowrap">nahkahmotors.com ↗</a> — then top up this Pocket for 0.1s taps next visit.
                     </div>
                     <div id="dep-summary-card" class="card-dark mt-0 mb-3 fs-xs"></div>
                     <div class="sub-heading mb-1">TOP-UP AMOUNT IN WHOLE-NUMBER nahs</div>
@@ -1612,11 +1619,11 @@
                     const liveVaultAddr = K.normLower(liveInfoNow && liveInfoNow.vault_address);
                     const vaultHeaderHtml = liveVaultAddr
                         ? `
-                            <div class="mb-1 break-all">• Target Station: <strong class="txt-gold">${esc(P.formatShopChipLabel(liveStUrl))}</strong></div>
-                            <div class="mb-2 break-all">
-                                • Hot Vault: <strong>${P.formatAddressHighlight(liveVaultAddr)}</strong>
+                            <div class="mb-1">• Target Station: <strong class="txt-gold">${esc(P.formatShopChipLabel(liveStUrl))}</strong></div>
+                            <div class="mb-2">
+                                • Hot Vault: <strong class="mono break-all">${P.formatAddressHighlight(liveVaultAddr)}</strong>
                                 <button type="button" class="zap-mini-btn" data-copy-text="${esc(liveVaultAddr)}">📋 COPY</button>
-                                ${P.timechainAddrLinkHtml(liveVaultAddr, "nahkahmotors.com ↗", "txt-gold fw-700")}
+                                ${P.timechainAddrLinkHtml(liveVaultAddr, "nahkahmotors.com ↗", "txt-gold fw-700 nowrap")}
                             </div>
                         `
                         : "";
@@ -1701,7 +1708,7 @@
                     const availCapNow = calcAvailCap();
                     if (availCapNow === 0n) {
                         return failDepPreview(
-                            `⚠️ Your Pocket balance plus pending top-ups has reached this Station's Pocket limit (<strong>${K.formatNahInt(maxPocketBig)}</strong>) — keep long-term wealth offline at nahkahmotors.com.`
+                            `⚠️ Your Pocket balance plus pending top-ups has reached this Station's Pocket limit (<strong>${K.formatNahInt(maxPocketBig)}</strong>) — keep long-term wealth offline at <span class="nowrap">nahkahmotors.com</span>.`
                         );
                     }
 
@@ -1723,7 +1730,7 @@
 
                     if (curBal === 0n) {
                         if (P.isStationAtPocketCapacity(liveInfo)) {
-                            return failDepPreview("⚠️ This Station has reached its active Pocket limit — use direct Bitcoin timechain self-custody at nahkahmotors.com.");
+                            return failDepPreview(`⚠️ This Station has reached its active Pocket limit — use direct Bitcoin timechain self-custody at <span class="nowrap">nahkahmotors.com</span>.`);
                         }
                         const openFloor = boundsNow.openFloorBig;
                         if (amtBig < openFloor) {
@@ -1759,7 +1766,7 @@
                                 : maxDepFitBig >= boundsNow.openFloorBig
                         );
                         return failDepPreview(
-                            `⚠️ Top-up would exceed this Station's Pocket limit (<strong>${K.formatNahInt(maxPocketBig)}</strong>; remaining room: <strong>${K.formatNahInt(availCapNow)}</strong>) — keep long-term wealth offline at nahkahmotors.com.`,
+                            `⚠️ Top-up would exceed this Station's Pocket limit (<strong>${K.formatNahInt(maxPocketBig)}</strong>; remaining room: <strong>${K.formatNahInt(availCapNow)}</strong>) — keep long-term wealth offline at <span class="nowrap">nahkahmotors.com</span>.`,
                             canOfferRoom ? renderSetAmountChipHtml(maxDepFitBig, "MAX ROOM") : ""
                         );
                     }
@@ -1940,13 +1947,16 @@
                             if (isCreditedNow) {
                                 curBal = K.nahBig((depResp.pocket_sync && depResp.pocket_sync.pocket_nahs) ?? (curBal + attemptSigned.amountNahBig));
                             }
+                            const creditedRid = isCreditedNow ? K.normLower(depResp.deposit && depResp.deposit.deposit_id) : "";
                             applyLocalSpentDeposit(attemptSigned, isCreditedNow);
                             return renderTimechainBroadcastCard({
                                 headline: isCreditedNow ? "✅ BITCOIN TIMECHAIN TOP-UP CREDITED!" : "✅ BITCOIN TIMECHAIN TOP-UP SENT!",
                                 detailHtml: isCreditedNow
                                     ? "Confirmed on the Bitcoin timechain (3+ blocks) and credited to your Pocket."
                                     : "Credits automatically after 3 Bitcoin timechain confirmations.",
-                                txid: attemptSigned.txid
+                                txid: attemptSigned.txid,
+                                receiptId: creditedRid,
+                                stationUrl: liveStUrl
                             });
                         },
                         recoverAfterErrorFn: async (err) => {
@@ -1979,7 +1989,9 @@
                                     return renderTimechainBroadcastCard({
                                         headline: "✅ BITCOIN TIMECHAIN TOP-UP CREDITED!",
                                         detailHtml: "Confirmed on the Bitcoin timechain (3+ blocks) and credited to your Pocket.",
-                                        txid: attemptSigned.txid
+                                        txid: attemptSigned.txid,
+                                        receiptId: hitDepReceipt.transfer_id,
+                                        stationUrl: liveStUrl
                                     });
                                 }
                             }
@@ -2304,7 +2316,7 @@
                             <button type="button" data-wd-refresh-status="1" class="zap-mini-btn">↻ SYNC STATUS</button>
                         </div>
                         <div>
-                            Waiting to reach 3 Bitcoin timechain confirmations before starting another withdrawal (${P.timechainTxLinkHtml(inflightW.txid, "nahkahmotors.com ↗", "txt-blue fw-700")} <button type="button" class="zap-mini-btn" data-copy-text="${esc(inflightW.txid)}">📋 COPY TxID</button>).
+                            Waiting to reach 3 Bitcoin timechain confirmations before starting another withdrawal (${P.timechainTxLinkHtml(inflightW.txid, "nahkahmotors.com ↗", "txt-blue fw-700 nowrap")} <button type="button" class="zap-mini-btn" data-copy-text="${esc(inflightW.txid)}">📋 COPY TxID</button>).
                         </div>
                     `,
                     false
@@ -2375,7 +2387,7 @@
                     ? renderSetAmountChipHtml(liveMinWd, "MIN PAYOUT")
                     : "";
                 return warnSpan(
-                    `⚠️ Minimum cross-Station Bitcoin timechain payout is <strong>${K.formatNahInt(liveMinWd)}</strong> — to pay <strong>${K.formatNahInt(amtBig)}</strong> directly on the Bitcoin timechain without overpaying, send from Cool Wallet at <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer" class="txt-purple fw-700">nahkahmotors.com ↗</a> (or withdraw to <strong>SELF</strong> first).`,
+                    `⚠️ Minimum cross-Station Bitcoin timechain payout is <strong>${K.formatNahInt(liveMinWd)}</strong> — to pay <strong>${K.formatNahInt(amtBig)}</strong> directly on the Bitcoin timechain without overpaying, send from Cool Wallet at <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer" class="txt-purple fw-700 nowrap">nahkahmotors.com ↗</a> (or withdraw to <strong>SELF</strong> first).`,
                     minPayoutChip
                 );
             }
@@ -2665,14 +2677,16 @@
             }, "MAX");
         }
 
-        const renderWdBroadcastSuccessHtml = (amtBig, cleanR, txid, rcptOk = true) => {
+        const renderWdBroadcastSuccessHtml = (amtBig, cleanR, txid, rcptOk = true, receiptId = "", stationUrl = "") => {
             const warnLine = rcptOk
                 ? ""
-                : `<br><span class="txt-gold">⚠️ Station receipt signature could not be verified — verify TxID on nahkahmotors.com.</span>`;
+                : `<br><span class="txt-gold">⚠️ Station receipt signature could not be verified — verify TxID on <span class="nowrap">nahkahmotors.com</span>.</span>`;
             return renderTimechainBroadcastCard({
                 headline: "✅ BITCOIN TIMECHAIN PAYOUT SENT!",
-                detailHtml: `Sent <strong>${K.formatNahInt(amtBig)}</strong> to ${esc(cleanR)}${warnLine}`,
-                txid
+                detailHtml: `Sent <strong>${K.formatNahInt(amtBig)}</strong> to <span class="mono break-all">${esc(cleanR)}</span>${warnLine}`,
+                txid,
+                receiptId: rcptOk ? receiptId : "",
+                stationUrl
             });
         };
 
@@ -2705,7 +2719,7 @@
                 : Boolean(finalResp && finalResp.already_confirmed);
             K.markSessionOutpointsSpent(sc.spent_user_outpoints);
             retryableSignedWd = null;
-            return { txid: sc.txid, rcptOk };
+            return { txid: sc.txid, rcptOk, receiptId: sc.withdrawal_id };
         };
 
         const submitWithdrawFlow = async (reuseSigned = null) => {
@@ -2764,7 +2778,7 @@
             let preparedTxid = reuseSigned ? reuseSigned.signedConf.txid : "";
             let selectedFeeOps = reuseSigned ? (reuseSigned.signedConf.spent_user_outpoints || []) : [];
 
-            const finalizeWithdrawSuccess = (outTxid, rcptVerified = true) => {
+            const finalizeWithdrawSuccess = (outTxid, rcptVerified = true, receiptId = "") => {
                 const cleanTx = K.cleanHex64(outTxid);
                 if (cleanTx && rcptVerified) {
                     if (cleanR !== myAddr && cleanR !== P.getStationColdAddress(liveInfo)) {
@@ -2779,7 +2793,7 @@
                         txid: cleanTx
                     });
                 }
-                return renderWdBroadcastSuccessHtml(amtBig, cleanR, cleanTx || outTxid, rcptVerified);
+                return renderWdBroadcastSuccessHtml(amtBig, cleanR, cleanTx || outTxid, rcptVerified, receiptId, liveStation);
             };
 
             await runDrawerSubmission({
@@ -2794,7 +2808,7 @@
                 executeFn: async () => {
                     if (reuseSigned) {
                         const confRes = await postWithdrawConfirm(reuseSigned.signedConf, liveStation, liveInfo, cleanR, amtBig);
-                        return finalizeWithdrawSuccess(confRes.txid, confRes.rcptOk);
+                        return finalizeWithdrawSuccess(confRes.txid, confRes.rcptOk, confRes.receiptId);
                     }
 
                     if (isSpons) {
@@ -2825,7 +2839,8 @@
                             minFeeBig: 1n,
                             maxFeeBig: sMaxFeeBig
                         });
-                        return finalizeWithdrawSuccess(outTxid, rcptOk);
+                        const sponsRid = K.normLower((finalResp && finalResp.receipt && finalResp.receipt.transfer_id) || (finalResp && finalResp.withdrawal_id));
+                        return finalizeWithdrawSuccess(outTxid, rcptOk, sponsRid);
                     }
 
                     const coins = await P.fetchPocketTimechainCoins(false);
@@ -2939,7 +2954,7 @@
                     };
 
                     const confRes = await postWithdrawConfirm(signedConf, liveStation, liveInfo, cleanR, amtBig);
-                    return finalizeWithdrawSuccess(confRes.txid, confRes.rcptOk);
+                    return finalizeWithdrawSuccess(confRes.txid, confRes.rcptOk, confRes.receiptId);
                 },
                 recoverAfterErrorFn: async (err) => {
                     const afterSnap = P.getWalletStateSnap();
@@ -3000,7 +3015,7 @@
                         if (hitPend || hitVerified) {
                             if (selectedFeeOps.length > 0) K.markSessionOutpointsSpent(selectedFeeOps);
                             retryableSignedWd = null;
-                            return finalizeWithdrawSuccess(candTxid, hitVerified);
+                            return finalizeWithdrawSuccess(candTxid, hitVerified, hitRcpt ? targetWid : "");
                         }
                     }
                     if (retryableSignedWd && ((err && err.isClientReject) || !isPreparedLockStillWaiting(preparedWdId, retryableSignedWd))) {
