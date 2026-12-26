@@ -1,9 +1,9 @@
-// nah-pay-pocket.js (v6.4) — Layer 2: Station Transport, Unified PoR Gate, Keyless-Pad Seed Import, Dashboard & Zap Hub
+// nah-pay-pocket.js (v6.5) — Layer 2: Station Transport, Unified PoR Gate, Keyless-Pad Seed Import, Dashboard & Zap Hub
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "6.4";
+    const BUILD_ID = "6.5";
     const K = window.NahPayKeys;
     if (!K || typeof K.runSelfTest !== "function" || typeof K.assertBuildVersion !== "function") {
         throw new Error("Wallet modules (nah-pay-keys.js & nah-pay-core.js) must load before nah-pay-pocket.js.");
@@ -37,6 +37,16 @@
 
     const byId = (id) => document.getElementById(id);
     const esc = (v) => K.escapeHtml(v);
+
+    function hideAndClearElements(...elsOrIds) {
+        for (const item of elsOrIds) {
+            const el = typeof item === "string" ? byId(item) : item;
+            if (el) {
+                el.style.display = "none";
+                el.innerHTML = "";
+            }
+        }
+    }
 
     // --- 1. RUNTIME STATE (STATION, SESSION, DEEP-LINK HOOK, SHOPS, PEERS & BOARD) ---
     let activePocketStationUrl = DEFAULT_STATION_URL;
@@ -369,11 +379,8 @@
     function buildReceiptProofUrl(stationUrl, transferId) {
         const tid = K.normLower(transferId);
         if (!K.isHexStr(tid, 32)) return "";
-        try {
-            return `${K.normalizeStationUrl(stationUrl || activePocketStationUrl, true)}/station/v1/receipt/${tid}`;
-        } catch (e) {
-            return "";
-        }
+        const normSt = K.tryNormalizeStationUrl(stationUrl || activePocketStationUrl, true);
+        return normSt ? `${normSt}/station/v1/receipt/${tid}` : "";
     }
 
     function renderReceiptProofAnchorHtml(stationUrl, transferId, onDarkBg = false) {
@@ -592,8 +599,7 @@
         if (!el) return;
         const msg = String(htmlMsg ?? "").trim();
         if (!msg) {
-            el.style.display = "none";
-            el.innerHTML = "";
+            hideAndClearElements(el);
             return;
         }
         el.classList.toggle("notice-error", Boolean(isError));
@@ -632,11 +638,11 @@
     function loadSavedShopsFromStorage() {
         const out = [DEFAULT_STATION_URL];
         for (const u of readStorageJsonArray(SAVED_SHOPS_KEY)) {
-            try {
-                const norm = K.normalizeStationUrl(u, true);
-                if (!out.includes(norm)) out.push(norm);
+            const norm = K.tryNormalizeStationUrl(u, true);
+            if (norm && !out.includes(norm)) {
+                out.push(norm);
                 if (out.length >= 8) break;
-            } catch (e) {}
+            }
         }
         savedShops = out;
     }
@@ -656,8 +662,7 @@
     }
 
     function removeSavedShop(rawUrl) {
-        let norm = String(rawUrl || "").trim();
-        try { norm = K.normalizeStationUrl(norm, true); } catch (e) {}
+        const norm = K.tryNormalizeStationUrl(rawUrl, true) || String(rawUrl || "").trim();
         if (!norm || norm === DEFAULT_STATION_URL) return;
         savedShops = savedShops.filter((u) => u !== norm);
         saveShopsToStorage();
@@ -668,8 +673,7 @@
         const bar = byId("pocket-saved-shops");
         if (!bar) return;
         if (savedShops.length <= 1 && activePocketStationUrl === DEFAULT_STATION_URL) {
-            bar.style.display = "none";
-            bar.innerHTML = "";
+            hideAndClearElements(bar);
             return;
         }
         const list = savedShops.includes(activePocketStationUrl) ? savedShops : [...savedShops, activePocketStationUrl];
@@ -764,8 +768,7 @@
 
     function normalizeClockKey(stationUrl) {
         const raw = String(stationUrl || activePocketStationUrl || "").trim();
-        if (!raw) return "";
-        try { return K.normalizeStationUrl(raw, true); } catch (e) { return raw; }
+        return K.tryNormalizeStationUrl(raw, true) || raw;
     }
 
     function getServerClockOffsetSec(stationUrl = activePocketStationUrl) {
@@ -1530,10 +1533,7 @@
             badgeEl.className = "pill-badge pill-amber mb-0";
             badgeEl.textContent = "🛡️ 1-FOR-1 PROOF: CHECKING...";
         }
-        ["pocket-por-box", "pocket-pending-box"].forEach((id) => {
-            const el = byId(id);
-            if (el) { el.style.display = "none"; el.innerHTML = ""; }
-        });
+        hideAndClearElements("pocket-por-box", "pocket-pending-box");
         resetZapPeerFormInputs();
     }
 
@@ -1884,8 +1884,15 @@
             }
         }
 
-        if (!pocketStationInfo) await connectPocketStation(activePocketStationUrl, true, false);
-        else {
+        if (!pocketStationInfo) {
+            const connected = await connectPocketStation(activePocketStationUrl, true, false);
+            if (!connected && isUnlockedFor(account.address)) {
+                await renderPocketDashboardUi();
+                if (hasPendingDeepLink() && !tryConsumePendingDeepLink(true, false)) {
+                    syncPendingDeepLinkNotice(false);
+                }
+            }
+        } else {
             await refreshPocketState(false);
             refreshZapBoard(false).catch(() => {});
         }
@@ -2301,7 +2308,7 @@
         } catch (err) {
             if (mySeq !== pocketRefreshSeq || !isUnlockedFor(myAddr)) return false;
             if (isManual) showPocketNotice("❌ " + esc((err && err.message) || "Could not sync Pocket balance"), true);
-            else syncPendingDeepLinkNotice(false);
+            else if (!tryConsumePendingDeepLink(true, false)) syncPendingDeepLinkNotice(false);
             await renderPocketDashboardUi();
             return false;
         }
@@ -2407,8 +2414,7 @@
                 includeSeconds: false
             });
             if (!cardsHtml) {
-                pendBox.style.display = "none";
-                pendBox.innerHTML = "";
+                hideAndClearElements(pendBox);
             } else {
                 pendBox.style.display = "block";
                 pendBox.innerHTML = `<div class="sub-heading">⏳ ACTIVE BITCOIN TIMECHAIN SETTLEMENTS</div>${cardsHtml}`;
@@ -2452,7 +2458,11 @@
             if (!p || typeof p !== "object") continue;
             const addr = K.normLower(p.address);
             if (!K.isValidP2trAddress(addr) || out.some((x) => x.address === addr)) continue;
-            out.push({ address: addr, handle: K.truncateUtf8Str(p.handle || "", 28), stationUrl: K.normalizeOptionalStationUrl(p.stationUrl || "", true) });
+            out.push({
+                address: addr,
+                handle: K.truncateUtf8Str(p.handle || "", 28),
+                stationUrl: K.tryNormalizeStationUrl(p.stationUrl || "", true)
+            });
             if (out.length >= 32) break;
         }
         savedZapPeers = out;
@@ -2480,8 +2490,7 @@
         }
 
         const handle = K.truncateUtf8Str(rawHandle || "", 28);
-        let normSt = "";
-        try { normSt = K.normalizeOptionalStationUrl(rawStationUrl || "", true); } catch (e) {}
+        const normSt = K.tryNormalizeStationUrl(rawStationUrl, true);
 
         const existing = findSavedPeer(cleanAddr);
         if (existing) {
@@ -2498,8 +2507,7 @@
 
     async function harvestPeersFromTransfers(txList, myAddr, stationUrl = activePocketStationUrl, stationPubkeyHex = "") {
         if (!Array.isArray(txList) || !txList.length || !stationPubkeyHex) return;
-        let normSt = "";
-        try { normSt = K.normalizeOptionalStationUrl(stationUrl || "", true); } catch (e) {}
+        const normSt = K.tryNormalizeStationUrl(stationUrl, true);
         let changed = false;
 
         for (const tx of txList) {
@@ -2738,7 +2746,7 @@
         BUILD_ID,
         DEFAULT_STATION_URL, POCKET_STATION_KEY, POS_STATION_KEY, HIGH_MINER_FEE_WARN_SATS,
         EVT_TEARDOWN_DRAWERS, EVT_WITHDRAW_LOCK_CLEARED,
-        byId, esc, renderQrModeStage,
+        byId, esc, hideAndClearElements, renderQrModeStage,
         initTactilePressEngine, bindEnterKey, bindPasswordToggleButtons,
         ensureImportSecurityGuardsBound, scrollElementIntoViewSmooth,
         readStorageStr, maybePersistVerifiedStation, shouldRefreshStationInfo, copyTextWithFeedback,
