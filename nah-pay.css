@@ -1,4 +1,4 @@
-/* nah-pay.css (v6.8) — 5-Color 3D Alien Banking Console (Dark Header, Bright Tab Dock, Flat GTA Title & Boxed Section Titles) */
+/* nah-pay.css (v6.8.1) — 5-Color 3D Alien Banking Console (Dark Header, Bright Tab Dock, Flat GTA Title & Boxed Section Titles) */
 
 :root {
     --white: #ffffff;
@@ -158,6 +158,7 @@ body {
 .btn-coral,
 .btn-cream,
 .btn-zap,
+button.pill-badge,
 .seed-chip-box,
 .bip39-suggest-btn,
 .az-pad-grid,
@@ -165,7 +166,9 @@ body {
 .zap-chip,
 .zap-inline-btn,
 .zap-mini-btn,
-button.receipt-code-tag {
+button.receipt-code-tag,
+.qr-mode-btn,
+.shop-chip-btn {
     user-select: none;
     -webkit-user-select: none;
     -webkit-tap-highlight-color: transparent;
@@ -411,35 +414,48 @@ button.receipt-code-tag {
     text-shadow: 0 1px 1.5px rgba(0, 0, 0, 0.30);
 }
 
-:is(.tab-btn:not(.active), .btn-primary, .btn-orange, .btn-dark, .btn-green, .btn-coral, .btn-cream, .btn-zap):hover:not(:disabled) {
-    filter: brightness(1.04);
-    transform: translateY(-1.5px);
-    box-shadow:
-        inset 0 1.5px 0.5px rgba(255, 255, 255, 0.88),
-        inset 0 -2px 3px rgba(0, 0, 0, 0.14),
-        0 5.5px 0 var(--btn-wall-tint),
-        0 5.5px 0 var(--btn-base),
-        0 13px 26px -4px var(--btn-glow),
-        0 4px 8px rgba(0, 0, 0, 0.14);
-}
+@media (hover: hover) and (pointer: fine) {
+    :is(.tab-btn:not(.active), .btn-primary, .btn-orange, .btn-dark, .btn-green, .btn-coral, .btn-cream, .btn-zap):hover:not(:active):not(.is-pressed):not(:disabled) {
+        filter: brightness(1.04);
+        transform: translateY(-1.5px);
+        box-shadow:
+            inset 0 1.5px 0.5px rgba(255, 255, 255, 0.88),
+            inset 0 -2px 3px rgba(0, 0, 0, 0.14),
+            0 5.5px 0 var(--btn-wall-tint),
+            0 5.5px 0 var(--btn-base),
+            0 13px 26px -4px var(--btn-glow),
+            0 4px 8px rgba(0, 0, 0, 0.14);
+    }
 
-.btn-dark:hover:not(:disabled) {
-    box-shadow:
-        inset 0 1.5px 0.5px rgba(255, 255, 255, 0.42),
-        inset 0 -8px 14px -6px rgba(109, 40, 217, 0.52),
-        0 5.5px 0 rgba(0, 0, 0, 0.72),
-        0 5.5px 0 var(--blue),
-        0 13px 24px -4px var(--btn-glow);
+    .btn-dark:hover:not(:active):not(.is-pressed):not(:disabled) {
+        box-shadow:
+            inset 0 1.5px 0.5px rgba(255, 255, 255, 0.42),
+            inset 0 -8px 14px -6px rgba(109, 40, 217, 0.52),
+            0 5.5px 0 rgba(0, 0, 0, 0.72),
+            0 5.5px 0 var(--blue),
+            0 13px 24px -4px var(--btn-glow);
+    }
 }
 
 :is(.tab-btn, .btn-primary, .btn-orange, .btn-dark, .btn-green, .btn-coral, .btn-cream, .btn-zap):is(:active, .is-pressed):not(:disabled) {
-    transition: transform 0.03s ease-out, box-shadow 0.03s ease-out;
-    transform: translateY(3.5px);
+    transition: transform 0.03s ease-out, box-shadow 0.03s ease-out, filter 0.03s ease-out;
+    transform: translateY(4px);
+    filter: brightness(0.96);
     box-shadow:
-        inset 0 2px 5px rgba(0, 0, 0, 0.28),
-        0 0.5px 0 var(--btn-wall-tint),
-        0 0.5px 0 var(--btn-base),
-        0 2px 6px rgba(0, 0, 0, 0.12);
+        inset 0 2.5px 5px rgba(0, 0, 0, 0.30),
+        inset 0 0 0 1px rgba(0, 0, 0, 0.16),
+        0 0 0 var(--btn-wall-tint),
+        0 1px 4px rgba(0, 0, 0, 0.14);
+}
+
+.btn-dark:is(:active, .is-pressed):not(:disabled) {
+    filter: brightness(1.06);
+    box-shadow:
+        inset 0 2px 6px rgba(0, 0, 0, 0.65),
+        inset 0 0 0 1px var(--blue),
+        inset 0 -6px 12px -4px rgba(109, 40, 217, 0.48),
+        0 0.5px 0 var(--black),
+        0 3px 10px rgba(0, 136, 255, 0.26);
 }
 
 .tab-btn.active {
@@ -488,6 +504,10 @@ button.receipt-code-tag {
         0 2.5px 0 var(--btn-wall-tint),
         0 2.5px 0 var(--btn-base),
         0 5px 12px -3px var(--btn-glow);
+}
+
+.btn-compact:is(:active, .is-pressed):not(:disabled) {
+    transform: translateY(2.5px);
 }
 
 .btn-primary.btn-switch-station {
@@ -613,7 +633,7 @@ button.receipt-code-tag {
 
 .box-title.code-wrap {
     white-space: normal;
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
 }
 
 .feature-tile-title,
@@ -1063,7 +1083,7 @@ button.receipt-code-tag {
 }
 
 .inline-code.code-wrap {
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
 }
 
 :is(.card-dark, .holo-core, .tier-box.cold-tier) .prose {
@@ -1135,6 +1155,28 @@ button.receipt-code-tag {
     margin-bottom: 7px;
     align-self: flex-start;
     white-space: nowrap;
+}
+
+button.pill-badge {
+    cursor: pointer;
+    transition: transform 0.1s cubic-bezier(0.22, 1.2, 0.36, 1), box-shadow 0.1s ease, filter 0.1s ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+    button.pill-badge:hover:not(:active):not(.is-pressed):not(:disabled) {
+        filter: brightness(1.05);
+        transform: translateY(-1px);
+    }
+}
+
+button.pill-badge:is(:active, .is-pressed):not(:disabled),
+#pocket-por-badge.pill-orange:is(:active, .is-pressed):not(:disabled) {
+    transition: transform 0.03s ease-out, box-shadow 0.03s ease-out, filter 0.03s ease-out;
+    transform: translateY(2px);
+    filter: brightness(0.95);
+    box-shadow:
+        inset 0 2px 4px rgba(0, 0, 0, 0.30),
+        0 0 0 rgba(0, 0, 0, 0.35);
 }
 
 .pill-orange,
@@ -1333,7 +1375,7 @@ button.receipt-code-tag {
     font-size: 12px;
     font-weight: 700;
     color: var(--blue);
-    word-break: break-word;
+    overflow-wrap: break-word;
     line-height: 1.3;
 }
 
@@ -1348,6 +1390,7 @@ button.receipt-code-tag {
     font-weight: 500;
     color: var(--black);
     line-height: 1.54;
+    overflow-wrap: break-word;
     box-shadow:
         inset 0 1px 0 var(--white),
         0 2.5px 0 rgba(0, 136, 255, 0.18),
@@ -1389,6 +1432,7 @@ button.receipt-code-tag {
     font-weight: 500;
     color: var(--black);
     line-height: 1.52;
+    overflow-wrap: break-word;
     box-shadow:
         inset 0 1px 0 var(--white),
         0 2.5px 0 rgba(0, 136, 255, 0.20),
@@ -1421,7 +1465,7 @@ button.receipt-code-tag {
     font-size: 10.5px;
     font-weight: 600;
     color: var(--black);
-    word-break: break-all;
+    overflow-wrap: break-word;
 }
 
 .addr-bar {
@@ -1460,7 +1504,7 @@ button.receipt-code-tag {
     color: var(--dark-body);
     text-align: left;
     line-height: 1.54;
-    word-break: break-all;
+    overflow-wrap: break-word;
     box-shadow: inset 0 -10px 20px -10px rgba(109, 40, 217, 0.40);
 }
 
@@ -1520,14 +1564,29 @@ button.receipt-code-tag {
     -webkit-appearance: none;
     cursor: pointer;
     margin: 0;
+    transition: transform 0.08s ease, background-color 0.1s ease;
 }
 
-button.receipt-code-tag:hover {
-    background: rgba(255, 149, 0, 0.22);
+@media (hover: hover) and (pointer: fine) {
+    button.receipt-code-tag:hover {
+        background: rgba(255, 149, 0, 0.22);
+        border-color: var(--gold);
+    }
+}
+
+button.receipt-code-tag:is(:active, .is-pressed) {
+    transform: translateY(1.5px);
+    background: rgba(255, 149, 0, 0.30);
     border-color: var(--gold);
 }
 
 .receipt-proof-link {
+    appearance: none;
+    -webkit-appearance: none;
+    background: transparent;
+    border: none;
+    padding: 0;
+    cursor: pointer;
     font-family: var(--font-mono);
     font-size: 10px;
     font-weight: 700;
@@ -1736,7 +1795,7 @@ button.receipt-code-tag:hover {
     color: var(--white);
     text-shadow: 0 2px 16px rgba(0, 136, 255, 0.65);
     margin: 6px 0;
-    word-break: break-word;
+    overflow-wrap: break-word;
 }
 
 .action-grid-4 {
@@ -1774,8 +1833,10 @@ button.receipt-code-tag:hover {
     transition: transform 0.09s ease, box-shadow 0.09s ease;
 }
 
-.zap-chip:hover {
-    border-color: var(--blue);
+@media (hover: hover) and (pointer: fine) {
+    .zap-chip:hover {
+        border-color: var(--blue);
+    }
 }
 
 .zap-chip:is(:active, .is-pressed, .active) {
@@ -1824,7 +1885,7 @@ button.receipt-code-tag:hover {
     font-size: 12.5px;
     font-weight: 700;
     color: var(--black);
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
 }
 
 .zap-peer-addr {
@@ -1848,6 +1909,7 @@ button.receipt-code-tag:hover {
     font-weight: 700;
     cursor: pointer;
     white-space: nowrap;
+    transition: transform 0.09s ease, box-shadow 0.09s ease, background-color 0.1s ease;
 }
 
 .zap-inline-btn {
@@ -1869,8 +1931,8 @@ button.receipt-code-tag:hover {
 }
 
 .zap-inline-btn:is(:active, .is-pressed):not(:disabled) {
-    transform: translateY(2px);
-    box-shadow: none;
+    transform: translateY(2.5px);
+    box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.28);
 }
 
 .zap-mini-btn {
@@ -1885,19 +1947,22 @@ button.receipt-code-tag:hover {
         0 2px 0 var(--white);
 }
 
-.acquire-links a:hover,
-.zap-mini-btn:hover:not(:disabled) {
-    background-color: var(--gold);
-    border-color: rgba(0, 0, 0, 0.26);
-    box-shadow:
-        inset 0 1px 0 rgba(255, 255, 255, 0.70),
-        0 2px 0 rgba(0, 0, 0, 0.35),
-        0 2px 0 var(--gold);
+@media (hover: hover) and (pointer: fine) {
+    .acquire-links a:hover,
+    .zap-mini-btn:hover:not(:active):not(.is-pressed):not(:disabled) {
+        background-color: var(--gold);
+        border-color: rgba(0, 0, 0, 0.26);
+        box-shadow:
+            inset 0 1px 0 rgba(255, 255, 255, 0.70),
+            0 2px 0 rgba(0, 0, 0, 0.35),
+            0 2px 0 var(--gold);
+    }
 }
 
 .zap-mini-btn:is(:active, .is-pressed):not(:disabled) {
     transform: translateY(2px);
-    box-shadow: none;
+    background-color: rgba(255, 149, 0, 0.22);
+    box-shadow: inset 0 1.5px 3px rgba(0, 0, 0, 0.20);
 }
 
 :is(.zap-inline-btn, .zap-mini-btn):disabled {
@@ -1926,6 +1991,11 @@ button.receipt-code-tag:hover {
     font-weight: 700;
     padding: 5.5px 11px;
     cursor: pointer;
+    transition: transform 0.08s ease;
+}
+
+.qr-mode-btn:is(:active, .is-pressed) {
+    transform: scale(0.97);
 }
 
 .qr-mode-btn.active {
