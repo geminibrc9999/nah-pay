@@ -1,14 +1,15 @@
-// nah-pay-pocket.js (v6.6) — Layer 2: Station Transport, Unified PoR Gate, Keyless-Pad Seed Import, Dashboard & Zap Hub
+// nah-pay-pocket.js (v6.7) — Layer 2: Station Transport, Unified PoR Gate, Keyless-Pad Seed Import, Dashboard & Zap Hub
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "6.6";
+    const BUILD_ID = "6.7";
     const K = window.NahPayKeys;
     if (!K || typeof K.runSelfTest !== "function" || typeof K.assertBuildVersion !== "function") {
         throw new Error("Wallet modules (nah-pay-keys.js & nah-pay-core.js) must load before nah-pay-pocket.js.");
     }
-    K.assertBuildVersion(K, "nah-pay-keys.js / nah-pay-core.js");
+    K.assertBuildVersion({ BUILD_ID: K.CORE_BUILD_ID }, "nah-pay-core.js");
+    K.assertBuildVersion({ BUILD_ID }, "nah-pay-pocket.js");
 
     const NAHKAH_EXPLORER_URL = "https://nahkahmotors.com";
     const DEFAULT_STATION_URL = "https://station.nahkahmotors.com";
@@ -35,8 +36,32 @@
         ["btn-show-import-pwd", ["pay-import-pwd1", "pay-import-pwd2"]]
     ]);
 
+    const LAST_RENDERED_HTML = new WeakMap();
+
     const byId = (id) => document.getElementById(id);
     const esc = (v) => K.escapeHtml(v);
+
+    function setHtmlIfChanged(elOrId, htmlStr) {
+        const el = typeof elOrId === "string" ? byId(elOrId) : elOrId;
+        if (!el) return false;
+        const next = String(htmlStr ?? "");
+        const prev = LAST_RENDERED_HTML.get(el);
+        if (
+            prev &&
+            prev.raw === next &&
+            el.firstChild === prev.firstChild &&
+            el.lastChild === prev.lastChild
+        ) {
+            return false;
+        }
+        el.innerHTML = next;
+        LAST_RENDERED_HTML.set(el, {
+            raw: next,
+            firstChild: el.firstChild,
+            lastChild: el.lastChild
+        });
+        return true;
+    }
 
     function hideAndClearElements(...elsOrIds) {
         for (const item of elsOrIds) {
@@ -44,7 +69,7 @@
             if (el) {
                 if (el.dataset && el.dataset.qrPayload) delete el.dataset.qrPayload;
                 el.style.display = "none";
-                el.innerHTML = "";
+                setHtmlIfChanged(el, "");
             }
         }
     }
@@ -540,7 +565,7 @@
         const compactCap = Math.max(1, Math.min(hardCap, Number(limit) || 16));
         const cappedList = Array.isArray(txList) ? txList.slice(0, hardCap) : [];
         if (!cappedList.length || !stationPubkeyHex) {
-            containerEl.innerHTML = emptyHtml;
+            setHtmlIfChanged(containerEl, emptyHtml);
             return;
         }
 
@@ -574,7 +599,7 @@
         }
 
         if (isRenderStale()) return;
-        containerEl.innerHTML = rows.join("");
+        setHtmlIfChanged(containerEl, rows.join(""));
 
         const toggleBtn = containerEl.querySelector("button[data-toggle-receipt-list]");
         if (toggleBtn) {
@@ -599,16 +624,17 @@
 
     function setNoticeBox(elOrId, htmlMsg, isError = false, scrollPolicy = "none") {
         const el = typeof elOrId === "string" ? byId(elOrId) : elOrId;
-        if (!el) return;
+        if (!el) return false;
         const msg = String(htmlMsg ?? "").trim();
         if (!msg) {
             hideAndClearElements(el);
-            return;
+            return false;
         }
         el.classList.toggle("notice-error", Boolean(isError));
         el.style.display = "block";
-        el.innerHTML = msg;
+        const changed = setHtmlIfChanged(el, msg);
         if (scrollPolicy === "always") scrollElementIntoViewSmooth(el, "nearest");
+        return changed;
     }
 
     const renderErrorNoticeHtml = (msg) => `<div class="notice-box notice-error notice-tight">❌ ${esc(msg || "Action failed")}</div>`;
@@ -681,13 +707,13 @@
         }
         const list = savedShops.includes(activePocketStationUrl) ? savedShops : [...savedShops, activePocketStationUrl];
         bar.style.display = "flex";
-        bar.innerHTML = `<span class="saved-shops-label">STATIONS:</span>` + list.map((u) => {
+        setHtmlIfChanged(bar, `<span class="saved-shops-label">STATIONS:</span>` + list.map((u) => {
             const isAct = u === activePocketStationUrl;
             const delBtn = u !== DEFAULT_STATION_URL
                 ? `<button type="button" class="shop-chip-del" data-remove-shop="${esc(u)}" title="Remove saved Station">✕</button>`
                 : "";
             return `<span class="shop-chip-wrap${isAct ? " active" : ""}"><button type="button" class="shop-chip-btn" data-switch-station="${esc(u)}">${esc(formatShopChipLabel(u))}</button>${delBtn}</span>`;
-        }).join("");
+        }).join(""));
     }
 
     // --- 4. STATION TRANSPORT (GET QUOTES + POST ACTIONS), UNIFIED POR GATE & SWITCHER ---
@@ -713,6 +739,10 @@
         const parsed = K.parseNonNegBigInt(raw, K.MAX_NAH_SUPPLY);
         return (parsed !== null && parsed > 0n) ? parsed : BigInt(fallbackBig);
     }
+
+    const isStationAtPocketCapacity = (infoObj = pocketStationInfo) => Boolean(
+        infoObj && infoObj.effective_new_pocket_floor_nah === null
+    );
 
     function getEffectiveOpenFloor(infoObj = pocketStationInfo) {
         const baseFloor = getPolicyBound(infoObj, "min_pocket_balance_nah", 100000n);
@@ -1255,14 +1285,14 @@
         if (fEl) fEl.textContent = formatFeeRatePlain(ppm);
         if (!subEl) return;
 
-        subEl.innerHTML = describeStationStatus({
+        setHtmlIfChanged(subEl, describeStationStatus({
             currentUrl: activePocketStationUrl,
             stationInfo: pocketStationInfo,
             urlBind: pocketUrlBinding,
             health: pocketStationHealth,
             switchAttr: "data-switch-station",
             switchLabel: "SWITCH TO VERIFIED STATION ADDRESS"
-        }).pocketHtml;
+        }).pocketHtml);
     }
 
     async function connectPocketStation(rawUrl, isBootAuto = false, isManualSwitch = false) {
@@ -1282,7 +1312,7 @@
             normUrl = K.coerceStationInputUrl(rawUrl || (inp && inp.value) || activePocketStationUrl, true);
         } catch (err) {
             if (inp) inp.value = activePocketStationUrl;
-            if (!pocketStationInfo && subEl) subEl.innerHTML = `<span class="txt-purple fw-700">⚠️ ${esc(err.message)}</span>`;
+            if (!pocketStationInfo && subEl) setHtmlIfChanged(subEl, `<span class="txt-purple fw-700">⚠️ ${esc(err.message)}</span>`);
             if (isManualSwitch) showPocketNotice("⚠️ " + esc(err.message), true);
             return false;
         }
@@ -1353,7 +1383,7 @@
                 if (hadExistingStation && stationChanged) {
                     showPocketNotice(`❌ Could not switch to <strong>${esc(formatShopChipLabel(normUrl))}</strong> (${esc(errTxt)}) — stayed connected to <strong>${esc(formatShopChipLabel(prevUrl))}</strong>.`, true);
                 } else {
-                    if (subEl) subEl.innerHTML = `<span class="txt-purple fw-700">❌ ${esc(errTxt)}</span>`;
+                    if (subEl) setHtmlIfChanged(subEl, `<span class="txt-purple fw-700">❌ ${esc(errTxt)}</span>`);
                     if (isManualSwitch) showPocketNotice("❌ " + esc(errTxt), true);
                 }
                 return false;
@@ -1529,7 +1559,7 @@
         setText("pocket-addr-display", "...");
         setText("pocket-nah-bal", "0 nahs");
         setText("pocket-bounds-sub", "Ready to receive or top up nahs");
-        setText("pocket-history-list", "No Pocket payments yet on this Station.");
+        setHtmlIfChanged("pocket-history-list", "No Pocket payments yet on this Station.");
 
         const badgeEl = byId("pocket-por-badge");
         if (badgeEl) {
@@ -2360,7 +2390,7 @@
                     : `<strong class="txt-blue">${K.formatNahInt(vTc.confirmedVaultNah)}</strong> confirmed on Bitcoin timechain`;
             }
 
-            porBox.innerHTML = `
+            setHtmlIfChanged(porBox, `
                 <div class="txt-gold fw-700 mb-1">🛡️ Live 1-for-1 Reserve Proof #${esc(porSeq)}</div>
                 <div>• Your Verified Balance: <strong class="txt-blue">${K.formatNahInt(balBig)}</strong></div>
                 <div>• Total Owed to All Pockets: <strong class="txt-white">${K.formatNahInt(totLiab)}</strong></div>
@@ -2371,17 +2401,17 @@
                 <div class="mt-2 fw-700 ${gate.severeAlert ? "txt-purple" : "txt-blue"}">
                     ${esc(gate.reason || h.reason || "1-for-1 backed on the Bitcoin timechain")}
                 </div>
-            `;
+            `);
         } else if (porBox) {
-            porBox.innerHTML = `
+            setHtmlIfChanged(porBox, `
                 <div class="txt-gold fw-700 mb-1">🛡️ Live 1-for-1 Reserve Proof</div>
                 <div class="fw-700 txt-gold">${esc(gate.reason || "Connect to your Station to verify live 1-for-1 reserve proofs.")}</div>
-            `;
+            `);
         }
 
         if (subEl) {
             if (isColdRegisterUnlocked()) {
-                subEl.innerHTML = `<span class="txt-gold">❄️ Station Cold Register Address — open 🏪 MERCHANT for live Shop Register.</span>`;
+                setHtmlIfChanged(subEl, `<span class="txt-gold">❄️ Station Cold Register Address — open 🏪 MERCHANT for live Shop Register.</span>`);
             } else if (!walletStateSnap) {
                 subEl.textContent = navigator.onLine === false ? "Reconnect to sync Pocket balance with your Station." : "Syncing Pocket balance with Station...";
             } else {
@@ -2390,9 +2420,13 @@
                 const maxSpend = K.nahBig(walletStateSnap.pocket_bounds && walletStateSnap.pocket_bounds.max_spendable_send_nah);
 
                 if (balBig === 0n) {
-                    subEl.textContent = minFirstZapReadyBig > openFloorBig
-                        ? `0-Balance Pocket • Min ${K.formatNahInt(openFloorBig)} to open (${minFirstZapReadyBig.toLocaleString("en-US")}+ nahs to zap & stay open)`
-                        : `0-Balance Pocket • Min ${K.formatNahInt(openFloorBig)} first zap or top-up to open`;
+                    if (isStationAtPocketCapacity(pocketStationInfo)) {
+                        subEl.textContent = "0-Balance Pocket • Station active Pocket limit reached (use nahkahmotors.com)";
+                    } else {
+                        subEl.textContent = minFirstZapReadyBig > openFloorBig
+                            ? `0-Balance Pocket • Min ${K.formatNahInt(openFloorBig)} to open (${minFirstZapReadyBig.toLocaleString("en-US")}+ nahs to zap & stay open)`
+                            : `0-Balance Pocket • Min ${K.formatNahInt(openFloorBig)} first zap or top-up to open`;
+                    }
                 } else if (balBig < minKeepOpenZapBig || maxPartial === 0n) {
                     const shortfall = minKeepOpenZapBig > balBig ? (minKeepOpenZapBig - balBig) : 1n;
                     subEl.textContent = maxSpend >= minTapBig
@@ -2420,7 +2454,7 @@
                 hideAndClearElements(pendBox);
             } else {
                 pendBox.style.display = "block";
-                pendBox.innerHTML = `<div class="sub-heading">⏳ ACTIVE BITCOIN TIMECHAIN SETTLEMENTS</div>${cardsHtml}`;
+                setHtmlIfChanged(pendBox, `<div class="sub-heading">⏳ ACTIVE BITCOIN TIMECHAIN SETTLEMENTS</div>${cardsHtml}`);
                 pendBox.querySelectorAll("button[data-cancel-prep-wid]").forEach((btn) => {
                     btn.onclick = () => {
                         if (isPocketActionBusy()) return;
@@ -2651,29 +2685,32 @@
         if (!el) return;
         const myAddr = unlockedAccount ? unlockedAccount.address : "";
         const visible = savedZapPeers.filter((p) => p.address !== myAddr);
-        if (visible.length === 0) { el.textContent = "People you zap or save appear here for 1-tap zapping."; return; }
-        el.innerHTML = visible.slice(0, 14).map((p) => renderZapPeerRowHtml(
+        if (visible.length === 0) {
+            setHtmlIfChanged(el, "People you zap or save appear here for 1-tap zapping.");
+            return;
+        }
+        setHtmlIfChanged(el, visible.slice(0, 14).map((p) => renderZapPeerRowHtml(
             p.handle ? esc(p.handle) : shortAddress(p.address),
             p.handle ? shortAddress(p.address) : "",
             renderPeerZapActionsHtml({ address: p.address, stationUrl: p.stationUrl, handle: p.handle || "", showRemove: true })
-        )).join("");
+        )).join(""));
     }
 
     async function refreshZapBoard(isManual = false) {
         const el = byId("pocket-zap-board-list");
         if (!el) return;
-        if (navigator.onLine === false) { el.textContent = "Reconnect to view verified Station check-ins."; return; }
-        if (!pocketStationInfo) { el.textContent = "Connect to a Station to load active Pockets."; return; }
+        if (navigator.onLine === false) { setHtmlIfChanged(el, "Reconnect to view verified Station check-ins."); return; }
+        if (!pocketStationInfo) { setHtmlIfChanged(el, "Connect to a Station to load active Pockets."); return; }
         const coldAddr = getValidStationColdAddress(pocketStationInfo);
         if (!coldAddr) {
-            el.textContent = "This Station has not set up a public check-in address yet.";
+            setHtmlIfChanged(el, "This Station has not set up a public check-in address yet.");
             return;
         }
 
         const mySeq = ++boardRefreshSeq;
         const stUrl = activePocketStationUrl;
         const stPkHex = pocketStationInfo.station_pubkey_hex;
-        if (isManual) el.textContent = "Checking signed Station check-ins...";
+        if (isManual) setHtmlIfChanged(el, "Checking signed Station check-ins...");
 
         try {
             const st = await fetchStationJson(stUrl, `/station/v1/state/${encodeURIComponent(coldAddr)}`, 9500);
@@ -2696,12 +2733,12 @@
             }
 
             if (members.length === 0) {
-                el.innerHTML = `No check-ins recorded yet — tap <strong>📣 CHECK IN ON BOARD</strong> above to be the first verified Pocket on this Station!`;
+                setHtmlIfChanged(el, `No check-ins recorded yet — tap <strong>📣 CHECK IN ON BOARD</strong> above to be the first verified Pocket on this Station!`);
                 return;
             }
 
             const myAddr = unlockedAccount ? unlockedAccount.address : "";
-            el.innerHTML = members.map((m) => {
+            setHtmlIfChanged(el, members.map((m) => {
                 const isMe = m.address === myAddr;
                 const savedName = findSavedPeerHandle(m.address);
                 const label = isMe ? `${savedName ? esc(savedName) + " " : ""}<span class="txt-blue">(YOU)</span>` : (savedName ? esc(savedName) : shortAddress(m.address));
@@ -2711,9 +2748,9 @@
                     : renderPeerZapActionsHtml({ address: m.address, stationUrl: stUrl, handle: savedName || "", showRemove: false });
 
                 return renderZapPeerRowHtml(label, `${subAddr}Checked in ${esc(formatLocalTime(m.lastSeen))}`, actions);
-            }).join("");
+            }).join(""));
         } catch (err) {
-            if (mySeq === boardRefreshSeq) el.textContent = "Could not load Station check-in board right now.";
+            if (mySeq === boardRefreshSeq) setHtmlIfChanged(el, "Could not load Station check-in board right now.");
         }
     }
 
@@ -2741,6 +2778,10 @@
         const canCheckIn = (curBal >= minKeepOpenZapBig || canSweepMinTap) && minTapBig <= maxPayBig;
 
         if (walletStateSnap && !canCheckIn) {
+            if (curBal === 0n && isStationAtPocketCapacity(pocketStationInfo)) {
+                showPocketNotice(`⚠️ <strong>Station Active Pocket Limit Reached:</strong> This Station cannot open new Pockets right now — use direct Bitcoin timechain self-custody at <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer" class="txt-blue fw-700">nahkahmotors.com ↗</a>.`, true, true);
+                return "";
+            }
             const feeBreakdown = minTapFeeBig > 0n ? ` + ${K.formatNahInt(minTapFeeBig)} fee` : "";
             if (curBal === 0n) {
                 showPocketNotice(`⚠️ <strong>Need ${K.formatNahInt(minFirstZapReadyBig)} to Check In:</strong> Your Pocket balance is <strong>0 nahs</strong>. Top up or receive at least <strong>${K.formatNahInt(minFirstZapReadyBig)}</strong> (${K.formatNahInt(openFloorBig)} open minimum + ${K.formatNahInt(minTapBig)} check-in zap${feeBreakdown}) to check in while keeping your Pocket open.`, true, true);
@@ -2757,7 +2798,7 @@
         BUILD_ID,
         DEFAULT_STATION_URL, POCKET_STATION_KEY, POS_STATION_KEY, HIGH_MINER_FEE_WARN_SATS,
         EVT_TEARDOWN_DRAWERS, EVT_WITHDRAW_LOCK_CLEARED,
-        byId, esc, hideAndClearElements, renderQrModeStage,
+        byId, esc, setHtmlIfChanged, hideAndClearElements, renderQrModeStage,
         initTactilePressEngine, bindEnterKey, bindPasswordToggleButtons,
         ensureImportSecurityGuardsBound, scrollElementIntoViewSmooth,
         readStorageStr, maybePersistVerifiedStation, shouldRefreshStationInfo, copyTextWithFeedback,
@@ -2772,7 +2813,7 @@
         loadSavedShopsFromStorage, renderSavedShopsBar, removeSavedShop,
         getActivePocketStationUrl, setActivePocketStationUrl, getPocketStationInfo,
         getPocketStationGate, getStationColdAddress, getValidStationColdAddress, hasStationIdentityChanged,
-        getPolicyBound, getEffectiveOpenFloor, getPocketZapFloorBounds,
+        getPolicyBound, isStationAtPocketCapacity, getEffectiveOpenFloor, getPocketZapFloorBounds,
         isSponsoredWithdrawReadyOnStation, isTimechainRailPreference,
         getServerClockOffsetSec, serverTsToLocalMs,
         buildSafeBoundSwitchBtn, describeStationStatus,
