@@ -1,4 +1,4 @@
-/* nah-pay.css (v6.8.1) — 5-Color 3D Alien Banking Console (Dark Header, Bright Tab Dock, Flat GTA Title & Boxed Section Titles) */
+/* nah-pay.css (v6.8.2) — 5-Color 3D Alien Banking Console (Dark Header, Bright Tab Dock, Flat GTA Title & Boxed Section Titles) */
 
 :root {
     --white: #ffffff;
@@ -1444,13 +1444,27 @@ button.pill-badge:is(:active, .is-pressed):not(:disabled),
     display: flex;
     justify-content: space-between;
     align-items: baseline;
-    gap: 8px;
+    gap: 10px;
 }
 
+.quote-row + .quote-row {
+    margin-top: 3px;
+}
+
+.quote-row > :first-child {
+    min-width: 0;
+}
+
+.quote-row > :last-child {
+    text-align: right;
+    margin-left: auto;
+}
+
+.quote-row.quote-row-total,
 .quote-row-total {
     border-top: 1px dashed rgba(0, 0, 0, 0.20);
-    margin-top: 5px;
-    padding-top: 5px;
+    margin-top: 6px;
+    padding-top: 6px;
 }
 
 .checksum-box {
