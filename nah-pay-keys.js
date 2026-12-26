@@ -1,9 +1,9 @@
-// nah-pay-keys.js (v6.7) — Layer 1A: Secp256k1, BIP-340 Schnorr, Bech32m, URIs, Public Lookup Parser, QR SVG, PoR Verifiers & AES-GCM Vault
+// nah-pay-keys.js (v6.8) — Layer 1A: Secp256k1, BIP-340 Schnorr, Bech32m, URIs, Public Lookup Parser, QR SVG, PoR Verifiers & AES-GCM Vault
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "6.7";
+    const BUILD_ID = "6.8";
     const cipherApi = window.crypto;
 
     function assertCipherApiReady() {
@@ -2308,7 +2308,7 @@
 
         const DEF_ST = "https://station.nahkahmotors.com";
         const VEC_ADDR = "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr";
-        const safeUri = encodeNahPaymentUri({ recipientAddress: VEC_ADDR, stationUrl: DEF_ST, memo: "SN (v6.7)" });
+        const safeUri = encodeNahPaymentUri({ recipientAddress: VEC_ADDR, stationUrl: DEF_ST, memo: "SN (v6.8)" });
         if (buildQrMatrix(`https://pay.nahkahmotors.com/#${safeUri}`).length < 45) {
             throw new Error("QR Version 7+ matrix self-test failed.");
         }
@@ -2360,7 +2360,7 @@
             syncBoundUriTracker(trTest, { isUri: false, address: cachedNumsColdAddress }, null);
             if (
                 safeUri.includes("(") || safeUri.includes(")") ||
-                decProse.memo !== "SN (v6.7)" || !decProse.is_local_station || decSameLocal !== decProse ||
+                decProse.memo !== "SN (v6.8)" || !decProse.is_local_station || decSameLocal !== decProse ||
                 decAngle.station_url !== DEF_ST || decBarePunct.recipient_address !== VEC_ADDR ||
                 decPassthrough.is_local_station || decPassthrough.station_url !== DEF_ST ||
                 decColon.memo !== "Coffee & Tea!" || decColon.station_url !== DEF_ST ||
@@ -2393,7 +2393,7 @@
             try { decodeNahPaymentUri(`${VEC_ADDR} ${cachedNumsColdAddress}`, DEF_ST, true); } catch (e) { multiRejected = true; }
             if (!multiRejected) throw new Error("Multi-address ambiguity guard self-test failed.");
 
-            const testDigest = await sha256(utf8Bytes("nah_pay_v67_selftest"));
+            const testDigest = await sha256(utf8Bytes("nah_pay_v68_selftest"));
             const sig64 = await signSchnorrBip340(testDigest, tweakedPriv32);
             if (!(await verifySchnorrHex(bytesToHex(sig64), testDigest, account.outputPubkeyHex))) {
                 throw new Error("BIP-340 Schnorr signature self-test failed.");
