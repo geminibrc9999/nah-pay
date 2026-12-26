@@ -1,9 +1,9 @@
-// nah-pay-drawers.js (v6.5) — Layer 3A: Drawer Shell, GET Quote Runner & Signed Ceremonies (Send, Top-Up & Withdraw)
+// nah-pay-drawers.js (v6.6) — Layer 3A: Drawer Shell, GET Quote Runner & Signed Ceremonies (Send, Top-Up & Withdraw)
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "6.5";
+    const BUILD_ID = "6.6";
     const K = window.NahPayKeys;
     const P = window.NahPayPocket;
     if (!K || typeof K.runSelfTest !== "function" || typeof K.assertBuildVersion !== "function" || !P) {
@@ -1531,8 +1531,11 @@
                 let lastCoinsFetchAt = Date.now();
                 let depCoinsRefreshing = false;
                 let retryableSignedDep = null;
-                setActiveDrawerHooks({ hasRetry: () => Boolean(retryableSignedDep) });
                 const depState = { submitting: false, justSucceeded: false };
+                setActiveDrawerHooks({
+                    hasRetry: () => Boolean(retryableSignedDep),
+                    isInUse: () => !depState.justSucceeded
+                });
 
                 const stInfo = P.getPocketStationInfo();
                 let dc = normalizeDepCoins(coins);
@@ -1818,6 +1821,7 @@
                 };
 
                 setActiveDrawerHooks({
+                    isInUse: () => !depState.justSucceeded,
                     onSync: async (isManual = false) => {
                         if (activeDrawerMode !== "deposit" || depState.submitting || depCoinsRefreshing || !P.isUnlockedFor(myAddr)) return;
                         syncLocalSnapBalances();
@@ -2031,6 +2035,7 @@
         };
 
         setActiveDrawerHooks({
+            isInUse: () => true,
             onSync: async () => {
                 if (activeDrawerMode !== "deposit" || !P.isUnlockedFor(myAddr)) return;
                 if (!initialLoadDone) await loadDepositWorkspace();
@@ -2100,10 +2105,11 @@
         let lockedInvoiceAmtBig = (initDestSt && prefillAmt) ? (K.parseStrictNahAmount(prefillAmt) || 0n) : 0n;
         let activeQuote = null;
         let retryableSignedWd = null;
-        setActiveDrawerHooks({
-            hasRetry: () => Boolean(retryableSignedWd && Date.now() < retryableSignedWd.expiresAtMs)
-        });
         const wdState = { submitting: false, justSucceeded: false };
+        setActiveDrawerHooks({
+            hasRetry: () => Boolean(retryableSignedWd && Date.now() < retryableSignedWd.expiresAtMs),
+            isInUse: () => !wdState.justSucceeded
+        });
 
         const computeAmtHeadingText = () => {
             const liveBal = P.getPocketBalanceBig();
@@ -2259,7 +2265,7 @@
             if (prepW || (retryableSignedWd && Date.now() < retryableSignedWd.expiresAtMs)) {
                 const lockWid = prepW ? prepW.withdrawal_id : retryableSignedWd.signedConf.withdrawal_id;
                 const lockAmt = prepW ? prepW.amount_nah : retryableSignedWd.amtBig;
-                const localRemSec = retryableSignedWd ? Math.max(0, Math.ceil((retryableSignedWd.expiresAtMs - Date.now() / 1000 * 1000) / 1000)) : 0;
+                const localRemSec = retryableSignedWd ? Math.max(0, Math.ceil((retryableSignedWd.expiresAtMs - Date.now()) / 1000)) : 0;
                 const effRemSec = prepW ? cd.prepExpiresInSec : localRemSec;
                 const hasRetryReady = Boolean(retryableSignedWd && retryableSignedWd.signedConf.withdrawal_id === lockWid && effRemSec > 0);
 
@@ -2565,6 +2571,7 @@
         };
 
         setActiveDrawerHooks({
+            isInUse: () => !wdState.justSucceeded,
             onSync: makeQuotedDrawerSyncFn({
                 mode: "withdraw",
                 state: wdState,
