@@ -1,9 +1,9 @@
-// nah-pay-drawers.js (v6.4) — Layer 3A: Drawer Shell, GET Quote Runner & Signed Ceremonies (Send, Top-Up & Withdraw)
+// nah-pay-drawers.js (v6.5) — Layer 3A: Drawer Shell, GET Quote Runner & Signed Ceremonies (Send, Top-Up & Withdraw)
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "6.4";
+    const BUILD_ID = "6.5";
     const K = window.NahPayKeys;
     const P = window.NahPayPocket;
     if (!K || typeof K.runSelfTest !== "function" || typeof K.assertBuildVersion !== "function" || !P) {
@@ -23,6 +23,7 @@
     let activeDrawerMode = "";       // "scan" | "send" | "recv" | "deposit" | "withdraw"
     let activeDrawerSyncFn = null;
     let activeDrawerHasRetryFn = null;
+    let activeDrawerInUseFn = null;
     let activeDrawerCloseFn = null;
     let activeDrawerCrossTabSettledFn = null;
     let drawerGateInFlight = false;
@@ -37,15 +38,23 @@
     const isDrawerGateInFlight = () => drawerGateInFlight;
     const hasPendingSignedRetry = () => typeof activeDrawerHasRetryFn === "function" && Boolean(activeDrawerHasRetryFn());
 
+    function isDrawerActivelyInUse() {
+        if (!activeDrawerMode) return false;
+        if (P.isPocketActionBusy() || drawerGateInFlight || hasPendingSignedRetry()) return true;
+        return typeof activeDrawerInUseFn === "function" ? Boolean(activeDrawerInUseFn()) : true;
+    }
+
     function setActiveDrawerHooks({
         onSync = undefined,
         onClose = undefined,
         hasRetry = undefined,
+        isInUse = undefined,
         onCrossTabSettled = undefined
     } = {}) {
         if (onSync !== undefined) activeDrawerSyncFn = onSync;
         if (onClose !== undefined) activeDrawerCloseFn = onClose;
         if (hasRetry !== undefined) activeDrawerHasRetryFn = hasRetry;
+        if (isInUse !== undefined) activeDrawerInUseFn = isInUse;
         if (onCrossTabSettled !== undefined) activeDrawerCrossTabSettledFn = onCrossTabSettled;
     }
 
@@ -271,6 +280,7 @@
         withdrawQuoteSeq++;
         activeDrawerSyncFn = null;
         activeDrawerHasRetryFn = null;
+        activeDrawerInUseFn = null;
         activeDrawerCrossTabSettledFn = null;
     }
 
@@ -282,8 +292,7 @@
         if (!confirmDiscardPendingRetry(isForced)) return false;
         resetDrawerTimersAndSeqs(isForced);
         activeDrawerMode = "";
-        const box = byId("pocket-drawer-box");
-        if (box) { box.style.display = "none"; box.innerHTML = ""; }
+        P.hideAndClearElements("pocket-drawer-box");
         return true;
     }
 
@@ -334,6 +343,7 @@
         if (isObj) {
             if (typeof opts.onSync === "function") activeDrawerSyncFn = opts.onSync;
             if (typeof opts.onClose === "function") activeDrawerCloseFn = opts.onClose;
+            if (typeof opts.isInUse === "function") activeDrawerInUseFn = opts.isInUse;
         }
 
         const box = byId("pocket-drawer-box");
@@ -373,8 +383,7 @@
     function renderRecipientChecksumBadge(badgeEl, rawAddr, cleanAddr, addrErr, prefixText, memoText = "") {
         if (!badgeEl) return;
         if (!rawAddr || addrErr) {
-            badgeEl.style.display = "none";
-            badgeEl.innerHTML = "";
+            P.hideAndClearElements(badgeEl);
             return;
         }
         const memoHtml = memoText
@@ -594,16 +603,9 @@
         `;
     }
 
-    function hideResultBoxDom(resBox) {
-        if (resBox && resBox.style.display !== "none") {
-            resBox.style.display = "none";
-            resBox.innerHTML = "";
-        }
-    }
-
     function resetDrawerBanner(state, resBox, btnEl, defaultBtnLabel) {
         state.justSucceeded = false;
-        hideResultBoxDom(resBox);
+        P.hideAndClearElements(resBox);
         if (btnEl) btnEl.textContent = defaultBtnLabel;
     }
 
@@ -715,7 +717,7 @@
 
         try {
             await P.withPocketActionBusy(async () => {
-                hideResultBoxDom(resBox);
+                P.hideAndClearElements(resBox);
                 if (execBtn) {
                     execBtn.disabled = true;
                     execBtn.textContent = busyLabel;
@@ -850,7 +852,6 @@
         const body = openDrawerShell("send", "⚡ ZAP / PAY WHOLE-NUMBER nahs", true);
         if (!body) return false;
 
-        const activeStationUrl = P.getActivePocketStationUrl();
         const stInfo = P.getPocketStationInfo();
 
         let initAddr = "";
@@ -858,12 +859,11 @@
         const uriTracker = K.createBoundUriTracker();
 
         if (prefillDec) {
-            const dec = K.decodeNahPaymentUri(prefillDec, activeStationUrl, true);
-            initAddr = dec.recipient_address;
-            uriTracker.boundAddr = dec.recipient_address;
-            if (dec.amount_nah_big > 0n) initAmt = dec.amount_nah_big.toLocaleString("en-US");
-            uriTracker.memo = dec.memo || "";
-            if (!dec.is_local_station && dec.station_url) uriTracker.destStation = dec.station_url;
+            initAddr = prefillDec.recipient_address;
+            uriTracker.boundAddr = prefillDec.recipient_address;
+            if (prefillDec.amount_nah_big > 0n) initAmt = prefillDec.amount_nah_big.toLocaleString("en-US");
+            uriTracker.memo = prefillDec.memo || "";
+            if (!prefillDec.is_local_station && prefillDec.station_url) uriTracker.destStation = prefillDec.station_url;
         } else if (typeof prefillRaw === "string" && prefillRaw) {
             initAddr = prefillRaw;
         }
@@ -901,6 +901,7 @@
         `;
 
         let uriPrefilledAmt = Boolean(initAmt);
+        let userEditedInputs = false;
         let latestQuote = null;
         const sendState = { submitting: false, justSucceeded: false };
 
@@ -916,7 +917,7 @@
         const resBox = byId("send-result-box");
         const chipBtns = body.querySelectorAll("button[data-zap-preset]");
 
-        const hideCrossBox = () => { if (crossEl) { crossEl.style.display = "none"; crossEl.innerHTML = ""; } };
+        const hideCrossBox = () => P.hideAndClearElements(crossEl);
         const getCurSendFeePpm = () => {
             const info = P.getPocketStationInfo();
             return Number((info && info.fee_schedule && info.fee_schedule.send_fee_ppm) ?? 1);
@@ -990,7 +991,11 @@
         };
 
         const resetPostTxBanner = () => resetDrawerBanner(sendState, resBox, sendBtn, DEFAULT_SEND_BTN_LABEL);
-        const applySuggestedSendAmount = () => { uriPrefilledAmt = false; triggerQuote(true); };
+        const applySuggestedSendAmount = () => {
+            userEditedInputs = true;
+            uriPrefilledAmt = false;
+            triggerQuote(true);
+        };
 
         const triggerQuote = (clearBanner = false) => {
             if (clearBanner) resetPostTxBanner();
@@ -1229,6 +1234,10 @@
         };
 
         setActiveDrawerHooks({
+            isInUse: () => Boolean(
+                sendState.submitting ||
+                (!sendState.justSucceeded && userEditedInputs && (recipInp.value.trim() || amtInp.value.trim()))
+            ),
             onSync: makeQuotedDrawerSyncFn({
                 mode: "send",
                 state: sendState,
@@ -1258,6 +1267,7 @@
                 P.touchActivity();
                 const val = K.parseStrictNahAmount(btn.getAttribute("data-zap-preset"));
                 if (val) {
+                    userEditedInputs = true;
                     uriPrefilledAmt = false;
                     amtInp.value = val.toLocaleString("en-US");
                     triggerQuote(true);
@@ -1265,8 +1275,16 @@
             };
         });
 
-        recipInp.oninput = () => { P.touchActivity(); triggerQuote(true); };
-        bindNahAmountInput(amtInp, () => { uriPrefilledAmt = false; triggerQuote(true); });
+        recipInp.oninput = () => {
+            P.touchActivity();
+            userEditedInputs = true;
+            triggerQuote(true);
+        };
+        bindNahAmountInput(amtInp, () => {
+            userEditedInputs = true;
+            uriPrefilledAmt = false;
+            triggerQuote(true);
+        });
 
         const maxBtn = byId("btn-send-max");
         if (maxBtn) {
@@ -1287,6 +1305,7 @@
                             return;
                         }
                     }
+                    userEditedInputs = true;
                     uriPrefilledAmt = false;
                     amtInp.value = targetMax.toLocaleString("en-US");
                     triggerQuote(true);
@@ -1313,6 +1332,7 @@
             });
             if (!ctx) return;
 
+            userEditedInputs = true;
             const senderAddr = ctx.acc.address;
             const cleanR = latestQuote.recipientAddr;
             const amtBig = latestQuote.qAmtBig;
@@ -2239,7 +2259,7 @@
             if (prepW || (retryableSignedWd && Date.now() < retryableSignedWd.expiresAtMs)) {
                 const lockWid = prepW ? prepW.withdrawal_id : retryableSignedWd.signedConf.withdrawal_id;
                 const lockAmt = prepW ? prepW.amount_nah : retryableSignedWd.amtBig;
-                const localRemSec = retryableSignedWd ? Math.max(0, Math.ceil((retryableSignedWd.expiresAtMs - Date.now()) / 1000)) : 0;
+                const localRemSec = retryableSignedWd ? Math.max(0, Math.ceil((retryableSignedWd.expiresAtMs - Date.now() / 1000 * 1000) / 1000)) : 0;
                 const effRemSec = prepW ? cd.prepExpiresInSec : localRemSec;
                 const hasRetryReady = Boolean(retryableSignedWd && retryableSignedWd.signedConf.withdrawal_id === lockWid && effRemSec > 0);
 
@@ -2669,7 +2689,7 @@
                     minFeeBig: 0n,
                     maxFeeBig: 0n
                 })
-                : true;
+                : Boolean(finalResp && finalResp.already_confirmed);
             K.markSessionOutpointsSpent(sc.spent_user_outpoints);
             retryableSignedWd = null;
             return { txid: sc.txid, rcptOk };
@@ -3010,6 +3030,7 @@
         BUILD_ID,
         getActiveDrawerMode,
         isDrawerGateInFlight,
+        isDrawerActivelyInUse,
         setActiveDrawerHooks,
         canAutoRouteIncomingZap,
         notifyCrossTabPaymentSettled,
