@@ -1,9 +1,9 @@
-// nah-pay-pocket.js (v6.5) — Layer 2: Station Transport, Unified PoR Gate, Keyless-Pad Seed Import, Dashboard & Zap Hub
+// nah-pay-pocket.js (v6.6) — Layer 2: Station Transport, Unified PoR Gate, Keyless-Pad Seed Import, Dashboard & Zap Hub
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "6.5";
+    const BUILD_ID = "6.6";
     const K = window.NahPayKeys;
     if (!K || typeof K.runSelfTest !== "function" || typeof K.assertBuildVersion !== "function") {
         throw new Error("Wallet modules (nah-pay-keys.js & nah-pay-core.js) must load before nah-pay-pocket.js.");
@@ -42,6 +42,7 @@
         for (const item of elsOrIds) {
             const el = typeof item === "string" ? byId(item) : item;
             if (el) {
+                if (el.dataset && el.dataset.qrPayload) delete el.dataset.qrPayload;
                 el.style.display = "none";
                 el.innerHTML = "";
             }
@@ -144,14 +145,16 @@
         const activePayload = useWeb ? webUri : rawNahUri;
         if (webBtn) webBtn.classList.toggle("active", useWeb);
         if (rawBtn) rawBtn.classList.toggle("active", !useWeb);
-        if (svgSlot) {
+        if (svgSlot && (svgSlot.dataset.qrPayload !== activePayload || !svgSlot.querySelector("svg"))) {
             try {
                 svgSlot.innerHTML = K.buildQrSvgHtml(activePayload);
+                svgSlot.dataset.qrPayload = activePayload;
             } catch (err) {
+                delete svgSlot.dataset.qrPayload;
                 svgSlot.innerHTML = `<div class="fs-xs fw-700 txt-purple">${esc(err.message || "Could not create QR code")}</div>`;
             }
         }
-        if (uriEl) uriEl.textContent = activePayload;
+        if (uriEl && uriEl.textContent !== activePayload) uriEl.textContent = activePayload;
         const desiredLabel = useWeb ? webCopyLabel : rawCopyLabel;
         if (copyBtn && desiredLabel) {
             const modeChanged = Boolean(copyBtn.dataset.modeLabel && copyBtn.dataset.modeLabel !== desiredLabel);
@@ -162,7 +165,7 @@
                 copyBtn.textContent = desiredLabel;
             } else if (copyBtn.dataset.origLabel) {
                 copyBtn.dataset.origLabel = desiredLabel;
-            } else {
+            } else if (copyBtn.textContent !== desiredLabel) {
                 copyBtn.textContent = desiredLabel;
             }
         }
@@ -2725,9 +2728,17 @@
         }
         if (!walletStateSnap && navigator.onLine !== false) await refreshPocketState(false);
 
-        const { baseFloorBig, openFloorBig, minTapBig, minTapFeeBig, minTapTotalDebitBig, minKeepOpenZapBig, minFirstZapReadyBig } = getPocketZapFloorBounds(pocketStationInfo);
+        const {
+            baseFloorBig, openFloorBig, minTapBig, minTapFeeBig,
+            minTapTotalDebitBig, maxPayBig, sendFeePpm,
+            minKeepOpenZapBig, minFirstZapReadyBig
+        } = getPocketZapFloorBounds(pocketStationInfo);
         const curBal = getPocketBalanceBig();
-        const canCheckIn = curBal === minTapTotalDebitBig || curBal >= minKeepOpenZapBig;
+        const nextTapCostBig = (minTapBig + 1n) + K.computeOperatorFeeNah(minTapBig + 1n, sendFeePpm);
+        const canSweepMinTap = curBal >= minTapTotalDebitBig &&
+            (curBal - minTapTotalDebitBig) <= 2n &&
+            ((minTapBig + 1n) > maxPayBig || nextTapCostBig > curBal);
+        const canCheckIn = (curBal >= minKeepOpenZapBig || canSweepMinTap) && minTapBig <= maxPayBig;
 
         if (walletStateSnap && !canCheckIn) {
             const feeBreakdown = minTapFeeBig > 0n ? ` + ${K.formatNahInt(minTapFeeBig)} fee` : "";
