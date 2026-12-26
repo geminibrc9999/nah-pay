@@ -1,4 +1,4 @@
-// nah-pay-pocket.js (v6.8) — Layer 2: Station Transport, Unified PoR Gate, Keyless-Pad Seed Import, Dashboard & Zap Hub
+// nah-pay-pocket.js (v6.8.1) — Layer 2: Station Transport, Unified PoR Gate, Keyless-Pad Seed Import, Dashboard & Zap Hub
 
 (function () {
     "use strict";
@@ -199,27 +199,44 @@
     }
 
     function initTactilePressEngine() {
-        const PRESS_SEL = ".tab-btn, .btn-primary, .btn-orange, .btn-dark, .btn-green, .btn-coral, .btn-cream, .btn-zap, .az-key-btn, .bip39-suggest-btn, .zap-chip, .zap-inline-btn, .zap-mini-btn";
+        const PRESS_SEL = ".tab-btn, .btn-primary, .btn-orange, .btn-dark, .btn-green, .btn-coral, .btn-cream, .btn-zap, button.pill-badge, .az-key-btn, .bip39-suggest-btn, .zap-chip, .zap-inline-btn, .zap-mini-btn, button.receipt-code-tag, .qr-mode-btn";
         let pressedEl = null;
-        const clearPressed = () => {
+        let pressedAt = 0;
+        let releaseTimer = null;
+        const clearPressedNow = () => {
+            if (releaseTimer) {
+                clearTimeout(releaseTimer);
+                releaseTimer = null;
+            }
             if (pressedEl) {
                 pressedEl.classList.remove("is-pressed");
                 pressedEl = null;
             }
         };
+        const clearPressed = () => {
+            if (!pressedEl) return;
+            const rem = 70 - (Date.now() - pressedAt);
+            if (rem > 0) {
+                if (!releaseTimer) releaseTimer = setTimeout(clearPressedNow, rem);
+            } else {
+                clearPressedNow();
+            }
+        };
         document.addEventListener("pointerdown", (e) => {
-            clearPressed();
+            clearPressedNow();
             const targetEl = (e.target && e.target.nodeType === 1) ? e.target : (e.target && e.target.parentElement);
             if (!targetEl || typeof targetEl.closest !== "function") return;
             const hit = targetEl.closest(PRESS_SEL);
             if (hit && !hit.disabled) {
                 pressedEl = hit;
+                pressedAt = Date.now();
                 hit.classList.add("is-pressed");
             }
         }, { passive: true });
-        ["pointerup", "pointercancel", "pointerleave"].forEach((ev) => {
+        ["pointerup", "pointercancel"].forEach((ev) => {
             document.addEventListener(ev, clearPressed, { passive: true });
         });
+        window.addEventListener("blur", clearPressedNow, { passive: true });
     }
 
     function bindEnterKey(elOrId, handler) {
@@ -349,7 +366,7 @@
 
     const shortAddress = (addr) => esc(shortAddrText(addr));
 
-    function explorerAnchorHtml(titleDetail, labelText, className = "txt-blue fw-700") {
+    function explorerAnchorHtml(titleDetail, labelText, className = "txt-blue fw-700 nowrap") {
         const clsAttr = className ? ` class="${esc(className)}"` : "";
         const title = titleDetail
             ? `Verify ${titleDetail} on Bitcoin Sat Nah Sovereign Explorer (nahkahmotors.com)`
@@ -357,7 +374,7 @@
         return `<a href="${NAHKAH_EXPLORER_URL}" target="_blank" rel="noopener noreferrer"${clsAttr} title="${esc(title)}">${esc(labelText)}</a>`;
     }
 
-    function timechainTxLinkHtml(txid, labelText = "nahkahmotors.com ↗", className = "txt-blue fw-700") {
+    function timechainTxLinkHtml(txid, labelText = "nahkahmotors.com ↗", className = "txt-blue fw-700 nowrap") {
         const cleanTx = K.cleanHex64(txid) || String(txid ?? "").trim();
         return explorerAnchorHtml(cleanTx ? `TxID ${cleanTx}` : "", labelText, className);
     }
@@ -403,7 +420,7 @@
     }
 
     const buildAcquireNahLinksHtml = () =>
-        `<a href="https://www.satflow.com/runes/NAH%E2%80%A2SOVEREIGN%E2%80%A2DIAMOND" target="_blank" rel="noopener noreferrer" class="txt-blue fw-700">Satflow ↗</a> or <a href="https://unisat.io/market/v2/runes/NAH%E2%80%A2SOVEREIGN%E2%80%A2DIAMOND" target="_blank" rel="noopener noreferrer" class="txt-blue fw-700">UniSat ↗</a>`;
+        `<a href="https://www.satflow.com/runes/NAH%E2%80%A2SOVEREIGN%E2%80%A2DIAMOND" target="_blank" rel="noopener noreferrer" class="txt-blue fw-700 nowrap">Satflow ↗</a> or <a href="https://unisat.io/market/v2/runes/NAH%E2%80%A2SOVEREIGN%E2%80%A2DIAMOND" target="_blank" rel="noopener noreferrer" class="txt-blue fw-700 nowrap">UniSat ↗</a>`;
 
     function buildReceiptProofUrl(stationUrl, transferId) {
         const tid = K.normLower(transferId);
@@ -413,11 +430,13 @@
     }
 
     function renderReceiptProofAnchorHtml(stationUrl, transferId, onDarkBg = false) {
-        const proofUrl = buildReceiptProofUrl(stationUrl, transferId);
-        if (!proofUrl) return "";
+        const tid = K.normLower(transferId);
+        if (!K.isHexStr(tid, 32)) return "";
+        const normSt = K.tryNormalizeStationUrl(stationUrl || activePocketStationUrl, true);
+        const stAttr = normSt ? ` data-inspect-station="${esc(normSt)}"` : "";
         return onDarkBg
-            ? ` • <a href="${esc(proofUrl)}" target="_blank" rel="noopener noreferrer" class="txt-white fw-700">Receipt ↗</a>`
-            : `<a href="${esc(proofUrl)}" target="_blank" rel="noopener noreferrer" class="receipt-proof-link" title="Open signed Station receipt">Receipt ↗</a>`;
+            ? ` • <button type="button" class="zap-mini-btn" data-inspect-query="${esc(tid)}"${stAttr} title="Inspect signed receipt in Merchant Inspector">🔎 Inspect Receipt</button>`
+            : ` <button type="button" class="receipt-proof-link" data-inspect-query="${esc(tid)}"${stAttr} title="Inspect signed receipt in Merchant Inspector">🔎 Receipt</button>`;
     }
 
     function renderReceiptCodeAndProofHtml(tx, stationUrl, sigOk) {
@@ -447,7 +466,7 @@
         if (!deps.length && !wds.length) return "";
 
         const extraCls = cardExtraClass ? ` ${cardExtraClass}` : "";
-        const txActionsHtml = (txid) => `<div class="btn-row"><button type="button" class="zap-mini-btn" data-copy-text="${esc(txid)}">📋 COPY TxID</button>${showExplorerLinks ? ` ${timechainTxLinkHtml(txid, "Explorer ↗", "zap-mini-btn")}` : ""}</div>`;
+        const txActionsHtml = (txid) => `<div class="btn-row"><button type="button" class="zap-mini-btn" data-copy-text="${esc(txid)}">📋 COPY TxID</button>${showExplorerLinks ? ` ${timechainTxLinkHtml(txid, "nahkahmotors.com ↗", "zap-mini-btn")}` : ""}</div>`;
         const makeRow = (modCls, titleCls, titleText, subHtml, actionsHtml) =>
             `<div class="pending-card${modCls ? ` ${modCls}` : ""} flex-between${extraCls}"><div><strong${titleCls ? ` class="${titleCls}"` : ""}>${esc(titleText)}</strong><div class="fs-xs">${subHtml}</div></div>${actionsHtml}</div>`;
 
@@ -513,22 +532,23 @@
         const peerActionsHtml = (hasActionHook && !isDep && peerAddr !== cleanSelf)
             ? renderPeerActionsFn(peerAddr, isPeerCold)
             : "";
+        const explorerTrailHtml = ` • ${explorerAnchorHtml(cleanSelf, "nahkahmotors.com ↗", "txt-blue fw-700 nowrap")}`;
 
         let sign = isSent ? "-" : "+";
         let amountClass = isSent ? "txt-gold" : "txt-blue";
         let actionHtml;
 
         if (isDep) {
-            actionHtml = "📥 Bitcoin Timechain Top-Up Credited";
+            actionHtml = `📥 Bitcoin Timechain Top-Up Credited${explorerTrailHtml}`;
         } else if (isIncomingOnChainWd) {
             sign = "💎 ";
             amountClass = "txt-blue";
             actionHtml = hasActionHook
-                ? `⛓️ Bitcoin Timechain Payout from ${peerDisplay}${peerActionsHtml}`
-                : `⛓️ Bitcoin Timechain Payout from ${peerDisplay} (to your bc1p wallet)`;
+                ? `⛓️ Bitcoin Timechain Payout from ${peerDisplay}${peerActionsHtml}${explorerTrailHtml}`
+                : `⛓️ Bitcoin Timechain Payout from ${peerDisplay} (to your bc1p wallet)${explorerTrailHtml}`;
         } else if (isWd) {
             const targetLabel = peerAddr === cleanSelf ? (hasActionHook ? "Self (bc1p)" : "Self") : peerDisplay;
-            actionHtml = `📤 Bitcoin Timechain Payout to ${targetLabel}${peerActionsHtml}`;
+            actionHtml = `📤 Bitcoin Timechain Payout to ${targetLabel}${peerActionsHtml}${explorerTrailHtml}`;
         } else if (isSent) {
             actionHtml = `${hasActionHook ? "⚡ Sent to" : "⚡ Zapped"} ${peerDisplay}${peerActionsHtml}`;
         } else {
@@ -2417,8 +2437,8 @@
                 <div>• Your Verified Balance: <strong class="txt-blue">${K.formatNahInt(balBig)}</strong></div>
                 <div>• Total Owed to All Pockets: <strong class="txt-white">${K.formatNahInt(totLiab)}</strong></div>
                 <div>• Bitcoin Timechain Vault: ${timechainVaultLine}</div>
-                <div class="mt-2 break-all">
-                    • Vault Address: ${timechainAddrLinkHtml(vAddr, `${shortAddrText(vAddr)} (nahkahmotors.com ↗)`, "txt-gold fw-700")} <button type="button" class="zap-mini-btn" data-copy-text="${esc(vAddr)}">📋 COPY</button>
+                <div class="mt-2">
+                    • Vault Address: ${timechainAddrLinkHtml(vAddr, shortAddrText(vAddr), "mono txt-gold fw-700")} ${timechainAddrLinkHtml(vAddr, "(nahkahmotors.com ↗)", "txt-gold fw-700 nowrap")} <button type="button" class="zap-mini-btn" data-copy-text="${esc(vAddr)}">📋 COPY</button>
                 </div>
                 <div class="mt-2 fw-700 ${gate.severeAlert ? "txt-purple" : "txt-blue"}">
                     ${esc(gate.reason || h.reason || "1-for-1 backed on the Bitcoin timechain")}
@@ -2805,7 +2825,7 @@
 
         if (walletStateSnap && !canCheckIn) {
             if (curBal === 0n && isStationAtPocketCapacity(pocketStationInfo)) {
-                showPocketNotice(`⚠️ <strong>Station Active Pocket Limit Reached:</strong> This Station cannot open new Pockets right now — use direct Bitcoin timechain self-custody at <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer" class="txt-blue fw-700">nahkahmotors.com ↗</a>.`, true, true);
+                showPocketNotice(`⚠️ <strong>Station Active Pocket Limit Reached:</strong> This Station cannot open new Pockets right now — use direct Bitcoin timechain self-custody at <a href="https://nahkahmotors.com" target="_blank" rel="noopener noreferrer" class="txt-blue fw-700 nowrap">nahkahmotors.com ↗</a>.`, true, true);
                 return "";
             }
             const feeBreakdown = minTapFeeBig > 0n ? ` + ${K.formatNahInt(minTapFeeBig)} fee` : "";
