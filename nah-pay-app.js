@@ -1,9 +1,9 @@
-// nah-pay-app.js (v6.5) — Layer 3B: 4-Tab Router, Deep-Link & Multi-Tab Zap Controller, Live Receive/Scan QR Drawers, Keyless Shop Register & Public Inspector
+// nah-pay-app.js (v6.6) — Layer 3B: 4-Tab Router, Deep-Link & Multi-Tab Zap Controller, Live Receive/Scan QR Drawers, Keyless Shop Register & Public Inspector
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "6.5";
+    const BUILD_ID = "6.6";
     const POS_POLL_MS = 2200;
     const POS_IDLE_POLL_MS = 5500;
     const RECV_POLL_MS = 2800;
@@ -1140,6 +1140,7 @@
                 P.hideAndClearElements(headEl);
                 [cpBtn, mdBtn, prBtn].forEach((b) => { if (b) b.disabled = true; });
                 if (qrSlot) {
+                    delete qrSlot.dataset.qrPayload;
                     qrSlot.innerHTML = `<div class="fs-xs fw-700 txt-purple text-center">Enter at least ${K.formatNahInt(minAllowedBig)} (or clear the optional amount box) to create a payable QR.</div>`;
                 }
                 if (uriBox) uriBox.textContent = "Adjust optional nahs amount above to create link...";
@@ -1710,7 +1711,7 @@
         rememberKnownStationReceipts(stationUrl, topSlice);
         const unlockedAcc = P.getUnlockedAccount();
         const zapCapKey = (unlockedAcc && K.isSessionUnlocked())
-            ? unlockedAcc.address
+            ? `${unlockedAcc.address}:${P.isColdRegisterUnlocked() ? "COLD" : "PERSONAL"}`
             : (K.hasStoredVault() ? "LOCKED_VAULT" : "KEYLESS");
         const nextRecentKey = `${stationUrl}|${stationPubkeyHex}|${coldAddr}|${zapCapKey}|` + topSlice.map((tx) =>
             tx ? `${tx.transfer_id}:${tx.amount_nah}:${tx.rail}:${tx.sender_address}:${tx.created_at}:${tx.receipt_sig_hex}` : ""
@@ -2710,9 +2711,7 @@
                 pocketScrollYBeforeInspect = null;
                 openPayTab("tab-pocket", true);
                 if (savedY !== null && Number.isFinite(savedY)) {
-                    requestAnimationFrame(() => {
-                        try { window.scrollTo({ top: savedY, behavior: "smooth" }); } catch (e) { window.scrollTo(0, savedY); }
-                    });
+                    window.scrollTo(0, Math.max(0, savedY));
                 }
             }],
             ["[data-retry-deeplink]", (el) => {
