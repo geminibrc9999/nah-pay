@@ -1,9 +1,9 @@
-// nah-pay-core.js (v6.5) — Layer 1B: SegWit Wire, Runestones, Dual-Explorer Tracer, Fast-Path Timechain Vault Verifier & Tx Builders
+// nah-pay-core.js (v6.6) — Layer 1B: SegWit Wire, Runestones, Dual-Explorer Tracer, Fast-Path Timechain Vault Verifier & Tx Builders
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "6.5";
+    const BUILD_ID = "6.6";
     const baseKeysApi = window.NahPayKeys;
     const L1 = window.__NahPayL1;
     if (!baseKeysApi || !L1) {
@@ -837,7 +837,7 @@
                     remNah -= give;
                     if (give > 0n && canCredit) addAlloc(tvo, give);
                 } else if (amt === 0n) {
-                    if (canCredit) openVouts.add(tvo);
+                    if (canCredit) openVouts.add(tvo) ;
                     remOpen = false;
                 } else if (canCredit) {
                     addAlloc(tvo, amt);
