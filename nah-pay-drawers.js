@@ -1,4 +1,4 @@
-// nah-pay-drawers.js (v6.8.1) — Layer 3A: Drawer Shell, GET Quote Runner & Signed Ceremonies (Send, Top-Up & Withdraw)
+// nah-pay-drawers.js (v6.8.2) — Layer 3A: Drawer Shell, GET Quote Runner & Signed Ceremonies (Send, Top-Up & Withdraw)
 
 (function () {
     "use strict";
@@ -1233,12 +1233,22 @@
                         warnLine = `<div class="txt-blue mt-2">💡 <strong>Opening a 0-Balance Pocket?</strong> Add +${K.formatNahInt(deltaReady)} so they can zap right back while keeping their Pocket open:${renderSetAmountChipsRowHtml([{ amtBig: boundsNow.minFirstZapReadyBig, suffixLabel: "OPEN + ZAP-READY" }])}</div>`;
                     }
 
-                    P.setHtmlIfChanged(quoteEl, renderQuoteRowsHtml([
+                    const remAfterSend = (hasKnownBal && debitCheck.enough) ? (curBal - totBig) : null;
+                    const sendQuoteRows = [
                         { label: "Method", valueHtml: q.direct_to_cold_register ? "COUNTER REGISTER (&lt; 0.1s)" : "INSTANT POCKET ZAP (&lt; 0.1s)", valueClass: "txt-blue" },
                         { label: "Amount", valueHtml: esc(K.formatNahInt(qAmtBig)) },
-                        { label: "Fee", valueHtml: esc(K.formatNahInt(feeBig)) },
+                        { label: "Local Zap Fee", valueHtml: esc(K.formatNahInt(feeBig)) },
                         { label: "Total Deducted", valueHtml: esc(K.formatNahInt(totBig)), isTotal: true }
-                    ], warnLine));
+                    ];
+                    if (remAfterSend !== null) {
+                        sendQuoteRows.push({
+                            label: "Remaining Pocket",
+                            valueHtml: esc(remAfterSend === 0n ? "0 nahs (Empty to 0)" : K.formatNahInt(remAfterSend)),
+                            valueClass: !debitCheck.floorOk ? "txt-purple" : (remAfterSend === 0n ? "txt-gold" : "")
+                        });
+                    }
+
+                    P.setHtmlIfChanged(quoteEl, renderQuoteRowsHtml(sendQuoteRows, warnLine));
 
                     bindSetAmountChips(quoteEl, amtInp, applySuggestedSendAmount);
                     syncSendExecDisabled();
@@ -2465,15 +2475,28 @@
             }
 
             const amtBig = K.parseStrictNahAmount(amtInp.value);
-            if (!amtBig) {
-                P.setHtmlIfChanged(qBox, "Enter a whole-number <strong>nahs</strong> amount (or tap <strong>MAX</strong>) to calculate Bitcoin timechain payout details.");
-                return;
-            }
-
             const liveMinWdPre = P.getPolicyBound(curInfo, "min_l1_withdraw_nah", 1n);
             const hasSnapPre = Boolean(P.getWalletStateSnap());
             const snapBalPre = P.getPocketBalanceBig();
             const isSelfPre = cleanR === myAddr;
+
+            if (!amtBig) {
+                let emptyPromptHtml = "Enter a whole-number <strong>nahs</strong> amount (or tap <strong>MAX</strong>) to calculate Bitcoin timechain payout details.";
+                if (isSelfPre && hasSnapPre && snapBalPre > 0n && selectedRail === "POCKET_WITHDRAW") {
+                    const baseFloorPre = P.getPolicyBound(curInfo, "min_pocket_balance_nah", 100000n);
+                    const keepOpenPre = snapBalPre > baseFloorPre ? (snapBalPre - baseFloorPre) : 0n;
+                    const quickChips = renderSetAmountChipsRowHtml([
+                        { amtBig: snapBalPre, customLabel: `🧹 EMPTY TO 0 (${K.formatNahInt(snapBalPre)})` },
+                        keepOpenPre >= liveMinWdPre
+                            ? { amtBig: keepOpenPre, customLabel: `⚡ KEEP POCKET OPEN (${K.formatNahInt(keepOpenPre)})` }
+                            : null
+                    ]);
+                    emptyPromptHtml = `Choose a withdrawal option (or enter whole-number <strong>nahs</strong> above):${quickChips}`;
+                }
+                P.setHtmlIfChanged(qBox, emptyPromptHtml);
+                bindSetAmountChips(qBox, amtInp, () => { lockedInvoiceAmtBig = 0n; refreshWdQuote(true); });
+                return;
+            }
 
             if (amtBig < liveMinWdPre && (selectedRail === "SPONSORED_WITHDRAW" || (hasSnapPre && !(snapBalPre > 0n && amtBig === snapBalPre)))) {
                 P.setHtmlIfChanged(qBox, renderUnderMinWithdrawHtml({ isSelf: isSelfPre, hasSnap: hasSnapPre, curBal: snapBalPre, liveMinWd: liveMinWdPre, amtBig }));
@@ -2527,6 +2550,22 @@
                             resolvedSponsoredFeeBig: feeNah
                         };
 
+                        const remAfterSpons = debitCheck.enough ? (curBal - totDebit) : null;
+                        let sponsStateNoteHtml = "";
+                        if (debitCheck.ok && remAfterSpons !== null) {
+                            if (remAfterSpons === 0n) {
+                                const keepChip = (approxKeepOpen >= liveMinWd && lockedInvoiceAmtBig === 0n)
+                                    ? renderSetAmountChipsRowHtml([{ amtBig: approxKeepOpen, suffixLabel: "KEEP POCKET OPEN", forceMini: true }])
+                                    : "";
+                                sponsStateNoteHtml = `<div class="mt-2"><span class="txt-gold">🧹 <strong>Empty to 0:</strong> Empties your Pocket to <strong>0 nahs</strong>.</span>${keepChip}</div>`;
+                            } else if (remAfterSpons >= debitCheck.minFloorBig) {
+                                const sweepChip = (isSelfRecip && lockedInvoiceAmtBig === 0n && maxWdBig > amtBig && (maxWdBig + maxWdFeeBig) === curBal)
+                                    ? renderSetAmountChipsRowHtml([{ amtBig: maxWdBig, suffixLabel: "EMPTY TO 0", forceMini: true }])
+                                    : "";
+                                sponsStateNoteHtml = `<div class="mt-2"><span class="txt-blue">✓ Keeps <strong>${K.formatNahInt(remAfterSpons)}</strong> open in your Pocket.</span>${sweepChip}</div>`;
+                            }
+                        }
+
                         const sponsWarnHtml = renderDebitWarningWithChips({
                             debitCheck,
                             amtBig,
@@ -2538,11 +2577,20 @@
                             floorSweepLabel: sponsSweepLbl
                         });
 
-                        P.setHtmlIfChanged(qBox, renderQuoteRowsHtml([
-                            { label: "Bitcoin Timechain Payout to Recipient", valueHtml: esc(K.formatNahInt(amtBig)), valueClass: "txt-blue" },
-                            { label: "Station Exit Fee (paid in nahs)", valueHtml: esc(K.formatNahInt(feeNah)) },
+                        const sponsRows = [
+                            { label: "Timechain Payout", valueHtml: esc(K.formatNahInt(amtBig)), valueClass: "txt-blue" },
+                            { label: "Exit Fee (paid in nahs)", valueHtml: esc(K.formatNahInt(feeNah)) },
                             { label: "Total Deducted", valueHtml: esc(K.formatNahInt(totDebit)), isTotal: true }
-                        ], sponsWarnHtml));
+                        ];
+                        if (remAfterSpons !== null) {
+                            sponsRows.push({
+                                label: "Remaining Pocket",
+                                valueHtml: esc(remAfterSpons === 0n ? "0 nahs (Empty to 0)" : K.formatNahInt(remAfterSpons)),
+                                valueClass: !debitCheck.floorOk ? "txt-purple" : (remAfterSpons === 0n ? "txt-gold" : "")
+                            });
+                        }
+
+                        P.setHtmlIfChanged(qBox, renderQuoteRowsHtml(sponsRows, `${sponsStateNoteHtml}${sponsWarnHtml}`));
                         bindSetAmountChips(qBox, amtInp, () => { lockedInvoiceAmtBig = 0n; refreshWdQuote(true); });
                         syncWdExecDisabled();
                     } else {
@@ -2577,10 +2625,42 @@
                             quoteValid: Boolean(debitCheck.ok && !tooSmallNonSweep)
                         };
 
-                        P.setHtmlIfChanged(qBox, renderQuoteRowsHtml([
-                            { label: "Bitcoin Timechain Payout to Recipient", valueHtml: `${esc(K.formatNahInt(amtBig))} (0 nahs fee)`, valueClass: "txt-blue" },
-                            { label: "Network + Exit Fee (paid in sats)", valueHtml: `${esc(K.formatSatsInt(totSats))} (estimated)` }
-                        ], `<div class="fs-xs txt-muted mt-2">🛡️ Your browser checks the Station's Bitcoin timechain Vault coins and confirms your exact nahs payout before signing.</div>${highFeeNote}${warnHtml}`));
+                        const remAfterStd = debitCheck.enough ? (curBal - amtBig) : null;
+                        let stdStateNoteHtml = "";
+                        if (debitCheck.ok && !tooSmallNonSweep && remAfterStd !== null) {
+                            if (remAfterStd === 0n) {
+                                const destNoun = isSelfRecip
+                                    ? "your <span class=\"inline-code\">bc1p</span> wallet"
+                                    : "the destination <span class=\"inline-code\">bc1p</span> address";
+                                const keepChip = (maxKeepOpenBig >= liveMinWd && lockedInvoiceAmtBig === 0n)
+                                    ? renderSetAmountChipsRowHtml([{ amtBig: maxKeepOpenBig, suffixLabel: "KEEP POCKET OPEN", forceMini: true }])
+                                    : "";
+                                stdStateNoteHtml = `<div class="mt-2"><span class="txt-gold">🧹 <strong>Empty to 0:</strong> Withdraws 100% of your Pocket balance (${K.formatNahInt(amtBig)}, 0 nahs fee) to ${destNoun}.</span>${keepChip}</div>`;
+                            } else if (remAfterStd >= debitCheck.minFloorBig) {
+                                const sweepChip = (isSelfRecip && lockedInvoiceAmtBig === 0n)
+                                    ? renderSetAmountChipsRowHtml([{ amtBig: curBal, suffixLabel: "EMPTY TO 0", forceMini: true }])
+                                    : "";
+                                stdStateNoteHtml = `<div class="mt-2"><span class="txt-blue">✓ Keeps <strong>${K.formatNahInt(remAfterStd)}</strong> open in your Pocket.</span>${sweepChip}</div>`;
+                            }
+                        }
+
+                        const stdRows = [
+                            { label: "Timechain Payout (0 nahs fee)", valueHtml: esc(K.formatNahInt(amtBig)), valueClass: "txt-blue" },
+                            { label: "Est. Network + Exit Fee", valueHtml: esc(K.formatSatsInt(totSats)) }
+                        ];
+                        if (remAfterStd !== null) {
+                            stdRows.push({
+                                label: "Remaining Pocket",
+                                valueHtml: esc(remAfterStd === 0n ? "0 nahs (Empty to 0)" : K.formatNahInt(remAfterStd)),
+                                valueClass: (!debitCheck.floorOk || tooSmallNonSweep) ? "txt-purple" : (remAfterStd === 0n ? "txt-gold" : ""),
+                                isTotal: true
+                            });
+                        }
+
+                        P.setHtmlIfChanged(qBox, renderQuoteRowsHtml(
+                            stdRows,
+                            `${stdStateNoteHtml}<div class="fs-xs txt-muted mt-2">🛡️ Your browser checks the Station's Bitcoin timechain Vault coins and confirms your exact nahs payout before signing.</div>${highFeeNote}${warnHtml}`
+                        ));
                         bindSetAmountChips(qBox, amtInp, () => { lockedInvoiceAmtBig = 0n; refreshWdQuote(true); });
                         syncWdExecDisabled();
                     }
