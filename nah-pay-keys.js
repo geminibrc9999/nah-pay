@@ -1,4 +1,4 @@
-// nah-pay-keys.js (v6.8) — Layer 1A: Secp256k1, BIP-340 Schnorr, Bech32m, URIs, Public Lookup Parser, QR SVG, PoR Verifiers & AES-GCM Vault
+// nah-pay-keys.js (v6.8.3) — Layer 1A: Secp256k1, BIP-340 Schnorr, Bech32m, URIs, Public Lookup Parser, QR SVG, PoR Verifiers, PoW Solver & AES-GCM Vault
 
 (function () {
     "use strict";
@@ -67,6 +67,18 @@
     const BACKGROUND_LOCK_MS = SESSION_IDLE_MS;
     const DEFAULT_LRU_MAX = 512;
 
+    const SHA256_K = new Uint32Array([
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+        0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+        0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+        0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+        0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+    ]);
+    const SHA256_W_SCRATCH = new Uint32Array(64);
+
     const BECH32_CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
     const BECH32M_CONST = 0x2bc830a3;
     const DECODED_URI_SYM = Symbol("NahDecodedUri");
@@ -74,7 +86,7 @@
     const MARKDOWN_ZAP_LINK_RE = /^\[[\s\S]+\]\(([^()\s]+)\)[.,;:!?]*$/;
     const EMBEDDED_NAH_TOKEN_RE = /https?:\/\/[^\s<>")\]]+#(?:nah|bitcoin)(?::|%3a)[^\s<>")\]]+|#?(?:nah|bitcoin)(?::|%3a)(?:\/\/|%2f%2f)?[^\s<>")\]]+|(?:bc1|tb1|bcrt1)[a-z0-9]{11,87}/gi;
     const EMBEDDED_BECH32_SCAN_RE = /(?:^|[^a-z0-9])((?:bc1|tb1|bcrt1)[a-z0-9]{11,87})/gi;
-    const STATION_ENDPOINT_SUFFIX_RE = /\/(?:station\/v1(?:\/(?:info|healthz|quote|(?:state|coins|por\/proof|receipt)(?:\/[^/]+)?))?|info|healthz)$/i;
+    const STATION_ENDPOINT_SUFFIX_RE = /\/(?:station\/v1(?:\/(?:info|healthz|quote|board|(?:state|coins|por\/proof|receipt|faucet\/challenge)(?:\/[^/]+)?))?|info|healthz)$/i;
     const RECEIPT_URL_RE = /^(https?:\/\/[^\s?#]+?)\/(?:station\/v1\/)?receipt\/([0-9a-f]{32})\/?$/i;
     const STATE_OR_PROOF_URL_RE = /^(https?:\/\/[^\s?#]+?)\/(?:station\/v1\/)?(?:state|por\/proof)\/(bc1p[a-z0-9]{11,87})\/?$/i;
     const EXPLORER_TX_URL_RE = /\/tx\/([0-9a-f]{64})(?:[/?#]|$)/i;
@@ -90,6 +102,7 @@
     const POR_SEQ_TRACKER = new Map();
     const POR_SEQ_MONO_TRACKER = new Map();
     const TEXT_ENC = new TextEncoder();
+    const TEXT_DEC = new TextDecoder();
 
     let cachedNumsColdAddress = "";
     let emptyPorSubtreePromise = null;
@@ -253,7 +266,7 @@
         return /^[0-9A-F]{12,64}$/.test(clean) ? `#${clean.slice(0, 3)}-${clean.slice(3, 6)}` : "#------";
     }
 
-    // --- 3. SECP256K1, HASHING, TAGGED TRANSCRIPTS & BIP-340 SCHNORR ---
+    // --- 3. SECP256K1, HASHING, POW SOLVER, TAGGED TRANSCRIPTS & BIP-340 SCHNORR ---
     function mod(a, m = P) {
         const r = a % m;
         return r >= 0n ? r : r + m;
@@ -366,6 +379,115 @@
     async function sha256(bytes) {
         assertCipherApiReady();
         return new Uint8Array(await cipherApi.subtle.digest("SHA-256", bytes));
+    }
+
+    function sha256SyncTopWord(msgBytes, msgLen, paddedBuf, paddedView) {
+        const paddedLen = ((msgLen + 9) + 63) & ~63;
+        paddedBuf.fill(0, msgLen, paddedLen);
+        paddedBuf[msgLen] = 0x80;
+        const bitLen = msgLen * 8;
+        paddedView.setUint32(paddedLen - 8, Math.floor(bitLen / 0x100000000) >>> 0, false);
+        paddedView.setUint32(paddedLen - 4, bitLen >>> 0, false);
+
+        let h0 = 0x6a09e667;
+        let h1 = 0xbb67ae85;
+        let h2 = 0x3c6ef372;
+        let h3 = 0xa54ff53a;
+        let h4 = 0x510e527f;
+        let h5 = 0x9b05688c;
+        let h6 = 0x1f83d9ab;
+        let h7 = 0x5be0cd19;
+        const W = SHA256_W_SCRATCH;
+
+        for (let off = 0; off < paddedLen; off += 64) {
+            for (let i = 0; i < 16; i++) W[i] = paddedView.getUint32(off + i * 4, false);
+            for (let i = 16; i < 64; i++) {
+                const x = W[i - 15];
+                const y = W[i - 2];
+                const s0 = ((x >>> 7) | (x << 25)) ^ ((x >>> 18) | (x << 14)) ^ (x >>> 3);
+                const s1 = ((y >>> 17) | (y << 15)) ^ ((y >>> 19) | (y << 13)) ^ (y >>> 10);
+                W[i] = (W[i - 16] + s0 + W[i - 7] + s1) >>> 0;
+            }
+
+            let a = h0, b = h1, c = h2, d = h3, e = h4, f = h5, g = h6, h = h7;
+            for (let i = 0; i < 64; i++) {
+                const S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+                const ch = (e & f) ^ ((~e) & g);
+                const t1 = (h + S1 + ch + SHA256_K[i] + W[i]) >>> 0;
+                const S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+                const maj = (a & b) ^ (a & c) ^ (b & c);
+                const t2 = (S0 + maj) >>> 0;
+                h = g; g = f; f = e; e = (d + t1) >>> 0; d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+            }
+            h0 = (h0 + a) >>> 0;
+            h1 = (h1 + b) >>> 0;
+            h2 = (h2 + c) >>> 0;
+            h3 = (h3 + d) >>> 0;
+            h4 = (h4 + e) >>> 0;
+            h5 = (h5 + f) >>> 0;
+            h6 = (h6 + g) >>> 0;
+            h7 = (h7 + h) >>> 0;
+        }
+        _ = msgBytes;
+        return h0;
+    }
+
+    function hasLeadingZeroBits(digest32, diffBits) {
+        if (!(digest32 instanceof Uint8Array) || digest32.length !== 32) return false;
+        const diff = Math.floor(Number(diffBits || 0));
+        if (diff <= 0) return true;
+        if (diff > 256) return false;
+        const fullBytes = diff >>> 3;
+        const remBits = diff & 7;
+        for (let i = 0; i < fullBytes; i++) {
+            if (digest32[i] !== 0) return false;
+        }
+        return remBits === 0 ? true : ((digest32[fullBytes] >>> (8 - remBits)) === 0);
+    }
+
+    async function solveFaucetPowChallenge(challenge, address, difficultyBits = 18, opts = {}) {
+        assertCipherApiReady();
+        const cleanAddr = normLower(address);
+        const chalStr = String(challenge ?? "").trim();
+        const diff = Math.max(1, Math.min(32, Math.floor(Number(difficultyBits || 18))));
+        if (!chalStr || !isValidP2trAddress(cleanAddr)) {
+            throw new Error("Invalid faucet Proof-of-Work challenge parameters.");
+        }
+
+        const prefixBytes = utf8Bytes(`nah_faucet_pow_v80|${chalStr}|${cleanAddr}|`);
+        const maxBufLen = (((prefixBytes.length + 24 + 9) + 63) & ~63);
+        const scratchBuf = new Uint8Array(maxBufLen);
+        scratchBuf.set(prefixBytes, 0);
+        const scratchView = new DataView(scratchBuf.buffer);
+        const prefixLen = prefixBytes.length;
+
+        const batchSize = Math.max(1024, Math.min(32768, Math.floor(Number(opts.batchSize || 8192))));
+        const maxIterations = Math.max(batchSize, Math.floor(Number(opts.maxIterations || 25000000)));
+        const onProgress = typeof opts.onProgress === "function" ? opts.onProgress : null;
+        const shouldAbort = typeof opts.shouldAbort === "function" ? opts.shouldAbort : null;
+
+        let nonce = 0;
+        while (nonce < maxIterations) {
+            if (shouldAbort && shouldAbort()) throw new Error("Proof-of-Work cancelled.");
+            const limit = Math.min(maxIterations, nonce + batchSize);
+            for (; nonce < limit; nonce++) {
+                const nonceStr = String(nonce);
+                const nLen = nonceStr.length;
+                for (let j = 0; j < nLen; j++) scratchBuf[prefixLen + j] = nonceStr.charCodeAt(j);
+                const topWord = sha256SyncTopWord(scratchBuf, prefixLen + nLen, scratchBuf, scratchView);
+                const hit = diff === 32 ? (topWord === 0) : ((topWord >>> (32 - diff)) === 0);
+                if (hit) {
+                    const exactMsg = scratchBuf.slice(0, prefixLen + nLen);
+                    const verifiedDigest = await sha256(exactMsg);
+                    if (hasLeadingZeroBits(verifiedDigest, diff)) {
+                        return { powNonce: nonce, hashesTried: nonce + 1, digestHex: bytesToHex(verifiedDigest) };
+                    }
+                }
+            }
+            if (onProgress) onProgress(nonce);
+            await new Promise((resolve) => setTimeout(resolve, 0));
+        }
+        throw new Error("Proof-of-Work search timed out — tap Claim to try a fresh challenge.");
     }
 
     async function hmacSha512(keyBytes, dataBytes) {
@@ -1745,7 +1867,7 @@
         return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${total} ${total}" shape-rendering="crispEdges" role="img" aria-label="Payment QR code"><rect width="${total}" height="${total}" fill="#ffffff"/><g fill="#000000">${rects.join("")}</g></svg>`;
     }
 
-    // --- 6. TIMEOUT TRANSPORT, VERIFIED BIP-39 WORDLIST & BIP-86 AES-GCM VAULT ---
+    // --- 6. TIMEOUT TRANSPORT, VERIFIED BIP-39 WORDLIST, 1-TAP TEST WALLET & BIP-86 AES-GCM VAULT ---
     async function requestRawWithTimeout(url, opts = {}, timeoutMs = 10000) {
         const ctrl = new AbortController();
         const timer = setTimeout(() => ctrl.abort(), Math.max(1500, Number(timeoutMs) || 10000));
@@ -1862,6 +1984,31 @@
         const hashBits = hash[0].toString(2).padStart(8, "0").slice(0, csBits);
         zeroize(entBytes, hash);
         return bits.slice(entBits) === hashBits;
+    }
+
+    async function generateRandomBip39Words(wordCount = 12) {
+        assertCipherApiReady();
+        await ensureWordlistReady();
+        const count = Number(wordCount) === 24 ? 24 : 12;
+        const entBytes = cipherApi.getRandomValues(new Uint8Array(count === 24 ? 32 : 16));
+        let hash = null;
+        try {
+            hash = await sha256(entBytes);
+            const csBits = count === 24 ? 8 : 4;
+            let bits = "";
+            for (let i = 0; i < entBytes.length; i++) bits += entBytes[i].toString(2).padStart(8, "0");
+            bits += hash[0].toString(2).padStart(8, "0").slice(0, csBits);
+            const words = [];
+            for (let i = 0; i < count; i++) {
+                words.push(WORDLIST[parseInt(bits.slice(i * 11, (i + 1) * 11), 2)]);
+            }
+            if (!(await validateMnemonic(words))) {
+                throw new Error("Generated seed phrase checksum self-test failed.");
+            }
+            return words;
+        } finally {
+            zeroize(entBytes, hash);
+        }
     }
 
     async function mnemonicBytesToSeed(utf8PhraseBytes) {
@@ -1997,6 +2144,7 @@
     let ramFailures = 0;
     let ramLockoutUntil = 0;
     let isVaultBusy = false;
+    let ephemeralGeneratedSession = false;
 
     async function withVaultLock(busyMsg, asyncFn) {
         assertCipherApiReady();
@@ -2033,6 +2181,7 @@
     }
 
     const hasStoredVault = () => readStoredVaultEnvelope() !== null;
+    const isEphemeralGeneratedSession = () => Boolean(ephemeralGeneratedSession && sessionAesKey);
 
     function getGuardState() {
         let sf = 0;
@@ -2073,6 +2222,7 @@
     }
 
     function lockSessionRamKey() {
+        ephemeralGeneratedSession = false;
         sessionAesKey = null;
         zeroize(sessionVaultIv, sessionVaultCt);
         sessionVaultIv = null;
@@ -2175,6 +2325,7 @@
                     )
                 );
 
+                ephemeralGeneratedSession = false;
                 activateVaultSessionRam(aesKey, iv, ctBytes);
 
                 let persisted = false;
@@ -2206,6 +2357,65 @@
                 zeroize(plainBytes, pwdBytes);
             }
         });
+    }
+
+    async function createEphemeralTaprootSession() {
+        assertCipherApiReady();
+        if (hasStoredVault()) {
+            throw new Error("You already have a saved password-locked Pocket in this browser — unlock it with your password instead.");
+        }
+        const words = await generateRandomBip39Words(12);
+        const randBytes = cipherApi.getRandomValues(new Uint8Array(18));
+        const tempSessionKey = `${bytesToHex(randBytes)}A1!`;
+        zeroize(randBytes);
+        try {
+            const { account } = await importAndEncryptTaprootWallet(words, tempSessionKey, false);
+            ephemeralGeneratedSession = true;
+            return { account };
+        } finally {
+            words.fill("");
+        }
+    }
+
+    async function revealEphemeralSessionWords(expectedAddress = "") {
+        return await withVaultLock("Pocket key operation in progress — please wait.", async () => {
+            if (!ephemeralGeneratedSession || !isSessionUnlocked()) {
+                throw new Error("Seed word backup is only available for newly generated test Pockets while unlocked.");
+            }
+            let plainBytes = null;
+            try {
+                plainBytes = new Uint8Array(
+                    await cipherApi.subtle.decrypt(
+                        { name: "AES-GCM", iv: sessionVaultIv, additionalData: utf8Bytes(POCKET_VAULT_AAD) },
+                        sessionAesKey,
+                        sessionVaultCt
+                    )
+                );
+                const { account } = await deriveTweakedTaprootKeyMaterial(plainBytes, false);
+                const wantAddr = normLower(expectedAddress);
+                if (wantAddr && account.address !== wantAddr) {
+                    throw new Error("Unlocked test Pocket address mismatch.");
+                }
+                return TEXT_DEC.decode(plainBytes).trim().split(/\s+/);
+            } finally {
+                zeroize(plainBytes);
+            }
+        });
+    }
+
+    async function persistEphemeralSessionWithPassword(password, expectedAddress = "") {
+        const words = await revealEphemeralSessionWords(expectedAddress);
+        try {
+            const res = await importAndEncryptTaprootWallet(words, password, true);
+            if (!res.persisted) {
+                ephemeralGeneratedSession = true;
+                throw new Error("Browser storage is blocked (Private Browsing mode) — copy your 12 seed words to physical paper instead.");
+            }
+            ephemeralGeneratedSession = false;
+            return res;
+        } finally {
+            words.fill("");
+        }
     }
 
     async function unlockStoredTaprootWallet(password) {
@@ -2240,6 +2450,7 @@
 
                 const aesKey = await deriveVaultAesKey(pwdBytes, salt, Number(vaultObj.iterations), ["decrypt"]);
                 const { account } = await decryptVaultAndDerive(aesKey, iv, ct, false);
+                ephemeralGeneratedSession = false;
                 activateVaultSessionRam(aesKey, iv, ct);
                 return account;
             } catch (err) {
@@ -2313,6 +2524,22 @@
             throw new Error("QR Version 7+ matrix self-test failed.");
         }
 
+        for (const probeStr of ["", "abc", "a".repeat(56), "b".repeat(64), "nah_faucet_pow_v80|" + "c".repeat(120)]) {
+            const msgB = utf8Bytes(probeStr);
+            const padLen = ((msgB.length + 9) + 63) & ~63;
+            const padBuf = new Uint8Array(padLen);
+            padBuf.set(msgB, 0);
+            const syncTop = sha256SyncTopWord(padBuf, msgB.length, padBuf, new DataView(padBuf.buffer));
+            const webDigest = await sha256(msgB);
+            const webTop = new DataView(webDigest.buffer).getUint32(0, false);
+            if (syncTop !== webTop) throw new Error("SHA-256 PoW sync/WebCrypto parity self-test failed.");
+        }
+        const powRes = await solveFaucetPowChallenge("1700000000.8.aa.bb", VEC_ADDR, 8);
+        const powCheck = await sha256(utf8Bytes(`nah_faucet_pow_v80|1700000000.8.aa.bb|${VEC_ADDR}|${powRes.powNonce}`));
+        if (!hasLeadingZeroBits(powCheck, 8) || (bytesToBigInt(powCheck) >> 248n) !== 0n) {
+            throw new Error("Faucet PoW solver self-test failed.");
+        }
+
         if (
             formatNahInt(1n) !== "1 nah" || formatNahInt(2n) !== "2 nahs" ||
             formatSatsInt(1n) !== "1 sat" || formatSatsInt(2n) !== "2 sats" ||
@@ -2322,6 +2549,7 @@
             isRestrictedNonPublicHost("2606:4700:4700::1111", false) ||
             coerceStationInputUrl("[::1]:8090", true) !== "http://[::1]:8090" ||
             coerceStationInputUrl("https://station.nahkahmotors.com/station/v1/info", true) !== DEF_ST ||
+            coerceStationInputUrl("https://station.nahkahmotors.com/station/v1/board", true) !== DEF_ST ||
             coerceStationInputUrl("station.nahkahmotors.com/healthz/", true) !== DEF_ST ||
             coerceStationInputUrl(`https://station.nahkahmotors.com/station/v1/state/${VEC_ADDR}`, true) !== DEF_ST ||
             coerceStationInputUrl(`https://pay.nahkahmotors.com/#${safeUri}`, true) !== DEF_ST ||
@@ -2449,9 +2677,12 @@
         encodeNahPaymentUri, encodeNahWebQrUrl, unwrapNahPaymentInput, decodeNahPaymentUri,
         parsePublicLookupQuery, tryParseNahInput, createBoundUriTracker, syncBoundUriTracker,
         verifyPaymentReceipt, verifyPorRootDetailed, verifyPorLeafProofDetailed,
+        hasLeadingZeroBits, solveFaucetPowChallenge,
         buildQrSvgHtml, requestRawWithTimeout,
         ensureWordlistReady, isWordlistReady, matchBip39WordsByPrefix, getValidNextBip39Letters,
-        validateMnemonic, evaluatePasswordStrength, hasStoredVault,
+        validateMnemonic, generateRandomBip39Words, evaluatePasswordStrength, hasStoredVault,
+        isEphemeralGeneratedSession, createEphemeralTaprootSession,
+        revealEphemeralSessionWords, persistEphemeralSessionWithPassword,
         isSessionUnlocked, isSessionReadyForBackgroundHandoff, refreshSessionTimeout,
         lockSessionRamKey, wipeStoredVaultAndSession, importAndEncryptTaprootWallet, unlockStoredTaprootWallet,
         buildSignedStationAuth
