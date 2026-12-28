@@ -1,4 +1,4 @@
-// nah-pay-keys.js (v6.8.3) — Layer 1A: Secp256k1, BIP-340 Schnorr, Bech32m, URIs, Public Lookup Parser, QR SVG, PoR Verifiers, PoW Solver & AES-GCM Vault
+// nah-pay-keys.js (v6.8.4) — Layer 1A: Secp256k1, BIP-340 Schnorr, Bech32m, URIs, Public Lookup Parser, QR SVG, PoR Verifiers, PoW Solver & AES-GCM Vault
 
 (function () {
     "use strict";
@@ -381,7 +381,7 @@
         return new Uint8Array(await cipherApi.subtle.digest("SHA-256", bytes));
     }
 
-    function sha256SyncTopWord(msgBytes, msgLen, paddedBuf, paddedView) {
+    function sha256SyncTopWord(_msgBytes, msgLen, paddedBuf, paddedView) {
         const paddedLen = ((msgLen + 9) + 63) & ~63;
         paddedBuf.fill(0, msgLen, paddedLen);
         paddedBuf[msgLen] = 0x80;
@@ -428,8 +428,7 @@
             h6 = (h6 + g) >>> 0;
             h7 = (h7 + h) >>> 0;
         }
-        _ = msgBytes;
-        return h0;
+        return h0 >>> 0;
     }
 
     function hasLeadingZeroBits(digest32, diffBits) {
