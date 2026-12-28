@@ -1,4 +1,4 @@
-/* nah-pay.css (v6.8.2) — 5-Color 3D Alien Banking Console (Dark Header, Bright Tab Dock, Flat GTA Title & Boxed Section Titles) */
+/* nah-pay.css (v6.8.3) — 5-Color 3D Alien Banking Console (Signal Board, PoW Faucet, Aligned Receipt/Inspector Columns & Dedicated TxID Rows) */
 
 :root {
     --white: #ffffff;
@@ -166,6 +166,7 @@ button.pill-badge,
 .zap-chip,
 .zap-inline-btn,
 .zap-mini-btn,
+.signal-zap-btn,
 button.receipt-code-tag,
 .qr-mode-btn,
 .shop-chip-btn {
@@ -178,7 +179,8 @@ button.receipt-code-tag,
 .spec-list,
 .env-spec-stack,
 .zap-peer-list,
-.step-list {
+.step-list,
+.signal-post-stack {
     display: flex;
     flex-direction: column;
 }
@@ -553,7 +555,8 @@ button.receipt-code-tag,
     margin-bottom: 18px;
 }
 
-.card-cream.safety-section-card {
+.card-cream.safety-section-card,
+.faucet-claim-banner {
     border: 1.5px solid rgba(255, 149, 0, 0.44);
     border-left: 5px solid var(--gold);
     box-shadow: var(--slab-3d-gold);
@@ -594,6 +597,10 @@ button.receipt-code-tag,
 
 :is(.card-dark, .holo-core) {
     margin-bottom: 18px;
+}
+
+.faucet-hero-card {
+    border-color: rgba(255, 149, 0, 0.68);
 }
 
 :is(.holo-core, .pocket-hero-box)::after {
@@ -812,6 +819,175 @@ button.receipt-code-tag,
         0 2px 0 rgba(0, 136, 255, 0.26),
         0 2px 0 var(--white),
         0 4px 10px -2px rgba(0, 136, 255, 0.16);
+}
+
+/* --- PROOF-OF-ZAP SIGNAL BOARD --- */
+.signal-compose-panel {
+    border: 1.5px solid rgba(0, 136, 255, 0.38);
+    border-left: 5px solid var(--blue);
+    padding: 15px;
+}
+
+.signal-compose-row {
+    display: grid;
+    grid-template-columns: 1.4fr 1fr;
+    gap: 8px;
+}
+
+.signal-textarea {
+    resize: vertical;
+    min-height: 84px;
+    line-height: 1.5;
+    font-weight: 500;
+}
+
+.signal-post-stack {
+    gap: 13px;
+}
+
+.signal-post-card {
+    background: var(--white);
+    border: 1.5px solid rgba(0, 136, 255, 0.26);
+    border-radius: 17px;
+    padding: 14px 15px;
+    box-shadow:
+        inset 0 1px 0 var(--white),
+        0 3px 0 rgba(0, 136, 255, 0.20),
+        0 3px 0 var(--white),
+        0 8px 20px -6px rgba(0, 136, 255, 0.14);
+}
+
+.signal-post-card.signal-seeded {
+    border-color: rgba(255, 149, 0, 0.44);
+    border-left: 4.5px solid var(--gold);
+}
+
+.signal-post-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 7px;
+}
+
+.signal-ep-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.35px;
+    color: var(--gold);
+    background: var(--black);
+    border: 1px solid rgba(255, 149, 0, 0.65);
+    border-radius: 7px;
+    padding: 2.5px 8.5px;
+    text-transform: uppercase;
+}
+
+.signal-ep-badge.community-badge {
+    color: var(--white);
+    border-color: var(--blue);
+}
+
+.signal-score-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--black);
+    background: rgba(255, 149, 0, 0.16);
+    border: 1px solid rgba(255, 149, 0, 0.55);
+    border-radius: 999px;
+    padding: 3px 10px;
+}
+
+.signal-post-title {
+    font-size: 15.5px;
+    font-weight: 700;
+    color: var(--black);
+    line-height: 1.32;
+    margin: 0 0 6px 0;
+}
+
+.signal-post-summary {
+    font-size: 13px;
+    font-weight: 400;
+    color: var(--black);
+    line-height: 1.56;
+    margin: 0 0 9px 0;
+}
+
+.signal-post-body {
+    display: none;
+    margin: 9px 0 11px 0;
+    padding: 11px 13px;
+    background: rgba(0, 136, 255, 0.04);
+    border: 1px solid rgba(0, 136, 255, 0.24);
+    border-left: 3.5px solid var(--blue);
+    border-radius: 12px;
+    font-size: 13px;
+    color: var(--black);
+    line-height: 1.6;
+    white-space: pre-line;
+    overflow-wrap: break-word;
+}
+
+.signal-post-body.is-open {
+    display: block;
+}
+
+.signal-post-foot {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding-top: 9px;
+    border-top: 1px dashed rgba(0, 136, 255, 0.22);
+}
+
+.signal-zap-bar {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.signal-zap-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    background-color: var(--gold);
+    background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.36) 0%, rgba(0, 0, 0, 0.08) 100%);
+    color: var(--black);
+    border: 1px solid rgba(0, 0, 0, 0.24);
+    border-radius: 999px;
+    padding: 4.5px 11px;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.80),
+        0 2.5px 0 rgba(0, 0, 0, 0.38),
+        0 2.5px 0 var(--gold);
+    transition: transform 0.09s ease, box-shadow 0.09s ease, filter 0.09s ease;
+}
+
+.signal-zap-btn:is(:active, .is-pressed):not(:disabled) {
+    transform: translateY(2.5px);
+    box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.26);
+}
+
+.signal-zap-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
 }
 
 /* --- 3D TABLES & COMPARISON PLATES (DIAMOND-BLUE SHADED) --- */
@@ -1522,9 +1698,65 @@ button.pill-badge:is(:active, .is-pressed):not(:disabled),
     box-shadow: inset 0 -10px 20px -10px rgba(109, 40, 217, 0.40);
 }
 
+/* --- POST-WITHDRAWAL & SETTLEMENT POPUP CARDS (DEDICATED FULL-WIDTH TxID ROWS) --- */
+:is(#wd-result-box, #dep-result-box) .card-dark > .txt-blue.fw-700 {
+    padding-bottom: 8px;
+    margin-bottom: 10px;
+    border-bottom: 1px solid rgba(0, 136, 255, 0.34);
+    font-size: 13px;
+    letter-spacing: 0.25px;
+}
+
+#wd-result-box .card-dark .fs-xs > span.mono.break-all:not(.txt-white) {
+    display: block;
+    margin: 5px 0 9px 0;
+    padding: 7px 10px;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 149, 0, 0.38);
+    border-radius: 10px;
+    color: var(--gold);
+    font-weight: 600;
+    line-height: 1.45;
+}
+
+:is(#wd-result-box, #dep-result-box) .card-dark .fs-xs br {
+    display: block;
+    content: "";
+    margin-top: 6px;
+}
+
+:is(#wd-result-box, #dep-result-box) .card-dark .fs-xs > span.mono.txt-white.break-all {
+    display: block;
+    margin-top: 5px;
+    padding: 8px 10px;
+    background: rgba(0, 136, 255, 0.12);
+    border: 1px solid rgba(0, 136, 255, 0.48);
+    border-radius: 10px;
+    font-weight: 600;
+    line-height: 1.45;
+}
+
+:is(#wd-result-box, #dep-result-box) .card-dark .btn-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(136px, 1fr));
+    gap: 8px;
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px solid rgba(0, 136, 255, 0.28);
+}
+
+:is(#wd-result-box, #dep-result-box) .card-dark .btn-row .zap-mini-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    text-decoration: none;
+    padding: 6.5px 10px;
+}
+
 .pending-card {
-    padding: 9.5px 11px;
-    margin-bottom: 7px;
+    padding: 10.5px 12px;
+    margin-bottom: 8px;
     background: var(--white);
     border: 1px solid rgba(255, 149, 0, 0.45);
     border-left: 4px solid var(--gold);
@@ -1548,8 +1780,58 @@ button.pill-badge:is(:active, .is-pressed):not(:disabled),
     margin-bottom: 0;
 }
 
+.pending-head-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
+    align-items: center;
+}
+
+.pending-txid-row {
+    margin-top: 7px;
+    padding: 6px 9px;
+    background: rgba(0, 136, 255, 0.05);
+    border: 1px solid rgba(0, 136, 255, 0.24);
+    border-radius: 8px;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--black);
+    word-break: break-all;
+    line-height: 1.42;
+}
+
+.pending-txid-label {
+    color: var(--muted);
+    font-weight: 700;
+    margin-right: 4px;
+}
+
+/* --- ALIGNED MULTI-COLUMN RECEIPT & PUBLIC INSPECTOR TABLES --- */
+.receipt-table-head {
+    display: grid;
+    grid-template-columns: minmax(0, 1.55fr) minmax(88px, 0.65fr) auto;
+    gap: 10px;
+    align-items: center;
+    padding: 6px 4px 7px 4px;
+    border-bottom: 1.5px solid rgba(0, 136, 255, 0.28);
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    font-weight: 700;
+    letter-spacing: 0.4px;
+    text-transform: uppercase;
+    color: var(--muted);
+}
+
+.receipt-table-head > :nth-child(2) {
+    text-align: right;
+}
+
+.receipt-table-head > :last-child {
+    text-align: right;
+}
+
 .receipt-row {
-    padding: 8.5px 0;
+    padding: 9.5px 4px;
     border-bottom: 1px solid rgba(0, 0, 0, 0.10);
     font-size: 12.5px;
     font-weight: 500;
@@ -1561,6 +1843,94 @@ button.pill-badge:is(:active, .is-pressed):not(:disabled),
     padding-bottom: 0;
 }
 
+.receipt-row.receipt-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.55fr) minmax(88px, 0.65fr) auto;
+    gap: 10px;
+    align-items: center;
+}
+
+.receipt-col-main {
+    min-width: 0;
+}
+
+.receipt-col-time {
+    font-size: 10.5px;
+    color: var(--muted);
+    margin-top: 2px;
+}
+
+.receipt-col-fee {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--muted);
+    text-align: right;
+    white-space: nowrap;
+}
+
+.receipt-col-actions {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 4px;
+    flex-shrink: 0;
+}
+
+.receipt-action-line {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 4px;
+    flex-wrap: wrap;
+}
+
+.inspect-table {
+    display: flex;
+    flex-direction: column;
+    border-top: 1px solid rgba(0, 136, 255, 0.22);
+    margin-top: 8px;
+}
+
+.inspect-row {
+    display: grid;
+    grid-template-columns: 124px minmax(0, 1fr) auto;
+    gap: 10px;
+    align-items: center;
+    padding: 8px 2px;
+    border-bottom: 1px solid rgba(0, 0, 0, 0.09);
+    font-size: 12px;
+}
+
+.inspect-row:last-child {
+    border-bottom: none;
+    padding-bottom: 2px;
+}
+
+.inspect-key {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 700;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.25px;
+}
+
+.inspect-val {
+    min-width: 0;
+    color: var(--black);
+    font-weight: 600;
+    overflow-wrap: break-word;
+}
+
+.inspect-actions {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 5px;
+    flex-wrap: wrap;
+}
+
 .receipt-code-tag {
     font-family: var(--font-mono);
     font-weight: 700;
@@ -1568,7 +1938,7 @@ button.pill-badge:is(:active, .is-pressed):not(:disabled),
     background: rgba(0, 136, 255, 0.08);
     border: 1px solid rgba(0, 136, 255, 0.38);
     border-radius: 5px;
-    padding: 0 5.5px;
+    padding: 1px 6px;
     font-size: 10px;
     line-height: 1.35;
 }
@@ -1607,7 +1977,6 @@ button.receipt-code-tag:is(:active, .is-pressed) {
     color: var(--blue);
     text-decoration: underline;
     white-space: nowrap;
-    margin-left: 4px;
 }
 
 .receipt-proof-link:hover {
@@ -1955,6 +2324,7 @@ button.receipt-code-tag:is(:active, .is-pressed) {
     border: 1px solid rgba(0, 136, 255, 0.32);
     padding: 3.5px 9px;
     font-size: 9.5px;
+    text-decoration: none;
     box-shadow:
         inset 0 1px 0 var(--white),
         0 2px 0 rgba(0, 136, 255, 0.24),
@@ -1963,6 +2333,7 @@ button.receipt-code-tag:is(:active, .is-pressed) {
 
 @media (hover: hover) and (pointer: fine) {
     .acquire-links a:hover,
+    .signal-zap-btn:hover:not(:active):not(.is-pressed):not(:disabled),
     .zap-mini-btn:hover:not(:active):not(.is-pressed):not(:disabled) {
         background-color: var(--gold);
         border-color: rgba(0, 0, 0, 0.26);
@@ -2215,7 +2586,8 @@ button.receipt-code-tag:is(:active, .is-pressed) {
     .tier-grid,
     .feature-trio,
     .cta-grid-2,
-    .zap-peer-form {
+    .zap-peer-form,
+    .signal-compose-row {
         grid-template-columns: 1fr;
     }
     .zap-chip-row {
@@ -2241,6 +2613,29 @@ button.receipt-code-tag:is(:active, .is-pressed) {
     .scale-table td {
         padding: 8px 6px;
         font-size: 11px;
+    }
+    .receipt-table-head {
+        display: none;
+    }
+    .receipt-row.receipt-grid {
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 6px 8px;
+    }
+    .receipt-col-fee {
+        grid-column: 1;
+        text-align: left;
+    }
+    .receipt-col-actions {
+        grid-column: 2;
+        grid-row: 1 / span 2;
+    }
+    .inspect-row {
+        grid-template-columns: 1fr;
+        gap: 4px;
+    }
+    .inspect-actions {
+        justify-content: flex-start;
+        margin-top: 2px;
     }
 }
 
