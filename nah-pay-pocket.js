@@ -1,4 +1,4 @@
-// nah-pay-pocket.js (v6.8.3) — Layer 2: Station Transport, Unified PoR Gate, PoW Faucet, Keyless-Pad Seed Import, Dashboard & Zap Hub
+// nah-pay-pocket.js (v6.8.4) — Layer 2: Station Transport, Unified PoR Gate, PoW Faucet, Keyless-Pad Seed Import, Dashboard & Zap Hub
 
 (function () {
     "use strict";
@@ -27,6 +27,10 @@
     const INFO_POR_REFRESH_TTL_MS = 45000;
     const IMPORT_IDLE_MS = K.SESSION_IDLE_MS;
     const IMPORT_BG_WIPE_MS = 3 * 60 * 1000;
+
+    const DEFAULT_SIGNAL_POST_MIN_ZAP_NAH = 100000n;
+    const SIGNAL_POST_COOLDOWN_SEC = 600;
+    const SIGNAL_POST_MAX_PER_HOUR = 12;
 
     const EVT_TEARDOWN_DRAWERS = "nahpay:teardown-drawers";
     const EVT_WITHDRAW_LOCK_CLEARED = "nahpay:withdraw-lock-cleared";
@@ -2202,7 +2206,47 @@
         clearTransientPocketNotice();
     }
 
-    // --- 6. POW STARTER FAUCET, 1-TAP TEST POCKET & DIRECT SIGNAL BOARD ZAPPING ---
+    // --- 6. POW STARTER FAUCET, 1-TAP TEST POCKET & PRE-CHECKED SIGNAL BOARD ZAPPING ---
+    function validateBoardPostExtUrl(rawUrl, allowLoopback = false) {
+        const clean = String(rawUrl ?? "").trim();
+        if (!clean) return "";
+        if (clean.length > 240) {
+            throw new Error("External post link cannot exceed 240 characters.");
+        }
+        for (let i = 0; i < clean.length; i++) {
+            const code = clean.charCodeAt(i);
+            if (code <= 32 || code >= 127) {
+                throw new Error("External post link contains invalid characters.");
+            }
+        }
+        const hashIdx = clean.indexOf("#");
+        const basePart = hashIdx >= 0 ? clean.slice(0, hashIdx) : clean;
+        let u;
+        try {
+            u = new URL(basePart);
+        } catch (e) {
+            throw new Error("External post link must be a valid https:// web address.");
+        }
+        const isLoopStation = K.isLoopbackStationUrl(activePocketStationUrl);
+        const allowLoop = Boolean(allowLoopback || isLoopStation);
+        const scheme = u.protocol.toLowerCase();
+        if (scheme !== "https:" && !(allowLoop && scheme === "http:")) {
+            throw new Error("External post link must start with https://.");
+        }
+        if (u.username || u.password) {
+            throw new Error("External post link cannot contain login credentials.");
+        }
+        if ((u.pathname || "").split("/").includes("..")) {
+            throw new Error("External post link path cannot contain '..'.");
+        }
+        try {
+            K.normalizeStationUrl(`${u.protocol}//${u.host}`, allowLoop);
+        } catch (e) {
+            throw new Error("External post link must use a valid public https:// domain.");
+        }
+        return clean;
+    }
+
     async function handleClaimStarterFaucet(btnOrId = "btn-pocket-claim-faucet", opts = {}) {
         if (isPocketActionBusy()) return null;
         touchActivity();
@@ -2228,7 +2272,7 @@
                         throw new Error("Station did not return a valid faucet challenge.");
                     }
 
-                    const diff = Number(chal.pow_difficulty_bits || 18);
+                    const diff = Number(chal.pow_difficulty_bits || 20);
                     if (btn) btn.textContent = `⛏️ MINING ${diff}-BIT POW...`;
                     if (onStatus) onStatus(`⛏️ Solving ${diff}-bit SHA-256 Proof-of-Work in browser...`);
 
@@ -2450,11 +2494,19 @@
         });
     }
 
-    async function publishSignalBoardPost({ title, summary = "", bodyMd = "", extUrl = "", authorTag = "@anon", minPostZapNah = 1000, btnEl = null }) {
+    async function publishSignalBoardPost({
+        title,
+        summary = "",
+        bodyMd = "",
+        extUrl = "",
+        authorTag = "@anon",
+        minPostZapNah = DEFAULT_SIGNAL_POST_MIN_ZAP_NAH,
+        btnEl = null
+    }) {
         if (isPocketActionBusy()) throw new Error("Another action is already in progress — wait a moment.");
         touchActivity();
         if (!unlockedAccount || !K.isSessionUnlocked()) {
-            throw new Error("Unlock your Pocket or tap 🎁 GET 150,000 TEST nahs first.");
+            throw new Error("Unlock a Pocket funded by a confirmed Bitcoin timechain Top-Up (3+ blocks) first.");
         }
         if (!(await ensurePocketStationReady("send")) || !pocketStationInfo) {
             throw new Error(getPocketStationGate().reason || "Station is not ready.");
@@ -2466,40 +2518,111 @@
             throw new Error("Pocket balance has not synced yet — retry in a moment.");
         }
 
+        const cd = getLivePocketCooldowns();
+        if (cd.hasPreparedLock || cd.prepExpiredNeedsSync || cd.hasBroadcastingWd || cd.sendCdSec > 0) {
+            throw new Error(
+                cd.sendCdSec > 0
+                    ? `Pocket pause active — wait ${cd.sendCdSec}s before publishing.`
+                    : "Finish or cancel your active Bitcoin timechain withdrawal lock in 🔐 POCKET first."
+            );
+        }
+
         const myAddr = unlockedAccount.address;
         const myStUrl = activePocketStationUrl;
         const stInfo = pocketStationInfo;
         const coldAddr = getValidStationColdAddress(stInfo);
         if (!coldAddr) throw new Error("This Station has not configured a Cold Register address for Signal Board posts.");
 
-        const cleanTitle = String(title || "").trim();
+        const cleanTitle = K.truncateUtf8Str(title || "", 124);
         if (cleanTitle.length < 6 || cleanTitle.length > 120) {
             throw new Error("Post title must be between 6 and 120 characters.");
         }
-        const cleanBody = String(bodyMd || "").trim();
-        const cleanUrl = String(extUrl || "").trim();
-        const cleanSummary = String(summary || "").trim();
-        if (!cleanBody && !cleanUrl && cleanSummary.length < 6) {
-            throw new Error("Add technical notes/summary or an external https:// link.");
+        const cleanUrl = validateBoardPostExtUrl(extUrl);
+        const cleanBody = String(bodyMd || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim().slice(0, 8000);
+        const cleanSummary = K.truncateUtf8Str(summary || "", 320);
+        const fallbackSummary = cleanSummary || K.truncateUtf8Str((cleanBody.split("\n")[0] || cleanUrl || cleanTitle), 220);
+        if (fallbackSummary.length < 6 || (!cleanBody && !cleanUrl && fallbackSummary === cleanTitle)) {
+            throw new Error("Add technical notes/summary or an external https:// link before publishing.");
         }
 
-        const amtBig = K.parseStrictNahAmount(minPostZapNah) || 1000n;
-        const bounds = getPocketZapFloorBounds(stInfo);
-        const feeBig = K.computeOperatorFeeNah(amtBig, bounds.sendFeePpm);
-        const curBal = getPocketBalanceBig();
-        const debitCheck = checkPocketDebitFeasibility(curBal, amtBig + feeBig, stInfo, "post zap + fee");
-        if (!debitCheck.ok) {
-            throw new Error(
-                curBal === 0n
-                    ? `Need ${K.formatNahInt(amtBig + feeBig)} to publish — tap 🎁 GET 150,000 TEST nahs first.`
-                    : `Publishing requires ${K.formatNahInt(amtBig + feeBig)} while keeping at least ${K.formatNahInt(debitCheck.minFloorBig)} in your Pocket (${K.formatNahInt(curBal)} available).`
-            );
+        const topupRequiredMsg = "Publishing a Signal Board post requires a Pocket funded by a confirmed Bitcoin timechain Top-Up (3+ blocks) — starter Faucet Pockets can zap any existing post on the board.";
+        const snapFaucet = walletStateSnap.faucet;
+        if (
+            snapFaucet &&
+            snapFaucet.can_publish_board_post === false &&
+            (!Array.isArray(walletStateSnap.pending_deposits) || walletStateSnap.pending_deposits.length === 0) &&
+            (Date.now() - lastPocketSyncAt) < 4000
+        ) {
+            throw new Error(topupRequiredMsg);
         }
-
-        const nonce = Number((walletStateSnap.pocket_sync && walletStateSnap.pocket_sync.next_auth_nonce) || 1);
 
         return await withPocketActionBusy(async () => {
-            return await withButtonBusy(btnEl, "⚡ ZAPPING & PUBLISHING...", async () => {
+            return await withButtonBusy(btnEl, "🔎 CHECKING ELIGIBILITY...", async () => {
+                // Pre-check live board eligibility, cooldowns, duplicate titles & exact post cost BEFORE zapping any nahs
+                const boardSnap = await fetchStationJson(
+                    myStUrl,
+                    `/station/v1/board?address=${encodeURIComponent(myAddr)}`,
+                    10000
+                );
+                const liveFaucet = boardSnap && boardSnap.faucet;
+                if (liveFaucet && liveFaucet.can_publish_board_post === false) {
+                    throw new Error(topupRequiredMsg);
+                }
+                if (!liveFaucet || liveFaucet.can_publish_board_post === undefined) {
+                    const hasCreditedDeposit = Array.isArray(walletStateSnap && walletStateSnap.recent_transfers) &&
+                        walletStateSnap.recent_transfers.some((t) => t && String(t.rail || "").toUpperCase() === "POCKET_DEPOSIT");
+                    if ((snapFaucet && snapFaucet.already_claimed) && !hasCreditedDeposit) {
+                        throw new Error(topupRequiredMsg);
+                    }
+                }
+
+                const existingPosts = Array.isArray(boardSnap && boardSnap.posts) ? boardSnap.posts : [];
+                const srvNow = Number((boardSnap && boardSnap.server_unix_time) || Math.floor(Date.now() / 1000));
+                if (existingPosts.some((p) => p && K.normLower(p.title) === K.normLower(cleanTitle))) {
+                    throw new Error("A Signal Board post with this title already exists — choose a distinct title.");
+                }
+
+                let latestOwnPostTs = 0;
+                let hourlyCommunityPosts = 0;
+                for (const p of existingPosts) {
+                    if (!p || p.is_seeded) continue;
+                    const createdTs = Number(p.created_at || 0);
+                    if (createdTs >= (srvNow - 3600)) hourlyCommunityPosts++;
+                    if (K.normLower(p.author_address) === myAddr && createdTs > latestOwnPostTs) {
+                        latestOwnPostTs = createdTs;
+                    }
+                }
+                if (latestOwnPostTs > 0 && (srvNow - latestOwnPostTs) < SIGNAL_POST_COOLDOWN_SEC) {
+                    const waitSec = SIGNAL_POST_COOLDOWN_SEC - (srvNow - latestOwnPostTs);
+                    throw new Error(`Please wait ${waitSec}s before publishing another Signal Board post.`);
+                }
+                if (hourlyCommunityPosts >= SIGNAL_POST_MAX_PER_HOUR) {
+                    throw new Error("Signal Board hourly post limit reached — try again shortly.");
+                }
+
+                const serverMinBig = K.parseStrictNahAmount(boardSnap && boardSnap.min_post_zap_nah) || DEFAULT_SIGNAL_POST_MIN_ZAP_NAH;
+                const argMinBig = K.parseStrictNahAmount(minPostZapNah) || DEFAULT_SIGNAL_POST_MIN_ZAP_NAH;
+                const amtBig = serverMinBig > argMinBig ? serverMinBig : argMinBig;
+
+                const bounds = getPocketZapFloorBounds(stInfo);
+                const pBounds = (walletStateSnap && walletStateSnap.pocket_bounds) || {};
+                const fullSweepSend = K.nahBig(pBounds.full_sweep_send_nah);
+                const fullSweepFee = K.nahBig(pBounds.full_sweep_fee_nah);
+                const feeBig = (fullSweepSend > 0n && amtBig === fullSweepSend)
+                    ? fullSweepFee
+                    : K.computeOperatorFeeNah(amtBig, bounds.sendFeePpm);
+                const curBal = getPocketBalanceBig();
+                const debitCheck = checkPocketDebitFeasibility(curBal, amtBig + feeBig, stInfo, "post zap + fee");
+                if (!debitCheck.ok) {
+                    throw new Error(
+                        !debitCheck.enough
+                            ? `Publishing requires ${K.formatNahInt(amtBig + feeBig)} (${K.formatNahInt(curBal)} available in your Pocket — top up on the Bitcoin timechain first).`
+                            : `Publishing ${K.formatNahInt(amtBig + feeBig)} would leave your Pocket between 1 and ${K.formatNahInt(debitCheck.minFloorBig - 1n)} — keep at least ${K.formatNahInt(debitCheck.minFloorBig)} (${K.formatNahInt(curBal)} available).`
+                    );
+                }
+
+                if (btnEl) btnEl.textContent = "⚡ ZAPPING & PUBLISHING...";
+                const nonce = Number((walletStateSnap.pocket_sync && walletStateSnap.pocket_sync.next_auth_nonce) || 1);
                 const sendResp = await postSignedPocketAction({
                     path: "/station/v1/pocket/send",
                     action: "pocket_send",
@@ -2521,23 +2644,42 @@
                     throw new Error("Station did not return a valid zap receipt ID for your post.");
                 }
 
-                const pubResp = await postSignedPocketAction({
-                    path: "/station/v1/board/post",
-                    action: "board_post",
-                    parts: [myAddr, tid],
-                    payload: {
-                        author_address: myAddr,
-                        transfer_id: tid,
-                        title: cleanTitle,
-                        summary: cleanSummary,
-                        body_md: cleanBody,
-                        ext_url: cleanUrl,
-                        author_tag: K.truncateUtf8Str(authorTag || "@anon", 28) || "@anon"
-                    },
-                    stationUrl: myStUrl,
-                    stationPubkeyHex: stInfo.station_pubkey_hex,
-                    expectedAddress: myAddr
-                });
+                const postPayload = {
+                    author_address: myAddr,
+                    transfer_id: tid,
+                    title: cleanTitle,
+                    summary: cleanSummary,
+                    body_md: cleanBody,
+                    ext_url: cleanUrl,
+                    author_tag: K.truncateUtf8Str(authorTag || "@anon", 28) || "@anon"
+                };
+
+                let pubResp;
+                try {
+                    pubResp = await postSignedPocketAction({
+                        path: "/station/v1/board/post",
+                        action: "board_post",
+                        parts: [myAddr, tid],
+                        payload: postPayload,
+                        stationUrl: myStUrl,
+                        stationPubkeyHex: stInfo.station_pubkey_hex,
+                        expectedAddress: myAddr
+                    });
+                } catch (pubErr) {
+                    if (pubErr && pubErr.isClientReject) {
+                        await refreshPocketState(false);
+                        throw pubErr;
+                    }
+                    pubResp = await postSignedPocketAction({
+                        path: "/station/v1/board/post",
+                        action: "board_post",
+                        parts: [myAddr, tid],
+                        payload: postPayload,
+                        stationUrl: myStUrl,
+                        stationPubkeyHex: stInfo.station_pubkey_hex,
+                        expectedAddress: myAddr
+                    });
+                }
 
                 await refreshPocketState(false);
                 return { ok: true, post: pubResp && pubResp.post, receipt: rcpt };
@@ -3362,10 +3504,10 @@
             }
             const feeBreakdown = minTapFeeBig > 0n ? ` + ${K.formatNahInt(minTapFeeBig)} fee` : "";
             if (curBal === 0n) {
-                showPocketNotice(`⚠️ <strong>Need ${K.formatNahInt(minFirstZapReadyBig)} to Check In:</strong> Your Pocket balance is <strong>0 nahs</strong>. Claim the <strong>150,000-nah</strong> starter faucet above or top up at least <strong>${K.formatNahInt(minFirstZapReadyBig)}</strong> (${K.formatNahInt(openFloorBig)} open minimum + ${K.formatNahInt(minTapBig)} check-in zap${feeBreakdown}).`, true, true);
+                showPocketNotice(`⚠️ <strong>Need ${K.formatNahInt(minFirstZapReadyBig)} to Check In:</strong> Your Pocket balance is <strong>0 nahs</strong>. Claim the <strong>150,000-nah</strong> starter faucet above or top up on the Bitcoin timechain with at least <strong>${K.formatNahInt(minFirstZapReadyBig)}</strong> (${K.formatNahInt(openFloorBig)} open minimum + ${K.formatNahInt(minTapBig)} check-in zap${feeBreakdown}).`, true, true);
             } else {
                 const needMore = minKeepOpenZapBig > curBal ? (minKeepOpenZapBig - curBal) : 1n;
-                showPocketNotice(`⚠️ <strong>Need ${K.formatNahInt(minKeepOpenZapBig)} to Check In:</strong> Your Pocket holds <strong>${K.formatNahInt(curBal)}</strong>, so a ${K.formatNahInt(minTapBig)} check-in zap${feeBreakdown} would drop your balance below the <strong>${K.formatNahInt(baseFloorBig)}</strong> open minimum. Receive or top up at least <strong>+${K.formatNahInt(needMore)}</strong> more first.`, true, true);
+                showPocketNotice(`⚠️ <strong>Need ${K.formatNahInt(minKeepOpenZapBig)} to Check In:</strong> Your Pocket holds <strong>${K.formatNahInt(curBal)}</strong>, so a ${K.formatNahInt(minTapBig)} check-in zap${feeBreakdown} would drop your balance below the <strong>${K.formatNahInt(baseFloorBig)}</strong> open minimum. Receive or top up on the Bitcoin timechain with at least <strong>+${K.formatNahInt(needMore)}</strong> more first.`, true, true);
             }
             return "";
         }
