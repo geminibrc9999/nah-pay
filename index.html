@@ -1,4 +1,4 @@
-<!-- index.html (v6.8.2) — 4-Tab nah pay Shell (Why nah pay, Zaps, Pocket & Keyless Shop Register + Public Inspector) -->
+<!-- index.html (v6.8.3) — 4-Tab nah pay Shell (Why nah pay, Signal Board & Zaps, Pocket + PoW Faucet & Keyless Shop Register + Public Inspector) -->
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -8,13 +8,13 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-title" content="nah pay">
     <meta name="theme-color" content="#ffffff">
-    <meta name="description" content="nah pay — Instant counter checkout, community zaps, and Shop Register with 1-for-1 reserve proofs checked live on the Bitcoin timechain for NAH•SOVEREIGN•DIAMOND.">
-    <title>NAH PAY 💎 — Instant Counter Checkout &amp; Community Zaps on the Bitcoin Timechain</title>
+    <meta name="description" content="nah pay — Instant counter checkout, Proof-of-Zap Signal Board, 150,000-nah PoW starter faucet, and Shop Register with 1-for-1 reserve proofs checked live on the Bitcoin timechain.">
+    <title>NAH PAY 💎 — Instant Counter Checkout &amp; Proof-of-Zap Signal Board on the Bitcoin Timechain</title>
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23000000' stroke='%23ff9500' stroke-width='5'/%3E%3Ccircle cx='32' cy='32' r='22' fill='none' stroke='%236d28d9' stroke-width='2.5'/%3E%3Cpolygon points='32,10 52,26 32,54 12,26' fill='%230088ff'/%3E%3Cpolygon points='32,10 52,26 32,26' fill='%23ffffff'/%3E%3C/svg%3E">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anton&family=IBM+Plex+Mono:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
-    <link rel="stylesheet" href="nah-pay.css?v=682">
+    <link rel="stylesheet" href="nah-pay.css?v=683">
 </head>
 <body>
     <div class="mainframe">
@@ -63,7 +63,7 @@
                             <span class="pill-badge pill-orange">⚡ DAILY SPENDING</span>
                             <div class="tier-title txt-ink">Pocket for Taps &amp; Zaps</div>
                             <p class="prose fs-md">
-                                Keep small walking-around cash at shops or communities you visit often. Pay for coffee, meals, or tips in 0.1 second (<span class="inline-code">0%–0.0001%</span> fee) with no chargebacks.
+                                Keep small walking-around cash at shops or communities you visit often. Pay for coffee, meals, or tips in 0.1 second (<span class="inline-code">0%–0.0001%</span> fee) with no chargebacks—or claim <strong class="nowrap">150,000 starter nahs</strong> to test live in 20 seconds.
                             </p>
                         </div>
                         <button type="button" data-open-tab="tab-pocket" class="btn-orange mt-3">
@@ -357,16 +357,74 @@
             </div>
         </div>
 
-        <!-- TAB 2: ZAPS -->
+        <!-- TAB 2: ZAPS & SIGNAL BOARD -->
         <div id="tab-zaps" class="tab-content">
             <div class="terminal-card">
 
                 <div class="holo-core intro-hero">
-                    <div class="hero-kicker">⚡ MICRO-TIPPING ON THE BITCOIN TIMECHAIN</div>
-                    <h2 class="hero-headline">Zap Anyone in a Blink.</h2>
+                    <div class="hero-kicker">📡 PROOF-OF-ZAP SIGNAL BOARD • NO DOWNZAPS</div>
+                    <h2 class="hero-headline">Zap Signal in <span class="nowrap">0.1 Second.</span></h2>
                     <p class="hero-sub">
-                        Reward great posts, split a cafe tab, or tip a creator in whole-number <strong class="txt-blue">nahs</strong>—with <strong class="txt-gold-raw">0%–0.0001%</strong> fees.
+                        Every upvote below is a real BIP-340 Schnorr-signed <strong class="txt-blue">nah</strong> payment backed 1-for-1 on the Bitcoin timechain—with <strong class="txt-gold-raw">zero paid downzaps</strong> and public <span class="mono">#XXX-XXX</span> receipt verification.
                     </p>
+                </div>
+
+                <!-- LIVE PROOF-OF-ZAP SIGNAL BOARD -->
+                <div id="signal-board-card" class="card-cream">
+                    <div class="flex-between mb-2">
+                        <div class="btn-row">
+                            <h2 class="section-heading mb-0" style="border: none; padding: 0;">📡 Live Signal Board</h2>
+                            <span class="pill-badge pill-green mb-0">100% RECEIPT-VERIFIED</span>
+                        </div>
+                        <div class="btn-row">
+                            <button type="button" id="btn-board-try-faucet" class="zap-inline-btn">
+                                🎁 GET 150,000 TEST nahs
+                            </button>
+                            <button type="button" id="btn-open-board-compose" class="btn-dark btn-compact">
+                                ✍️ POST
+                            </button>
+                            <button type="button" id="btn-signal-refresh" class="zap-mini-btn">
+                                ↻ REFRESH
+                            </button>
+                        </div>
+                    </div>
+
+                    <p class="prose fs-sm mb-2">
+                        New here? Tap <strong>🎁 GET 150,000 TEST nahs</strong> to spin up a browser <span class="inline-code">bc1p</span> test Pocket in 20 seconds, verify the live 1-for-1 Sparse Merkle-Sum reserve proof against the Bitcoin timechain, and zap any post below in one click:
+                    </p>
+
+                    <div id="signal-board-notice" class="notice-box mt-0 mb-2 fs-xs" style="display: none;"></div>
+
+                    <div id="signal-compose-box" class="card-cream signal-compose-panel mb-3" style="display: none;">
+                        <div class="flex-between mb-2">
+                            <span class="sub-heading mb-0">✍️ PUBLISH TO SIGNAL BOARD</span>
+                            <button type="button" id="btn-cancel-signal-post" class="btn-cream btn-compact">✕ CLOSE</button>
+                        </div>
+                        <p class="prose fs-xs mb-2">
+                            Publishing zaps <strong id="signal-min-post-zap-lbl">1,000 nahs</strong> to this Station's Cold Register as an anti-spam proof-of-zap. Every zap readers send your post pays <strong>100% peer-to-peer into your Pocket</strong>.
+                        </p>
+                        <div class="sub-heading mb-1">POST TITLE (6–120 CHARS)</div>
+                        <input type="text" id="signal-post-title" maxlength="120" class="sovereign-input input-compact mb-2" placeholder="e.g. Benchmarking pure-stdlib secp256k1 &amp; SQLite WAL fsync">
+                        <div class="signal-compose-row mb-2">
+                            <div>
+                                <div class="sub-heading mb-1">OPTIONAL EXTERNAL HTTPS LINK</div>
+                                <input type="url" id="signal-post-url" maxlength="240" class="sovereign-input input-compact" placeholder="https://github.com/..." autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false">
+                            </div>
+                            <div>
+                                <div class="sub-heading mb-1">AUTHOR HANDLE (OPTIONAL)</div>
+                                <input type="text" id="signal-post-tag" maxlength="28" class="sovereign-input input-compact" placeholder="@anon">
+                            </div>
+                        </div>
+                        <div class="sub-heading mb-1">SUMMARY / TECHNICAL NOTES</div>
+                        <textarea id="signal-post-body" maxlength="4000" rows="4" class="sovereign-input signal-textarea mb-2" placeholder="Share your architectural write-up, benchmark notes, or verification steps..."></textarea>
+                        <button type="button" id="btn-submit-signal-post" class="btn-orange">
+                            ⚡ ZAP 1,000 nahs &amp; PUBLISH POST
+                        </button>
+                    </div>
+
+                    <div id="signal-board-list" class="signal-post-stack">
+                        <div class="fs-sm txt-muted text-center">Loading verified Signal Board posts...</div>
+                    </div>
                 </div>
 
                 <div class="card-cream">
@@ -416,6 +474,10 @@
                     </p>
 
                     <div class="spec-list">
+                        <div class="spec-row">
+                            <span class="spec-row-key">Starter PoW Faucet Claim (0-Balance Pocket)</span>
+                            <span class="spec-row-val">150,000 nahs (~495 zaps ready)</span>
+                        </div>
                         <div class="spec-row">
                             <span class="spec-row-key">First Zap to Open a <span class="nowrap">0-Balance</span> Pocket</span>
                             <span class="spec-row-val">100,000 nahs min</span>
@@ -506,13 +568,29 @@
                 </div>
 
                 <div id="pocket-entry-screen" style="display: none;">
+                    <div class="card-dark faucet-hero-card mb-3">
+                        <div class="flex-between mb-1">
+                            <span class="pill-badge pill-zap mb-0">🎁 20-SECOND LIVE DEMO</span>
+                            <span class="mono fs-xs txt-gold-raw">0 SIGNUP • 0 sats NEEDED</span>
+                        </div>
+                        <div class="tier-title txt-white">
+                            Try Sub-0.1s Zaps &amp; 1-for-1 Proof-of-Reserves Now
+                        </div>
+                        <p class="prose fs-sm mb-3">
+                            Generates a real 12-word Taproot (<span class="inline-code">bc1p</span>) wallet locally in WebCrypto, mines ~2 seconds of SHA-256 Proof-of-Work, claims <strong>150,000 real 1-for-1 backed nahs</strong>, and verifies your Sparse Merkle-Sum proof live against the Bitcoin timechain:
+                        </p>
+                        <button type="button" id="btn-instant-test-pocket" class="btn-zap">
+                            ⚡ CREATE TEST POCKET &amp; CLAIM 150,000 nahs
+                        </button>
+                    </div>
+
                     <div class="card-cream">
-                        <div class="sub-heading">1. IMPORT YOUR DAILY SPENDING WALLET (bc1p)</div>
+                        <div class="sub-heading">1. ALREADY HAVE A DAILY SPENDING WALLET (bc1p)?</div>
                         <button type="button" id="btn-open-pocket-import" class="btn-orange mb-3">
                             🔑 IMPORT 12 / 24 SEED WORDS (bc1p)
                         </button>
 
-                        <div class="sub-heading">2. NEED A NEW DAILY WALLET OR nahs?</div>
+                        <div class="sub-heading">2. NEED A PERMANENT PAPER-BACKED WALLET OR MORE nahs?</div>
                         <p class="prose fs-sm mb-2">
                             At <strong class="nowrap">nahkahmotors.com</strong>, tap <strong>💎 NAH COLD / COOL WALLET</strong> &rarr; <strong>⚡ OPEN / SETUP COOL WALLET</strong> to create a separate 12-word (<span class="inline-code">bc1p</span>) daily wallet, then import it above.
                         </p>
@@ -604,6 +682,8 @@
                         </div>
                     </div>
 
+                    <div id="pocket-seed-backup-bar" class="notice-box no-print mt-0 mb-2 fs-xs" style="display: none;"></div>
+
                     <div class="addr-bar">
                         <div id="pocket-addr-display" class="addr-bar-text">...</div>
                         <button type="button" id="btn-pocket-copy-addr" class="btn-cream btn-compact">📋 COPY</button>
@@ -628,6 +708,20 @@
                         <div id="pocket-por-box" class="por-detail-box"></div>
                     </div>
 
+                    <div id="pocket-faucet-banner" class="card-cream faucet-claim-banner no-print mb-3" style="display: none;">
+                        <div class="flex-between">
+                            <div class="flex-1">
+                                <div class="sub-heading mb-1">🎁 STARTER FAUCET AVAILABLE (150,000 nahs)</div>
+                                <div class="fs-xs">
+                                    Mine a ~2-second SHA-256 Proof-of-Work in your browser to open this 0-balance Pocket with <strong>150,000 1-for-1 backed nahs</strong> (~495 zaps ready).
+                                </div>
+                            </div>
+                            <button type="button" id="btn-pocket-claim-faucet" class="btn-zap btn-auto">
+                                ⚡ CLAIM 150,000 nahs
+                            </button>
+                        </div>
+                    </div>
+
                     <div class="action-grid-4 no-print">
                         <button type="button" id="btn-act-scan" class="btn-orange">📷 SCAN QR</button>
                         <button type="button" id="btn-act-send" class="btn-dark">⚡ ZAP / PAY nahs</button>
@@ -641,9 +735,14 @@
                     <div class="card-cream no-print">
                         <div class="flex-between mb-2">
                             <span class="sub-heading mb-0">⚡ COMMUNITY ZAP HUB</span>
-                            <button type="button" id="btn-board-checkin" class="zap-inline-btn" title="Send the minimum tap to this Station's register feed so members on this Station can discover and zap your bc1p address">
-                                📣 CHECK IN ON BOARD
-                            </button>
+                            <div class="btn-row">
+                                <button type="button" data-open-tab="tab-zaps" class="zap-mini-btn">
+                                    📡 SIGNAL BOARD
+                                </button>
+                                <button type="button" id="btn-board-checkin" class="zap-inline-btn" title="Send the minimum tap to this Station's register feed so members on this Station can discover and zap your bc1p address">
+                                    📣 CHECK IN ON BOARD
+                                </button>
+                            </div>
                         </div>
                         <p class="prose fs-sm mb-2">
                             Save a friend's <span class="inline-code">#nah:</span> link or <span class="inline-code">bc1p</span> address with an optional nickname, or zap active members on this Station in one tap:
@@ -973,10 +1072,10 @@ COLD_SWEEP_MAX_FEERATE=5.0</div>
 
     </div>
 
-    <script data-cfasync="false" src="nah-pay-keys.js?v=682" defer></script>
-    <script data-cfasync="false" src="nah-pay-core.js?v=682" defer></script>
-    <script data-cfasync="false" src="nah-pay-pocket.js?v=682" defer></script>
-    <script data-cfasync="false" src="nah-pay-drawers.js?v=682" defer></script>
-    <script data-cfasync="false" src="nah-pay-app.js?v=682" defer></script>
+    <script data-cfasync="false" src="nah-pay-keys.js?v=683" defer></script>
+    <script data-cfasync="false" src="nah-pay-core.js?v=683" defer></script>
+    <script data-cfasync="false" src="nah-pay-pocket.js?v=683" defer></script>
+    <script data-cfasync="false" src="nah-pay-drawers.js?v=683" defer></script>
+    <script data-cfasync="false" src="nah-pay-app.js?v=683" defer></script>
 </body>
 </html>
