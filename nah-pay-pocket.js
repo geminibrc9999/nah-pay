@@ -1,4 +1,4 @@
-// nah-pay-pocket.js (v6.8.5) — Layer 2: Station Transport, 1-for-1 Backing Gate, Free Starter Gift, Secret-Word Pad, Pocket Dashboard & Friends Hub
+// nah-pay-pocket.js (v6.8.7) — Layer 2: Station Transport, 1-for-1 Backing Gate, Free Starter Gift, Forum Post/Comment Engine, Secret-Word Pad, Pocket Dashboard & Friends Hub
 
 (function () {
     "use strict";
@@ -28,9 +28,15 @@
     const IMPORT_IDLE_MS = K.SESSION_IDLE_MS;
     const IMPORT_BG_WIPE_MS = 3 * 60 * 1000;
 
+    const SIGNAL_POST_MAX_BODY_CHARS = 50000;
+    const SIGNAL_COMMENT_MAX_BODY_CHARS = 17000;
     const DEFAULT_SIGNAL_POST_MIN_ZAP_NAH = 100000n;
+    const DEFAULT_SIGNAL_COMMENT_MIN_ZAP_NAH = 1000n;
     const SIGNAL_POST_COOLDOWN_SEC = 600;
     const SIGNAL_POST_MAX_PER_HOUR = 12;
+    const SIGNAL_COMMENT_COOLDOWN_SEC = 15;
+    const SIGNAL_COMMENT_MAX_PER_HOUR = 180;
+    const SIGNAL_THREAD_MAX_COMMENTS = 500;
 
     const EVT_TEARDOWN_DRAWERS = "nahpay:teardown-drawers";
     const EVT_WITHDRAW_LOCK_CLEARED = "nahpay:withdraw-lock-cleared";
@@ -123,6 +129,7 @@
     const STATION_CLOCK_OFFSETS = new Map();
     const RECEIPT_LIST_EXPANDED = new Map();
     const RECEIPT_LIST_RENDER_SEQ = new WeakMap();
+    const LAST_OWN_COMMENT_AT_MS = new Map();
 
     function resetReceiptListExpansion(listId = "") {
         if (listId) RECEIPT_LIST_EXPANDED.delete(listId);
@@ -221,7 +228,7 @@
     }
 
     function initTactilePressEngine() {
-        const PRESS_SEL = ".tab-btn, .btn-primary, .btn-orange, .btn-dark, .btn-green, .btn-coral, .btn-cream, .btn-zap, button.pill-badge, .az-key-btn, .bip39-suggest-btn, .zap-chip, .zap-inline-btn, .zap-mini-btn, .signal-zap-btn, button.receipt-code-tag, .qr-mode-btn";
+        const PRESS_SEL = ".tab-btn, .btn-primary, .btn-orange, .btn-dark, .btn-green, .btn-coral, .btn-cream, .btn-zap, button.pill-badge, .az-key-btn, .bip39-suggest-btn, .zap-chip, .zap-inline-btn, .zap-mini-btn, .signal-zap-btn, .signal-sort-btn, .signal-pinned-bar, button.receipt-code-tag, .qr-mode-btn";
         let pressedEl = null;
         let pressedAt = 0;
         let releaseTimer = null;
@@ -2206,7 +2213,36 @@
         clearTransientPocketNotice();
     }
 
-    // --- 6. FREE STARTER GIFT, 1-TAP WALLET SETUP & PRE-CHECKED SIGNAL BOARD ZAPPING ---
+    // --- 6. FREE STARTER GIFT, UNIFIED FORUM SPEND ENGINE, POST/COMMENT ZAPS & 50K/17K PUBLISHING ---
+    function cleanForumItemId(rawId, label = "Forum ID", allowEmpty = false) {
+        const clean = String(rawId ?? "").trim().toLowerCase();
+        if (!clean) {
+            if (allowEmpty) return "";
+            throw new Error(`${label} is required.`);
+        }
+        if (clean.length > 64 || !/^[a-z0-9_-]+$/.test(clean)) {
+            throw new Error(`Invalid ${label}.`);
+        }
+        return clean;
+    }
+
+    function cleanForumBodyText(rawVal, maxChars, label = "Post") {
+        const norm = String(rawVal ?? "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+        const cleaned = Array.from(norm)
+            .map((ch) => {
+                if (ch === "\n" || ch === "\t") return ch;
+                const cp = ch.codePointAt(0) || 0;
+                return ((cp >= 32 && cp < 127) || cp >= 160) ? ch : " ";
+            })
+            .join("")
+            .trim();
+        const cpLen = Array.from(cleaned).length;
+        if (cpLen > maxChars) {
+            throw new Error(`${label} cannot exceed ${maxChars.toLocaleString("en-US")} characters (${cpLen.toLocaleString("en-US")} entered).`);
+        }
+        return cleaned;
+    }
+
     function validateBoardPostExtUrl(rawUrl, allowLoopback = false) {
         const clean = String(rawUrl ?? "").trim();
         if (!clean) return "";
@@ -2245,6 +2281,123 @@
             throw new Error("Link must use a valid public https:// domain.");
         }
         return clean;
+    }
+
+    async function ensureForumPocketReady(actionGerund, unlockHint) {
+        if (isPocketActionBusy()) throw new Error("Another payment or action is already in progress — wait a moment.");
+        touchActivity();
+        if (!unlockedAccount || !K.isSessionUnlocked()) {
+            throw new Error(unlockHint);
+        }
+        if (!(await ensurePocketStationReady("send")) || !pocketStationInfo) {
+            throw new Error(getPocketStationGate().reason || "Station is not ready right now.");
+        }
+        if (!walletStateSnap && navigator.onLine !== false) {
+            await refreshPocketState(false);
+        }
+        if (!walletStateSnap) {
+            throw new Error("Pocket balance is still loading — try again in a moment.");
+        }
+
+        const cd = getLivePocketCooldowns();
+        if (cd.hasPreparedLock || cd.prepExpiredNeedsSync || cd.hasBroadcastingWd || cd.sendCdSec > 0) {
+            throw new Error(
+                cd.sendCdSec > 0
+                    ? `Brief pause active — wait ${cd.sendCdSec}s before ${actionGerund}.`
+                    : "Finish or cancel your active withdrawal in 🔐 POCKET first."
+            );
+        }
+        return {
+            myAddr: unlockedAccount.address,
+            myStUrl: activePocketStationUrl,
+            stInfo: pocketStationInfo
+        };
+    }
+
+    function computeForumSpendPlan(amtBig, stInfo, debitLabel, formatShortfallFn = null) {
+        const bounds = getPocketZapFloorBounds(stInfo);
+        if (!amtBig || amtBig < bounds.minTapBig) {
+            throw new Error(`Minimum amount on this Station is ${K.formatNahInt(bounds.minTapBig)}.`);
+        }
+        if (amtBig > bounds.maxPayBig) {
+            throw new Error(`Amount exceeds this Station's single-payment limit (${K.formatNahInt(bounds.maxPayBig)}).`);
+        }
+
+        const pBounds = (walletStateSnap && walletStateSnap.pocket_bounds) || {};
+        const fullSweepSend = K.nahBig(pBounds.full_sweep_send_nah);
+        const fullSweepFee = K.nahBig(pBounds.full_sweep_fee_nah);
+        const feeBig = (fullSweepSend > 0n && amtBig === fullSweepSend)
+            ? fullSweepFee
+            : K.computeOperatorFeeNah(amtBig, bounds.sendFeePpm);
+        const curBal = getPocketBalanceBig();
+        const debitCheck = checkPocketDebitFeasibility(curBal, amtBig + feeBig, stInfo, debitLabel);
+        if (!debitCheck.ok) {
+            if (typeof formatShortfallFn === "function") {
+                throw new Error(formatShortfallFn(curBal, amtBig, feeBig, debitCheck));
+            }
+            if (!debitCheck.enough) {
+                throw new Error(
+                    curBal === 0n
+                        ? "Your Pocket balance is 0 nahs — tap 🎁 GET 150,000 FREE nahs (or 📥 TOP UP) first."
+                        : `Not enough nahs in your Pocket (${K.formatNahInt(curBal)} available; ${K.formatNahInt(amtBig + feeBig)} needed).`
+                );
+            }
+            throw new Error(
+                `This action would drop your Pocket below the ${K.formatNahInt(debitCheck.minFloorBig)} minimum balance required to keep a Pocket open (${K.formatNahInt(curBal)} available).`
+            );
+        }
+        return { bounds, feeBig, curBal, debitCheck };
+    }
+
+    async function postForumPocketSend({
+        myAddr,
+        cleanR,
+        amtBig,
+        feeBig,
+        myStUrl,
+        stInfo,
+        boardPostId = "",
+        boardCommentId = ""
+    }) {
+        const nonce = Number((walletStateSnap && walletStateSnap.pocket_sync && walletStateSnap.pocket_sync.next_auth_nonce) || 1);
+        return await postSignedPocketAction({
+            path: "/station/v1/pocket/send",
+            action: "pocket_send",
+            parts: [myAddr, cleanR, amtBig.toString(), feeBig.toString(), String(nonce)],
+            payload: {
+                sender_address: myAddr,
+                recipient_address: cleanR,
+                amount_nah: K.toJsonSafeInt(amtBig),
+                signed_fee_nah: K.toJsonSafeInt(feeBig),
+                auth_nonce: nonce,
+                ...(boardPostId ? { board_post_id: boardPostId } : {}),
+                ...(boardCommentId ? { board_comment_id: boardCommentId } : {})
+            },
+            stationUrl: myStUrl,
+            stationPubkeyHex: stInfo.station_pubkey_hex,
+            expectedAddress: myAddr
+        });
+    }
+
+    async function postSignedForumRecordWithRetry({ path, action, parts, payload, myStUrl, stInfo, myAddr }) {
+        const sendOnce = () => postSignedPocketAction({
+            path,
+            action,
+            parts,
+            payload,
+            stationUrl: myStUrl,
+            stationPubkeyHex: stInfo.station_pubkey_hex,
+            expectedAddress: myAddr
+        });
+        try {
+            return await sendOnce();
+        } catch (pubErr) {
+            if (pubErr && pubErr.isClientReject) {
+                await refreshPocketState(false);
+                throw pubErr;
+            }
+            return await sendOnce();
+        }
     }
 
     async function handleClaimStarterFaucet(btnOrId = "btn-pocket-claim-faucet", opts = {}) {
@@ -2310,7 +2463,7 @@
 
                     if (!opts.suppressPocketNotice && !hasPendingDeepLink()) {
                         showPocketNotice(
-                            `🎁 <strong>You got ${K.formatNahInt(amtBig)}!</strong> Receipt <span class="receipt-code-tag">${esc(matchCode)}</span> ${sigOk ? "✓ verified" : ""} — backed 1-for-1 on the Bitcoin timechain. Tap <strong>🔒 SAVE WITH PASSWORD</strong> below to keep this wallet, or <button type="button" data-open-tab="tab-zaps" class="zap-inline-btn">⚡ ZAP POSTS ON SIGNAL BOARD &rarr;</button>`,
+                            `🎁 <strong>You got ${K.formatNahInt(amtBig)}!</strong> Receipt <span class="receipt-code-tag">${esc(matchCode)}</span> ${sigOk ? "✓ verified" : ""} — backed 1-for-1 on the Bitcoin timechain. Tap <strong>🔒 SAVE WITH PASSWORD</strong> below to keep this wallet, or <button type="button" data-open-tab="tab-zaps" class="zap-inline-btn">⚡ OPEN SIGNAL FORUM &rarr;</button>`,
                             false,
                             true
                         );
@@ -2386,88 +2539,43 @@
         }
     }
 
-    async function sendDirectBoardZap({ postId, recipientAddress, amountNah, btnEl = null }) {
-        if (isPocketActionBusy()) throw new Error("Another payment is already in progress — wait a moment.");
-        touchActivity();
-        if (!unlockedAccount || !K.isSessionUnlocked()) {
-            throw new Error("Unlock your Pocket or tap 🎁 GET 150,000 FREE nahs first.");
-        }
-        if (!(await ensurePocketStationReady("send")) || !pocketStationInfo) {
-            throw new Error(getPocketStationGate().reason || "Station is not ready for zaps right now.");
-        }
-        if (!walletStateSnap && navigator.onLine !== false) {
-            await refreshPocketState(false);
-        }
-        if (!walletStateSnap) {
-            throw new Error("Pocket balance is still loading — try again in a moment.");
+    async function sendDirectBoardZap({ postId = "", commentId = "", recipientAddress, amountNah, btnEl = null }) {
+        const { myAddr, myStUrl, stInfo } = await ensureForumPocketReady(
+            "your next zap",
+            "Unlock your Pocket or tap 🎁 GET 150,000 FREE nahs first."
+        );
+
+        const cleanPid = cleanForumItemId(postId, "Forum post ID", true);
+        const cleanCid = cleanForumItemId(commentId, "Forum comment ID", true);
+        if (cleanPid && cleanCid) {
+            throw new Error("Specify either a topic or a comment to zap, not both.");
         }
 
-        const myAddr = unlockedAccount.address;
-        const myStUrl = activePocketStationUrl;
-        const stInfo = pocketStationInfo;
         const cleanR = K.normLower(recipientAddress);
         const addrErr = K.explainInvalidRecipientAddress(cleanR, stInfo);
         if (addrErr) throw new Error(addrErr);
         if (cleanR === myAddr) {
-            throw new Error("That is your own post — other readers can zap it to tip your Pocket.");
-        }
-
-        const cd = getLivePocketCooldowns();
-        if (cd.hasPreparedLock || cd.prepExpiredNeedsSync || cd.hasBroadcastingWd || cd.sendCdSec > 0) {
             throw new Error(
-                cd.sendCdSec > 0
-                    ? `Brief pause active — wait ${cd.sendCdSec}s before your next zap.`
-                    : "Finish or cancel your active withdrawal in 🔐 POCKET first."
+                cleanCid
+                    ? "That is your own comment — other readers can zap it to tip your Pocket."
+                    : "That is your own topic — other readers can zap it to tip your Pocket."
             );
         }
 
         const amtBig = K.parseStrictNahAmount(amountNah);
-        const bounds = getPocketZapFloorBounds(stInfo);
-        if (!amtBig || amtBig < bounds.minTapBig) {
-            throw new Error(`Minimum zap on this Station is ${K.formatNahInt(bounds.minTapBig)}.`);
-        }
-
-        const pBounds = walletStateSnap.pocket_bounds || {};
-        const fullSweepSend = K.nahBig(pBounds.full_sweep_send_nah);
-        const fullSweepFee = K.nahBig(pBounds.full_sweep_fee_nah);
-        const feeBig = (fullSweepSend > 0n && amtBig === fullSweepSend)
-            ? fullSweepFee
-            : K.computeOperatorFeeNah(amtBig, bounds.sendFeePpm);
-        const curBal = getPocketBalanceBig();
-        const debitCheck = checkPocketDebitFeasibility(curBal, amtBig + feeBig, stInfo, "zap + fee");
-        if (!debitCheck.ok) {
-            if (!debitCheck.enough) {
-                throw new Error(
-                    curBal === 0n
-                        ? "Your Pocket balance is 0 nahs — tap 🎁 GET 150,000 FREE nahs (or 📥 TOP UP) first."
-                        : `Not enough nahs in your Pocket (${K.formatNahInt(curBal)} available; ${K.formatNahInt(amtBig + feeBig)} needed).`
-                );
-            }
-            throw new Error(
-                `This zap would drop your Pocket below the ${K.formatNahInt(debitCheck.minFloorBig)} minimum balance required to keep a Pocket open (${K.formatNahInt(curBal)} available).`
-            );
-        }
-
-        const nonce = Number((walletStateSnap.pocket_sync && walletStateSnap.pocket_sync.next_auth_nonce) || 1);
-        const cleanPid = String(postId || "").trim().toLowerCase();
+        const { feeBig } = computeForumSpendPlan(amtBig, stInfo, "zap + fee");
 
         return await withPocketActionBusy(async () => {
             return await withButtonBusy(btnEl, "⚡...", async () => {
-                const resp = await postSignedPocketAction({
-                    path: "/station/v1/pocket/send",
-                    action: "pocket_send",
-                    parts: [myAddr, cleanR, amtBig.toString(), feeBig.toString(), String(nonce)],
-                    payload: {
-                        sender_address: myAddr,
-                        recipient_address: cleanR,
-                        amount_nah: K.toJsonSafeInt(amtBig),
-                        signed_fee_nah: K.toJsonSafeInt(feeBig),
-                        auth_nonce: nonce,
-                        ...(cleanPid ? { board_post_id: cleanPid } : {})
-                    },
-                    stationUrl: myStUrl,
-                    stationPubkeyHex: stInfo.station_pubkey_hex,
-                    expectedAddress: myAddr
+                const resp = await postForumPocketSend({
+                    myAddr,
+                    cleanR,
+                    amtBig,
+                    feeBig,
+                    myStUrl,
+                    stInfo,
+                    boardPostId: cleanPid,
+                    boardCommentId: cleanCid
                 });
 
                 const rcpt = resp && resp.receipt;
@@ -2488,6 +2596,7 @@
                     sigOk,
                     receipt: rcpt,
                     boardPost: (resp && resp.board_post) || null,
+                    boardComment: (resp && resp.board_comment) || null,
                     senderBalanceNah: resp && resp.sender_balance_nah
                 };
             });
@@ -2503,49 +2612,27 @@
         minPostZapNah = DEFAULT_SIGNAL_POST_MIN_ZAP_NAH,
         btnEl = null
     }) {
-        if (isPocketActionBusy()) throw new Error("Another action is already in progress — wait a moment.");
-        touchActivity();
-        if (!unlockedAccount || !K.isSessionUnlocked()) {
-            throw new Error("Unlock your Pocket first (see the 💡 Pro Tip below to unlock posting almost free).");
-        }
-        if (!(await ensurePocketStationReady("send")) || !pocketStationInfo) {
-            throw new Error(getPocketStationGate().reason || "Station is not ready.");
-        }
-        if (!walletStateSnap && navigator.onLine !== false) {
-            await refreshPocketState(false);
-        }
-        if (!walletStateSnap) {
-            throw new Error("Pocket balance is still loading — try again in a moment.");
-        }
-
-        const cd = getLivePocketCooldowns();
-        if (cd.hasPreparedLock || cd.prepExpiredNeedsSync || cd.hasBroadcastingWd || cd.sendCdSec > 0) {
-            throw new Error(
-                cd.sendCdSec > 0
-                    ? `Brief pause active — wait ${cd.sendCdSec}s before publishing.`
-                    : "Finish or cancel your active withdrawal in 🔐 POCKET first."
-            );
-        }
-
-        const myAddr = unlockedAccount.address;
-        const myStUrl = activePocketStationUrl;
-        const stInfo = pocketStationInfo;
+        const { myAddr, myStUrl, stInfo } = await ensureForumPocketReady(
+            "publishing",
+            "Unlock your Pocket first (see the 💡 Pro Tip below to unlock topic posting almost free)."
+        );
         const coldAddr = getValidStationColdAddress(stInfo);
-        if (!coldAddr) throw new Error("This Station has not set up a receiving address for Signal Board posts.");
+        if (!coldAddr) throw new Error("This Station has not set up a receiving address for forum topics.");
 
         const cleanTitle = K.truncateUtf8Str(title || "", 124);
         if (cleanTitle.length < 6 || cleanTitle.length > 120) {
-            throw new Error("Post title must be between 6 and 120 characters.");
+            throw new Error("Topic title must be between 6 and 120 characters.");
         }
         const cleanUrl = validateBoardPostExtUrl(extUrl);
-        const cleanBody = String(bodyMd || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim().slice(0, 8000);
+        const cleanBody = cleanForumBodyText(bodyMd, SIGNAL_POST_MAX_BODY_CHARS, "Post");
         const cleanSummary = K.truncateUtf8Str(summary || "", 320);
-        const fallbackSummary = cleanSummary || K.truncateUtf8Str((cleanBody.split("\n")[0] || cleanUrl || cleanTitle), 220);
+        const flatBody = cleanBody.replace(/\s+/g, " ").trim();
+        const fallbackSummary = cleanSummary || K.truncateUtf8Str((flatBody.slice(0, 238) || cleanUrl || cleanTitle), 244);
         if (fallbackSummary.length < 6 || (!cleanBody && !cleanUrl && fallbackSummary === cleanTitle)) {
-            throw new Error("Write a post message or add an https:// link before publishing.");
+            throw new Error("Write at least a few words or add an https:// link before publishing.");
         }
 
-        const topupRequiredMsg = "To block bot spam, publishing a post requires one confirmed Top-Up from the Bitcoin timechain (3 blocks) — follow the 💡 Pro Tip below to unlock posting almost free! Free starter nahs can zap any post right away.";
+        const topupRequiredMsg = "Opening a new top-level topic requires a Pocket funded by one confirmed Top-Up from the Bitcoin timechain (3 blocks) — follow the 💡 Pro Tip below! Free starter nahs can comment on and zap any existing thread right away.";
         const snapFaucet = walletStateSnap.faucet;
         if (
             snapFaucet &&
@@ -2561,7 +2648,7 @@
                 // Pre-check live board eligibility, cooldowns, duplicate titles & exact post cost BEFORE sending any nahs
                 const boardSnap = await fetchStationJson(
                     myStUrl,
-                    `/station/v1/board?address=${encodeURIComponent(myAddr)}`,
+                    `/station/v1/board?sort=new&limit=60&address=${encodeURIComponent(myAddr)}`,
                     10000
                 );
                 const liveFaucet = boardSnap && boardSnap.faucet;
@@ -2576,15 +2663,20 @@
                     }
                 }
 
-                const existingPosts = Array.isArray(boardSnap && boardSnap.posts) ? boardSnap.posts : [];
+                const maxSrvChars = Math.max(1000, Math.floor(Number((boardSnap && boardSnap.max_post_body_chars) || SIGNAL_POST_MAX_BODY_CHARS)));
+                cleanForumBodyText(cleanBody, maxSrvChars, "Post");
+
+                const pinnedList = Array.isArray(boardSnap && boardSnap.pinned_posts) ? boardSnap.pinned_posts : [];
+                const communityPosts = Array.isArray(boardSnap && boardSnap.posts) ? boardSnap.posts : [];
+                const allCheckedPosts = [...pinnedList, ...communityPosts];
                 const srvNow = Number((boardSnap && boardSnap.server_unix_time) || Math.floor(Date.now() / 1000));
-                if (existingPosts.some((p) => p && K.normLower(p.title) === K.normLower(cleanTitle))) {
-                    throw new Error("A post with this title already exists — pick a different title.");
+                if (allCheckedPosts.some((p) => p && K.normLower(p.title) === K.normLower(cleanTitle))) {
+                    throw new Error("A forum topic with this title already exists — pick a different title.");
                 }
 
                 let latestOwnPostTs = 0;
                 let hourlyCommunityPosts = 0;
-                for (const p of existingPosts) {
+                for (const p of communityPosts) {
                     if (!p || p.is_seeded) continue;
                     const createdTs = Number(p.created_at || 0);
                     if (createdTs >= (srvNow - 3600)) hourlyCommunityPosts++;
@@ -2594,96 +2686,186 @@
                 }
                 if (latestOwnPostTs > 0 && (srvNow - latestOwnPostTs) < SIGNAL_POST_COOLDOWN_SEC) {
                     const waitSec = SIGNAL_POST_COOLDOWN_SEC - (srvNow - latestOwnPostTs);
-                    throw new Error(`Please wait ${waitSec}s before publishing another post.`);
+                    throw new Error(`Please wait ${waitSec}s before publishing another forum topic.`);
                 }
                 if (hourlyCommunityPosts >= SIGNAL_POST_MAX_PER_HOUR) {
-                    throw new Error("Hourly post limit reached on this Station — try again shortly.");
+                    throw new Error("Forum hourly new-topic limit reached — try again shortly.");
                 }
 
                 const serverMinBig = K.parseStrictNahAmount(boardSnap && boardSnap.min_post_zap_nah) || DEFAULT_SIGNAL_POST_MIN_ZAP_NAH;
                 const argMinBig = K.parseStrictNahAmount(minPostZapNah) || DEFAULT_SIGNAL_POST_MIN_ZAP_NAH;
                 const amtBig = serverMinBig > argMinBig ? serverMinBig : argMinBig;
 
-                const bounds = getPocketZapFloorBounds(stInfo);
-                const pBounds = (walletStateSnap && walletStateSnap.pocket_bounds) || {};
-                const fullSweepSend = K.nahBig(pBounds.full_sweep_send_nah);
-                const fullSweepFee = K.nahBig(pBounds.full_sweep_fee_nah);
-                const feeBig = (fullSweepSend > 0n && amtBig === fullSweepSend)
-                    ? fullSweepFee
-                    : K.computeOperatorFeeNah(amtBig, bounds.sendFeePpm);
-                const curBal = getPocketBalanceBig();
-                const debitCheck = checkPocketDebitFeasibility(curBal, amtBig + feeBig, stInfo, "post cost + fee");
-                if (!debitCheck.ok) {
-                    const keepOpenNeed = amtBig + feeBig + debitCheck.minFloorBig;
-                    throw new Error(
-                        !debitCheck.enough
-                            ? `Publishing costs ${K.formatNahInt(amtBig + feeBig)} (you have ${K.formatNahInt(curBal)} — see the 💡 Pro Tip below to collect ~300,000 free nahs and top up on the Bitcoin timechain).`
-                            : `Publishing costs ${K.formatNahInt(amtBig + feeBig)} and an open Pocket must keep at least ${K.formatNahInt(debitCheck.minFloorBig)} remaining — hold at least ${K.formatNahInt(keepOpenNeed)} (you have ${K.formatNahInt(curBal)}; see the 💡 Pro Tip below).`
-                    );
-                }
+                const { feeBig } = computeForumSpendPlan(amtBig, stInfo, "topic stamp + fee", (curBal, aBig, fBig, dc) => {
+                    const keepOpenNeed = aBig + fBig + dc.minFloorBig;
+                    return !dc.enough
+                        ? `Publishing a topic costs ${K.formatNahInt(aBig + fBig)} (you have ${K.formatNahInt(curBal)} — see the 💡 Pro Tip below to collect ~300,000 free nahs and top up on the Bitcoin timechain).`
+                        : `Publishing costs ${K.formatNahInt(aBig + fBig)} and an open Pocket must keep at least ${K.formatNahInt(dc.minFloorBig)} remaining — hold at least ${K.formatNahInt(keepOpenNeed)} (you have ${K.formatNahInt(curBal)}; see the 💡 Pro Tip below).`;
+                });
 
                 if (btnEl) btnEl.textContent = "⚡ PUBLISHING...";
-                const nonce = Number((walletStateSnap.pocket_sync && walletStateSnap.pocket_sync.next_auth_nonce) || 1);
-                const sendResp = await postSignedPocketAction({
-                    path: "/station/v1/pocket/send",
-                    action: "pocket_send",
-                    parts: [myAddr, coldAddr, amtBig.toString(), feeBig.toString(), String(nonce)],
-                    payload: {
-                        sender_address: myAddr,
-                        recipient_address: coldAddr,
-                        amount_nah: K.toJsonSafeInt(amtBig),
-                        signed_fee_nah: K.toJsonSafeInt(feeBig),
-                        auth_nonce: nonce
-                    },
-                    stationUrl: myStUrl,
-                    stationPubkeyHex: stInfo.station_pubkey_hex,
-                    expectedAddress: myAddr
+                const sendResp = await postForumPocketSend({
+                    myAddr,
+                    cleanR: coldAddr,
+                    amtBig,
+                    feeBig,
+                    myStUrl,
+                    stInfo
                 });
                 const rcpt = sendResp && sendResp.receipt;
                 const tid = K.normLower(rcpt && rcpt.transfer_id);
                 if (!K.isHexStr(tid, 32)) {
-                    throw new Error("Station did not return a valid receipt ID for your post.");
+                    throw new Error("Station did not return a valid receipt ID for your topic.");
                 }
 
-                const postPayload = {
-                    author_address: myAddr,
-                    transfer_id: tid,
-                    title: cleanTitle,
-                    summary: cleanSummary,
-                    body_md: cleanBody,
-                    ext_url: cleanUrl,
-                    author_tag: K.truncateUtf8Str(authorTag || "@anon", 28) || "@anon"
-                };
-
-                let pubResp;
-                try {
-                    pubResp = await postSignedPocketAction({
-                        path: "/station/v1/board/post",
-                        action: "board_post",
-                        parts: [myAddr, tid],
-                        payload: postPayload,
-                        stationUrl: myStUrl,
-                        stationPubkeyHex: stInfo.station_pubkey_hex,
-                        expectedAddress: myAddr
-                    });
-                } catch (pubErr) {
-                    if (pubErr && pubErr.isClientReject) {
-                        await refreshPocketState(false);
-                        throw pubErr;
-                    }
-                    pubResp = await postSignedPocketAction({
-                        path: "/station/v1/board/post",
-                        action: "board_post",
-                        parts: [myAddr, tid],
-                        payload: postPayload,
-                        stationUrl: myStUrl,
-                        stationPubkeyHex: stInfo.station_pubkey_hex,
-                        expectedAddress: myAddr
-                    });
-                }
+                const pubResp = await postSignedForumRecordWithRetry({
+                    path: "/station/v1/board/post",
+                    action: "board_post",
+                    parts: [myAddr, tid],
+                    payload: {
+                        author_address: myAddr,
+                        transfer_id: tid,
+                        title: cleanTitle,
+                        summary: cleanSummary,
+                        body_md: cleanBody,
+                        ext_url: cleanUrl,
+                        author_tag: K.truncateUtf8Str(authorTag || "@anon", 28) || "@anon"
+                    },
+                    myStUrl,
+                    stInfo,
+                    myAddr
+                });
 
                 await refreshPocketState(false);
                 return { ok: true, post: pubResp && pubResp.post, receipt: rcpt };
+            });
+        });
+    }
+
+    async function publishSignalBoardComment({
+        postId,
+        parentId = "",
+        bodyMd = "",
+        authorTag = "@anon",
+        minCommentZapNah = DEFAULT_SIGNAL_COMMENT_MIN_ZAP_NAH,
+        btnEl = null
+    }) {
+        const { myAddr, myStUrl, stInfo } = await ensureForumPocketReady(
+            "commenting",
+            "Unlock your Pocket or tap 🎁 GET 150,000 FREE nahs first to comment."
+        );
+        const coldAddr = getValidStationColdAddress(stInfo);
+        if (!coldAddr) throw new Error("This Station has not set up a receiving address for forum comments.");
+
+        const cleanPid = cleanForumItemId(postId, "Forum post ID");
+        const cleanParId = cleanForumItemId(parentId, "Parent comment ID", true);
+        const cleanBody = cleanForumBodyText(bodyMd, SIGNAL_COMMENT_MAX_BODY_CHARS, "Comment");
+        if (Array.from(cleanBody).length < 2) {
+            throw new Error("Comment must be at least 2 characters.");
+        }
+        const cleanTag = K.truncateUtf8Str(authorTag || "@anon", 28) || "@anon";
+
+        const lastLocalMs = LAST_OWN_COMMENT_AT_MS.get(myAddr) || 0;
+        if (lastLocalMs > 0 && (Date.now() - lastLocalMs) < (SIGNAL_COMMENT_COOLDOWN_SEC * 1000)) {
+            const waitSec = Math.max(1, Math.ceil(((SIGNAL_COMMENT_COOLDOWN_SEC * 1000) - (Date.now() - lastLocalMs)) / 1000));
+            throw new Error(`Please wait ${waitSec}s before posting another comment.`);
+        }
+
+        return await withPocketActionBusy(async () => {
+            return await withButtonBusy(btnEl, "🔎 CHECKING...", async () => {
+                // Pre-check thread existence, parent comment validity, cooldown & stamp cost BEFORE spending any nahs
+                const threadSnap = await fetchStationJson(
+                    myStUrl,
+                    `/station/v1/board/post/${encodeURIComponent(cleanPid)}?address=${encodeURIComponent(myAddr)}`,
+                    10000
+                );
+                if (!threadSnap || !threadSnap.post) {
+                    throw new Error("Forum post was not found.");
+                }
+
+                const maxSrvChars = Math.max(500, Math.floor(Number((threadSnap && threadSnap.max_comment_body_chars) || SIGNAL_COMMENT_MAX_BODY_CHARS)));
+                cleanForumBodyText(cleanBody, maxSrvChars, "Comment");
+
+                const threadComments = Array.isArray(threadSnap.comments) ? threadSnap.comments : [];
+                if (cleanParId && threadComments.length < SIGNAL_THREAD_MAX_COMMENTS) {
+                    const hasParent = threadComments.some((c) => c && K.normLower(c.comment_id) === cleanParId);
+                    if (!hasParent) {
+                        throw new Error("Parent comment was not found in this thread.");
+                    }
+                }
+
+                const srvNow = Number(threadSnap.server_unix_time || Math.floor(Date.now() / 1000));
+                let latestOwnCmtTs = 0;
+                let hourlyThreadCmts = 0;
+                for (const c of threadComments) {
+                    if (!c) continue;
+                    const cTs = Number(c.created_at || 0);
+                    if (cTs >= (srvNow - 3600)) hourlyThreadCmts++;
+                    if (K.normLower(c.author_address) === myAddr && cTs > latestOwnCmtTs) {
+                        latestOwnCmtTs = cTs;
+                    }
+                }
+                if (latestOwnCmtTs > 0 && (srvNow - latestOwnCmtTs) < SIGNAL_COMMENT_COOLDOWN_SEC) {
+                    const waitSec = SIGNAL_COMMENT_COOLDOWN_SEC - (srvNow - latestOwnCmtTs);
+                    throw new Error(`Please wait ${waitSec}s before posting another comment.`);
+                }
+                if (hourlyThreadCmts >= SIGNAL_COMMENT_MAX_PER_HOUR) {
+                    throw new Error("Forum hourly comment limit reached — try again shortly.");
+                }
+
+                const serverMinBig = K.parseStrictNahAmount(threadSnap.min_comment_zap_nah) || DEFAULT_SIGNAL_COMMENT_MIN_ZAP_NAH;
+                const argMinBig = K.parseStrictNahAmount(minCommentZapNah) || DEFAULT_SIGNAL_COMMENT_MIN_ZAP_NAH;
+                const amtBig = serverMinBig > argMinBig ? serverMinBig : argMinBig;
+
+                const { feeBig } = computeForumSpendPlan(amtBig, stInfo, "comment stamp + fee", (curBal, aBig, fBig, dc) => {
+                    if (!dc.enough) {
+                        return curBal === 0n
+                            ? "Your Pocket balance is 0 nahs — tap 🎁 GET 150,000 FREE nahs (or 📥 TOP UP) first to comment."
+                            : `Commenting costs ${K.formatNahInt(aBig + fBig)} (you have ${K.formatNahInt(curBal)} available).`;
+                    }
+                    return `Commenting costs ${K.formatNahInt(aBig + fBig)} and an open Pocket must keep at least ${K.formatNahInt(dc.minFloorBig)} remaining (you have ${K.formatNahInt(curBal)} — receive a zap or top up to keep commenting).`;
+                });
+
+                if (btnEl) btnEl.textContent = "💬 POSTING...";
+                const sendResp = await postForumPocketSend({
+                    myAddr,
+                    cleanR: coldAddr,
+                    amtBig,
+                    feeBig,
+                    myStUrl,
+                    stInfo
+                });
+                const rcpt = sendResp && sendResp.receipt;
+                const tid = K.normLower(rcpt && rcpt.transfer_id);
+                if (!K.isHexStr(tid, 32)) {
+                    throw new Error("Station did not return a valid receipt ID for your comment.");
+                }
+
+                const pubResp = await postSignedForumRecordWithRetry({
+                    path: "/station/v1/board/comment",
+                    action: "board_comment",
+                    parts: [myAddr, cleanPid, cleanParId, tid],
+                    payload: {
+                        author_address: myAddr,
+                        post_id: cleanPid,
+                        parent_id: cleanParId,
+                        transfer_id: tid,
+                        body_md: cleanBody,
+                        author_tag: cleanTag
+                    },
+                    myStUrl,
+                    stInfo,
+                    myAddr
+                });
+
+                K.putBoundedLru(LAST_OWN_COMMENT_AT_MS, myAddr, Date.now(), 16);
+                await refreshPocketState(false);
+                return {
+                    ok: true,
+                    comment: (pubResp && pubResp.comment) || null,
+                    post: (pubResp && pubResp.post) || null,
+                    receipt: rcpt
+                };
             });
         });
     }
@@ -3518,6 +3700,7 @@
     window.NahPayPocket = Object.freeze({
         BUILD_ID,
         DEFAULT_STATION_URL, POCKET_STATION_KEY, POS_STATION_KEY, HIGH_MINER_FEE_WARN_SATS,
+        SIGNAL_POST_MAX_BODY_CHARS, SIGNAL_COMMENT_MAX_BODY_CHARS,
         EVT_TEARDOWN_DRAWERS, EVT_WITHDRAW_LOCK_CLEARED, EVT_FAUCET_CLAIMED,
         byId, esc, setHtmlIfChanged, hideAndClearElements, renderQrModeStage,
         initTactilePressEngine, bindEnterKey, bindPasswordToggleButtons,
@@ -3545,8 +3728,9 @@
         showPocketEntryOrUnlockScreen, openImportScreen, maskImportChips, undoImportWord,
         clearAllImportWords, updatePasswordMeter, handleFinalizeImport, handleUnlockPocket,
         lockPocketSession, wipePocketPrompt,
+        cleanForumBodyText,
         handleClaimStarterFaucet, handleInstantTestPocketAndClaim,
-        sendDirectBoardZap, publishSignalBoardPost,
+        sendDirectBoardZap, publishSignalBoardPost, publishSignalBoardComment,
         getUnlockedAccount, isUnlockedFor,
         getUnlockedInternalAddressReason, isColdRegisterUnlocked,
         isPocketActionBusy, withPocketActionBusy, getWalletStateSnap,
