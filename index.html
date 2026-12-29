@@ -1,4 +1,4 @@
-<!-- index.html (v6.8.6) — 4-Tab nah pay Shell (Everyday-English Zaps + 24h Free-Post Pro Tip & Simplified Pocket) -->
+<!-- index.html (v6.8.7) — 4-Tab nah pay Shell (Free-Speech Signal Forum, Threaded Comments, 150k PoW Faucet, Pocket & Shop Register) -->
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -8,13 +8,13 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-title" content="nah pay">
     <meta name="theme-color" content="#ffffff">
-    <meta name="description" content="nah pay — Instant 0.1-second zaps, community Signal Board, 150,000 free starter nahs, and Shop Register backed 1-for-1 on the Bitcoin timechain.">
-    <title>NAH PAY 💎 — Instant Checkout &amp; Zaps Backed 1-for-1 on the Bitcoin Timechain</title>
+    <meta name="description" content="nah pay — Instant 0.1-second zaps, Free-Speech Signal Forum with threaded comments, 150,000 free starter nahs, and Shop Register backed 1-for-1 on the Bitcoin timechain.">
+    <title>NAH PAY 💎 — Instant Checkout &amp; Free-Speech Zaps Backed 1-for-1 on the Bitcoin Timechain</title>
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23000000' stroke='%23ff9500' stroke-width='5'/%3E%3Ccircle cx='32' cy='32' r='22' fill='none' stroke='%236d28d9' stroke-width='2.5'/%3E%3Cpolygon points='32,10 52,26 32,54 12,26' fill='%230088ff'/%3E%3Cpolygon points='32,10 52,26 32,26' fill='%23ffffff'/%3E%3C/svg%3E">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anton&family=IBM+Plex+Mono:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
-    <link rel="stylesheet" href="nah-pay.css?v=683">
+    <link rel="stylesheet" href="nah-pay.css?v=687">
 </head>
 <body>
     <div class="mainframe">
@@ -357,23 +357,23 @@
             </div>
         </div>
 
-        <!-- TAB 2: ZAPS & SIGNAL BOARD (EVERYDAY ENGLISH + 24H ALMOST-FREE POSTING PRO TIP) -->
+        <!-- TAB 2: FREE-SPEECH SIGNAL FORUM & ZAPS -->
         <div id="tab-zaps" class="tab-content">
             <div class="terminal-card">
 
                 <div class="holo-core intro-hero">
-                    <div class="hero-kicker">⚡ COMMUNITY SIGNAL BOARD • NO DOWNVOTES</div>
-                    <h2 class="hero-headline">Tip Great Posts in <span class="nowrap">0.1 Second.</span></h2>
+                    <div class="hero-kicker">⚡ BITCOIN FREE-SPEECH FORUM • NO DOWNVOTES</div>
+                    <h2 class="hero-headline">Speak Freely &amp; Zap in <span class="nowrap">0.1 Second.</span></h2>
                     <p class="hero-sub">
-                        Every zap below sends real <strong class="txt-blue">nahs</strong> straight to the author in 0.1 second—backed 1-for-1 on the Bitcoin timechain, with a public <span class="mono">#XXX-XXX</span> receipt and <strong class="txt-gold-raw">no paying to bury posts</strong>.
+                        Signed by your <span class="mono">bc1p</span> key—publish long-form essays (up to <strong class="txt-gold-raw">50,000 chars</strong>), debate in threaded replies (up to <strong class="txt-gold-raw">17,000 chars</strong>), and zap authors directly in <strong class="txt-blue">nahs</strong> with public <span class="mono">#XXX-XXX</span> receipts and <strong class="txt-gold-raw">no paying to bury speech</strong>.
                     </p>
                 </div>
 
-                <!-- LIVE SIGNAL BOARD -->
+                <!-- LIVE FREE-SPEECH SIGNAL FORUM -->
                 <div id="signal-board-card" class="card-cream">
                     <div class="flex-between mb-2">
                         <div class="btn-row">
-                            <h2 class="section-heading mb-0" style="border: none; padding: 0;">📡 Signal Board</h2>
+                            <h2 class="section-heading mb-0" style="border: none; padding: 0;">📡 Signal Forum</h2>
                             <span class="pill-badge pill-green mb-0">PUBLIC RECEIPTS</span>
                         </div>
                         <div class="btn-row">
@@ -381,7 +381,7 @@
                                 🎁 GET 150,000 FREE nahs
                             </button>
                             <button type="button" id="btn-open-board-compose" class="btn-dark btn-compact">
-                                ✍️ POST
+                                ✍️ NEW TOPIC
                             </button>
                             <button type="button" id="btn-signal-refresh" class="zap-mini-btn">
                                 ↻ REFRESH
@@ -390,21 +390,22 @@
                     </div>
 
                     <p class="prose fs-sm mb-2">
-                        New here? Tap <strong>🎁 GET 150,000 FREE nahs</strong> to open a Pocket in 20 seconds and tip any post below in one tap—no signup and no <span class="inline-code">sats</span> needed:
+                        New here? Tap <strong>🎁 GET 150,000 FREE nahs</strong> to open a Pocket in 20 seconds—zap any post or comment and reply in any thread (<strong>1,000 nahs</strong>/comment) right away with no signup and no <span class="inline-code">sats</span> needed.
                     </p>
 
                     <div id="signal-board-notice" class="notice-box mt-0 mb-2 fs-xs" style="display: none;"></div>
 
+                    <!-- COMPOSE NEW TOPIC PANEL (50,000 CHARS) -->
                     <div id="signal-compose-box" class="card-cream signal-compose-panel mb-3" style="display: none;">
                         <div class="flex-between mb-2">
-                            <span class="sub-heading mb-0">✍️ WRITE A NEW POST</span>
+                            <span class="sub-heading mb-0">✍️ PUBLISH A NEW TOPIC</span>
                             <button type="button" id="btn-cancel-signal-post" class="btn-cream btn-compact">✕ CLOSE</button>
                         </div>
                         <p class="prose fs-xs mb-2">
-                            Publishing costs <strong id="signal-min-post-zap-lbl">100,000 nahs</strong> to block spam (requires one confirmed Top-Up on the Bitcoin timechain—see the <strong>💡 Pro Tip</strong> below). Every zap readers send your post goes <strong>straight into your Pocket</strong>.
+                            Opening a top-level topic costs <strong id="signal-min-post-zap-lbl">100,000 nahs</strong> to block spam (requires one confirmed Top-Up on the Bitcoin timechain—see the <strong>💡 Pro Tip</strong> below; commenting inside any thread costs <strong id="signal-min-comment-zap-lbl">1,000 nahs</strong> and works immediately with free starter nahs). Every zap readers send your topic or comments goes <strong>straight into your Pocket</strong>.
                         </p>
                         <div class="sub-heading mb-1">TITLE (6–120 CHARACTERS)</div>
-                        <input type="text" id="signal-post-title" maxlength="120" class="sovereign-input input-compact mb-2" placeholder="Give your post a clear title...">
+                        <input type="text" id="signal-post-title" maxlength="120" class="sovereign-input input-compact mb-2" placeholder="Give your topic a clear title...">
                         <div class="signal-compose-row mb-2">
                             <div>
                                 <div class="sub-heading mb-1">LINK (OPTIONAL, HTTPS)</div>
@@ -415,26 +416,104 @@
                                 <input type="text" id="signal-post-tag" maxlength="28" class="sovereign-input input-compact" placeholder="@yourname">
                             </div>
                         </div>
-                        <div class="sub-heading mb-1">YOUR POST</div>
-                        <textarea id="signal-post-body" maxlength="4000" rows="4" class="sovereign-input signal-textarea mb-2" placeholder="Share your idea, story, or link notes..."></textarea>
+                        <div class="flex-between mb-1">
+                            <span class="sub-heading mb-0">YOUR POST (UP TO 50,000 CHARACTERS)</span>
+                            <span id="signal-post-char-count" class="mono fs-xs txt-muted">0 / 50,000</span>
+                        </div>
+                        <textarea id="signal-post-body" maxlength="50000" rows="6" class="sovereign-input signal-textarea mb-2" placeholder="Write your essay, technical analysis, or discussion topic (https:// links and #nah: links turn clickable automatically)..."></textarea>
                         <button type="button" id="btn-submit-signal-post" class="btn-orange">
-                            ⚡ PAY 100,000 nahs &amp; PUBLISH POST
+                            ⚡ PAY 100,000 nahs &amp; PUBLISH TOPIC
                         </button>
                     </div>
 
-                    <div id="signal-board-list" class="signal-post-stack">
-                        <div class="fs-sm txt-muted text-center">Loading Signal Board posts...</div>
+                    <!-- FEED VIEW (SORT TABS + SEARCH + PINNED GENESIS + PAGINATED POSTS) -->
+                    <div id="signal-feed-view">
+                        <div class="signal-toolbar">
+                            <div class="signal-sort-tabs" role="tablist" aria-label="Forum Sort Order">
+                                <button type="button" class="signal-sort-btn active" data-signal-sort="hot">🔥 HOT</button>
+                                <button type="button" class="signal-sort-btn" data-signal-sort="new">🆕 NEW</button>
+                                <button type="button" class="signal-sort-btn" data-signal-sort="top">🏆 TOP</button>
+                                <button type="button" class="signal-sort-btn" data-signal-sort="genesis">📚 GENESIS</button>
+                            </div>
+                            <div class="signal-search-row">
+                                <input type="search" id="signal-search-input" maxlength="120" class="sovereign-input input-compact flex-1" placeholder="Search topics, @author, or bc1p..." autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false">
+                                <button type="button" id="btn-signal-search" class="btn-primary btn-compact">🔎 SEARCH</button>
+                                <button type="button" id="btn-signal-search-clear" class="btn-cream btn-compact" style="display: none;">✕</button>
+                            </div>
+                        </div>
+
+                        <div id="signal-pinned-wrap" class="signal-pinned-wrap" style="display: none;">
+                            <button type="button" id="btn-toggle-pinned-genesis" class="signal-pinned-bar">
+                                <span>📡 PINNED: GENESIS SERIES (4 EPISODES)</span>
+                                <span id="signal-pinned-chevron" class="mono fs-xs txt-white">▼ SHOW</span>
+                            </button>
+                            <div id="signal-pinned-list" class="signal-pinned-list" style="display: none;"></div>
+                        </div>
+
+                        <div id="signal-board-list" class="signal-post-stack">
+                            <div class="fs-sm txt-muted text-center">Loading Signal Forum topics...</div>
+                        </div>
+
+                        <div id="signal-feed-more-wrap" class="mt-3 text-center" style="display: none;">
+                            <button type="button" id="btn-signal-load-more" class="btn-cream">
+                                ▼ LOAD MORE TOPICS
+                            </button>
+                            <div id="signal-feed-count-lbl" class="mono fs-xs txt-muted mt-1"></div>
+                        </div>
+                    </div>
+
+                    <!-- FULL-TEXT THREAD & NESTED COMMENTS VIEW (#post:<post_id>) -->
+                    <div id="signal-thread-view" style="display: none;">
+                        <div class="signal-thread-nav">
+                            <button type="button" id="btn-signal-back-feed" class="btn-cream btn-compact">
+                                ⬅ BACK TO FORUM
+                            </button>
+                            <div class="btn-row">
+                                <button type="button" id="btn-signal-copy-permalink" class="zap-inline-btn">
+                                    🔗 SHARE LINK
+                                </button>
+                                <button type="button" id="btn-signal-refresh-thread" class="zap-mini-btn">
+                                    ↻ REFRESH
+                                </button>
+                            </div>
+                        </div>
+
+                        <div id="signal-thread-post-slot"></div>
+
+                        <div id="signal-comment-compose-box" class="signal-comment-compose-box">
+                            <div class="flex-between mb-1">
+                                <span id="signal-comment-compose-title" class="sub-heading mb-0">💬 ADD A COMMENT</span>
+                                <span id="signal-comment-char-count" class="mono fs-xs txt-muted">0 / 17,000</span>
+                            </div>
+                            <div id="signal-reply-target-bar" class="signal-reply-banner" style="display: none;">
+                                <span>↩ Replying to <strong id="signal-reply-target-lbl">@anon</strong></span>
+                                <button type="button" id="btn-cancel-comment-reply" class="zap-mini-btn txt-purple">✕ CANCEL REPLY</button>
+                            </div>
+                            <div class="signal-comment-meta-row">
+                                <input type="text" id="signal-comment-tag" maxlength="28" class="sovereign-input input-compact" placeholder="Display name (optional, e.g. @yourname)">
+                                <span class="fs-xs txt-muted">Stamp: <strong id="signal-comment-cost-lbl">1,000 nahs</strong> (works with free nahs)</span>
+                            </div>
+                            <textarea id="signal-comment-body" maxlength="17000" rows="4" class="sovereign-input signal-textarea mb-2" placeholder="Write your comment or reply (up to 17,000 characters)..."></textarea>
+                            <button type="button" id="btn-submit-signal-comment" class="btn-primary">
+                                💬 PAY 1,000 nahs &amp; POST COMMENT
+                            </button>
+                        </div>
+
+                        <div class="flex-between mt-3 mb-2">
+                            <span id="signal-comments-heading" class="sub-heading mb-0">💬 COMMENTS (0)</span>
+                        </div>
+                        <div id="signal-comments-list" class="signal-comment-stack"></div>
                     </div>
                 </div>
 
-                <!-- STEP-BY-STEP NEWCOMER PRO TIP FOR ALMOST-FREE POSTING (~300K FREE NAHS IN 24H) -->
+                <!-- STEP-BY-STEP NEWCOMER PRO TIP FOR COMMENTING & ALMOST-FREE TOPIC POSTING -->
                 <div class="card-cream safety-section-card">
                     <div class="flex-between mb-1">
-                        <strong class="box-title">💡 PRO TIP: HOW TO POST ALMOST FREE</strong>
+                        <strong class="box-title">💡 PRO TIP: COMMENT NOW OR POST TOPICS ALMOST FREE</strong>
                         <span class="pill-badge pill-orange mb-0">NEWCOMER GUIDE</span>
                     </div>
                     <p class="prose fs-sm mb-2">
-                        Your first <strong>150,000 free nahs</strong> let you zap any post right away. Want to publish your own post almost free—paying only a tiny <span class="inline-code">sats</span> network fee without buying <span class="inline-code">nahs</span>? Collect two daily free claims (~<strong>300,000 nahs</strong>) and run one quick loop on the Bitcoin timechain:
+                        Your first <strong>150,000 free nahs</strong> let you zap posts and post up to <strong>~49 threaded comments</strong> (<strong>1,000 nahs</strong> each) right away on Day 1! Want to open your own top-level topic (<strong>100,000 nahs</strong>) almost free—paying only a tiny <span class="inline-code">sats</span> network fee without buying <span class="inline-code">nahs</span>? Collect two daily free claims (~<strong>300,000 nahs</strong>) and run one quick loop on the Bitcoin timechain:
                     </p>
                     <div class="step-list">
                         <div class="step-item">
@@ -450,7 +529,7 @@
                             <span class="step-num">STEP 4</span><strong>Withdraw &amp; Deposit Back In:</strong> In <strong>🔐 POCKET</strong>, tap <strong>📤 WITHDRAW</strong> &rarr; <strong>MAX</strong> (<strong>299,999 nahs</strong>) to move them out to your wallet and wait <strong>3 blocks</strong> of the Bitcoin timechain (~30 minutes). Then tap <strong>📥 TOP UP</strong> &rarr; <strong>MAX</strong> (<strong>299,999 nahs</strong>) to deposit them back in and wait <strong>3 blocks</strong> of the Bitcoin timechain (~30 minutes).
                         </div>
                         <div class="step-item">
-                            <span class="step-num">STEP 5</span><strong>Publish Your Post:</strong> Tap <strong>✍️ POST</strong> above! Publishing costs <strong>100,000 nahs</strong> (+ 1 nah fee) and leaves <strong>199,998 nahs</strong> active in your Pocket so readers can zap your post right away.
+                            <span class="step-num">STEP 5</span><strong>Publish Your Topic:</strong> Tap <strong>✍️ NEW TOPIC</strong> above! Publishing costs <strong>100,000 nahs</strong> (+ 1 nah fee) and leaves <strong>199,998 nahs</strong> active in your Pocket so readers can zap your topic and comments right away.
                         </div>
                     </div>
                 </div>
@@ -532,7 +611,7 @@
                             Start With 150,000 Free nahs in 20 Seconds
                         </div>
                         <p class="prose fs-sm mb-3">
-                            Creates a new 12-word wallet right in your browser and loads it with <strong>150,000 free nahs</strong> (backed 1-for-1 on the Bitcoin timechain) so you can start zapping right away:
+                            Creates a new 12-word wallet right in your browser and loads it with <strong>150,000 free nahs</strong> (backed 1-for-1 on the Bitcoin timechain) so you can start zapping and commenting right away:
                         </p>
                         <button type="button" id="btn-instant-test-pocket" class="btn-zap">
                             🎁 CREATE POCKET &amp; CLAIM 150,000 FREE nahs
@@ -668,7 +747,7 @@
                             <div class="flex-1">
                                 <div class="sub-heading mb-1">🎁 FREE 150,000 nahs AVAILABLE</div>
                                 <div class="fs-xs">
-                                    Claim <strong>150,000 free nahs</strong> (backed 1-for-1 on the Bitcoin timechain) to start zapping right away.
+                                    Claim <strong>150,000 free nahs</strong> (backed 1-for-1 on the Bitcoin timechain) to start zapping and commenting right away.
                                 </div>
                             </div>
                             <button type="button" id="btn-pocket-claim-faucet" class="btn-zap btn-auto">
@@ -692,7 +771,7 @@
                             <span class="sub-heading mb-0">⚡ FRIENDS &amp; ACTIVE MEMBERS</span>
                             <div class="btn-row">
                                 <button type="button" data-open-tab="tab-zaps" class="zap-mini-btn">
-                                    📡 SIGNAL BOARD
+                                    📡 SIGNAL FORUM
                                 </button>
                                 <button type="button" id="btn-board-checkin" class="zap-inline-btn" title="Send a tiny 100-nah check-in so members on this Station can see and zap your wallet">
                                     📣 JOIN PUBLIC LIST
@@ -1029,8 +1108,8 @@ COLD_SWEEP_MAX_FEERATE=5.0</div>
 
     <script data-cfasync="false" src="nah-pay-keys.js?v=684" defer></script>
     <script data-cfasync="false" src="nah-pay-core.js?v=683" defer></script>
-    <script data-cfasync="false" src="nah-pay-pocket.js?v=685" defer></script>
+    <script data-cfasync="false" src="nah-pay-pocket.js?v=687" defer></script>
     <script data-cfasync="false" src="nah-pay-drawers.js?v=683" defer></script>
-    <script data-cfasync="false" src="nah-pay-app.js?v=686" defer></script>
+    <script data-cfasync="false" src="nah-pay-app.js?v=687" defer></script>
 </body>
 </html>
