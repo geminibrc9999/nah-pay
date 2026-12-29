@@ -1,4 +1,4 @@
-// nah-pay-app.js (v6.8.5) — Layer 3B: 4-Tab Router, Everyday-English Signal Board, Free Starter Gift Triggers, Deep-Link & Multi-Tab Zap Controller, Live QR Drawers, Keyless Shop Register & Public Inspector
+// nah-pay-app.js (v6.8.6) — Layer 3B: 4-Tab Router, Everyday-English Signal Board, Free Starter Gift Triggers, Deep-Link & Multi-Tab Zap Controller, Live QR Drawers, Keyless Shop Register & Public Inspector
 
 (function () {
     "use strict";
@@ -3496,9 +3496,9 @@
         openPayTab(HASH_TO_TAB[hashKey] || "tab-pocket", false);
 
         const bannerHtml = `
-            <div>🔄 <strong>App Update Ready (v6.8.5):</strong> ${esc(detailMsg)}</div>
+            <div>🔄 <strong>App Update Ready (v6.8.6):</strong> ${esc(detailMsg)}</div>
             <button type="button" data-reload-page="1" class="btn-primary mt-2">
-                ↻ RELOAD LATEST VERSION (v6.8.5)
+                ↻ RELOAD LATEST VERSION (v6.8.6)
             </button>
         `;
         ["pocket-status-msg", "pos-status-msg"].forEach((id) => {
@@ -3513,7 +3513,7 @@
         if (bootCard) bootCard.style.display = "none";
         const regCard = byId("pos-register-card");
         if (regCard) {
-            regCard.innerHTML = `<span class="txt-purple fw-700">🔄 Tap RELOAD LATEST VERSION below to finish updating all nah pay v6.8.5 scripts.</span>`;
+            regCard.innerHTML = `<span class="txt-purple fw-700">🔄 Tap RELOAD LATEST VERSION below to finish updating all nah pay v6.8.6 scripts.</span>`;
         }
     }
 
@@ -3529,7 +3529,7 @@
             !D || D.BUILD_ID !== BUILD_ID
         ) {
             renderBuildMismatchFallback(
-                "Your browser loaded a mix of cached and updated files — tap below (or hard-refresh with Cmd+Shift+R / Ctrl+F5) to load nah pay v6.8.5 cleanly."
+                "Your browser loaded a mix of cached and updated files — tap below (or hard-refresh with Cmd+Shift+R / Ctrl+F5) to load nah pay v6.8.6 cleanly."
             );
             return;
         }
@@ -3549,7 +3549,7 @@
         }
         const savedPosSt = P.readStorageStr(P.POS_STATION_KEY);
         if (savedPosSt) {
-            try { activePosStationUrl = K.coerceStationInputUrl(savedPosSt, true)); } catch (e) {}
+            try { activePosStationUrl = K.coerceStationInputUrl(savedPosSt, true); } catch (e) {}
         }
 
         P.loadSavedShopsFromStorage();
