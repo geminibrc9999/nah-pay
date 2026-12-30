@@ -1,4 +1,4 @@
-// nah-pay-pos.js (v6.8.8) — Layer 3C: Keyless Shop Counter Register, Live QR Stage & Public bc1p / Receipt Inspector
+// nah-pay-pos.js (v6.8.9) — Layer 3C: Keyless Shop Counter Register, Live QR Stage & Public bc1p / Receipt Inspector
 
 (function () {
     "use strict";
@@ -123,7 +123,7 @@
         const hrefHash = `#post:${ref.post_id}${ref.comment_id ? ":" + ref.comment_id : ""}${stSuffix}`;
         const cmtAttr = ref.comment_id ? ` data-signal-focus-comment="${esc(ref.comment_id)}"` : "";
         const stAttr = normSt ? ` data-signal-station="${esc(normSt)}"` : "";
-        return `<a href="${esc(hrefHash)}" class="signal-rich-link" data-signal-open-thread="${esc(ref.post_id)}"${cmtAttr}${stAttr} title="Open in Signal Forum">${esc(ref.post_title)}</a>`;
+        return `<a href="${esc(hrefHash)}" class="signal-rich-link" data-signal-open-thread="${esc(ref.post_id)}"${cmtAttr}${stAttr} title="Open in Forum">${esc(ref.post_title)}</a>`;
     }
 
     function canZapCustomerFromRegister(cleanCustomerAddr = "", stationInfoObj = posStationInfo) {
@@ -713,11 +713,11 @@
                     : (stSatsBig > 0n ? esc(`${K.formatSatsInt(stSatsBig)} exit`) : "0 nahs");
                 const badgeHtml = isInstantPocket
                     ? (fRef
-                        ? ` <span class="txt-blue fs-xs fw-700">${fRef.comment_id ? "💬 FORUM COMMENT" : "📡 FORUM STAMP"}</span>`
+                        ? ` <span class="txt-blue fs-xs fw-700">${fRef.comment_id ? "💬 FORUM COMMENT" : "⚡ FORUM POST"}</span>`
                         : ` <span class="txt-blue fs-xs fw-700">⚡ INSTANT</span>`)
                     : `<span class="rail-badge-tc">⛓️ TIMECHAIN</span>`;
                 const forumSubLine = forumAnchorHtml
-                    ? `<div class="fs-xs mt-1">📡 "${forumAnchorHtml}"</div>`
+                    ? `<div class="fs-xs mt-1">⚡ "${forumAnchorHtml}"</div>`
                     : "";
                 return {
                     sign: "+",
@@ -732,17 +732,18 @@
     }
 
     // --- 4. PUBLIC bc1p & RECEIPT INSPECTOR (WITH BACK-TO-FORUM / BACK-TO-POCKET RESTORE) ---
-    function describeRailLabel(rawRail, isColdTarget = false, hasForumRef = false) {
+    function describeRailLabel(rawRail, isColdTarget = false, forumRef = null) {
         const rail = String(rawRail || "").trim().toUpperCase();
         if (rail === "POCKET_FAUCET") return "🎁 Free Starter Gift (1-for-1 Backed)";
         if (rail === "POCKET_DEPOSIT") return "📥 Top-Up Added from Bitcoin Timechain (3+ Blocks)";
         if (rail === "POCKET_WITHDRAW") return "📤 Withdrawn to Bitcoin Timechain (Fee Paid in sats)";
         if (rail === "SPONSORED_WITHDRAW") return "⚡ Withdrawn to Bitcoin Timechain (Fee Paid in nahs)";
         if (rail === "POCKET_TO_POCKET") {
-            if (hasForumRef) {
+            if (forumRef) {
+                const isComment = typeof forumRef === "object" && Boolean(forumRef.comment_id);
                 return isColdTarget
-                    ? "📡 Signal Forum Stamp (1-for-1 Backed)"
-                    : "⚡ Signal Forum Author Zap";
+                    ? (isComment ? "💬 Forum Comment" : "⚡ Forum Post")
+                    : "⚡ Forum Zap";
             }
             return isColdTarget
                 ? "🏪 Instant Counter Checkout"
@@ -907,7 +908,7 @@
         const renderBackOriginHtml = () => {
             if (!lookupReturnOrigin || !lookupReturnOrigin.tabId) return "";
             const backLabel = lookupReturnOrigin.tabId === "tab-zaps"
-                ? "⬅ BACK TO SIGNAL FORUM"
+                ? "⬅ BACK TO FORUM"
                 : "⬅ BACK TO POCKET";
             return `<div class="mt-2 mb-1"><button type="button" class="btn-cream btn-compact" data-pos-back-origin="1">${esc(backLabel)}</button></div>`;
         };
@@ -1069,7 +1070,7 @@
                                 },
                                 {
                                     key: "Method",
-                                    valHtml: esc(describeRailLabel(railUpper, isColdRecip, Boolean(forumRef))),
+                                    valHtml: esc(describeRailLabel(railUpper, isColdRecip, forumRef)),
                                     actionsHtml: isTimechainReceipt
                                         ? P.timechainAddrLinkHtml(explorerTargetAddr, "⛓️ Explorer ↗", "zap-mini-btn")
                                         : ""
