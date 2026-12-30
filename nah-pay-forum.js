@@ -1,4 +1,4 @@
-// nah-pay-forum.js (v6.8.7) — Layer 3B: Free-Speech Signal Forum, 4-Mode Feed, Search/Pagination, Permalink Threads, Nested Comments & Direct Zaps
+// nah-pay-forum.js (v6.8.8) — Layer 3B: Free-Speech Signal Forum, Atomic 1-Step Stamps, /p/<id> Share Cards, Cross-Station Host Bar, 5-Mode Feed & Nested Threads
 
 (function () {
     "use strict";
@@ -14,18 +14,35 @@
     K.assertBuildVersion({ BUILD_ID }, "nah-pay-forum.js");
 
     const FORUM_PAGE_LIMIT = 20;
+    const COMMENT_PAGE_LIMIT = 200;
+    const SIGNAL_THREAD_MAX_COMMENTS = 500;
     const FORUM_REFRESH_TTL_MS = 15000;
     const FORUM_MAX_COMMENT_DEPTH = 6;
-    const VALID_SORTS = new Set(["hot", "new", "top", "genesis"]);
+    const DEFAULT_SIGNAL_POST_MIN_ZAP_NAH = 100000n;
+    const DEFAULT_SIGNAL_COMMENT_MIN_ZAP_NAH = 1000n;
+    const SIGNAL_COMMENT_COOLDOWN_SEC = 15;
+
+    const POST_DRAFT_STORAGE_KEY = "nah_pay_forum_post_draft_v1";
+    const CMT_DRAFT_KEY_PREFIX = "nah_pay_forum_cmt_draft_v1:";
+
+    const VALID_SORTS = new Set(["hot", "new", "top", "genesis", "mine"]);
     const FORUM_ITEM_ID_RE = /^[a-z0-9][a-z0-9_-]{1,63}$/i;
-    const RICH_TOKEN_RE = /https?:\/\/[^\s<>"'`]+|#post:[a-z0-9_-]+(?::[a-z0-9_-]+)?|#?nah:(?:\/\/)?bc1p[a-z0-9]{11,87}(?:\?[^\s<>"'`]*)?/gi;
+    const SHARE_CARD_PATH_RE = /^(.*?)\/(?:station\/v1\/)?p\/([a-z0-9][a-z0-9_-]{1,63})\/?$/i;
+    const URL_LIKE_LABEL_RE = /^(?:https?:\/\/)?([a-z0-9-]+(?:\.[a-z0-9-]+)+)(?:[:/?#]|$)/i;
+    const RICH_TOKEN_RE = /\[([^\[\]\r\n]{1,160})\]\((https?:\/\/[^\s<>()"'`]+|#post:[a-z0-9_-]+(?::[a-z0-9_-]+)?(?:@[^\s<>()"'`]+)?|#?nah:(?:\/\/)?bc1p[a-z0-9]{11,87}(?:\?[^\s<>()"'`]*)?)\)|https?:\/\/[^\s<>"'`]+|#post:[a-z0-9_-]+(?::[a-z0-9_-]+)?(?:@[^\s<>"'`]+)?|#?nah:(?:\/\/)?bc1p[a-z0-9]{11,87}(?:\?[^\s<>"'`]*)?/gi;
 
     const byId = P.byId;
     const esc = P.esc;
 
     let appBridge = null;
 
-    // --- 1. FORUM FEED & THREAD RUNTIME STATE ---
+    // --- 1. FORUM HOST, FEED, THREAD, INLINE ZAP & DRAFT RUNTIME STATE ---
+    let forumStationOverride = "";
+    let forumHostEditorOpen = false;
+    let boardStationUrl = "";
+    let boardSupportsShareCards = false;
+    let latestBoardFaucetMeta = null;
+
     let activeSort = "hot";
     let activeSearchQuery = "";
     let pinnedGenesisExpanded = false;
@@ -37,7 +54,6 @@
     let feedHasMore = false;
     let feedNextOffset = 0;
 
-    let boardStationUrl = "";
     let minZapNah = 100;
     let minPostZapNah = 100000;
     let minCommentZapNah = 1000;
@@ -48,15 +64,24 @@
     let loadMoreInFlight = false;
 
     const expandedFeedBodies = new Set();
+    const LAST_OWN_COMMENT_AT_MS = new Map();
 
     let activeThreadPostId = "";
     let activeThreadHighlightCommentId = "";
     let activeThreadPost = null;
     let activeThreadComments = [];
+    let threadTotalComments = 0;
+    let threadHasMoreComments = false;
+    let threadNextCommentOffset = 0;
+    let loadMoreCommentsInFlight = false;
     let activeReplyTarget = null;
     let threadFetchSeq = 0;
     let savedFeedScrollY = null;
     let sessionAuthorTag = "";
+
+    let openCustomZapKey = ""; // "post:<pid>" | "cmt:<cid>"
+
+    const getEffectiveForumStationUrl = () => forumStationOverride || P.getActivePocketStationUrl();
 
     const isPersonalUnlocked = () => Boolean(
         appBridge && typeof appBridge.isPersonalPocketUnlocked === "function"
@@ -86,41 +111,192 @@
         P.setNoticeBox("signal-board-notice", htmlMsg, isError, scrollIntoView ? "always" : "none");
     const hideForumNotice = () => P.setNoticeBox("signal-board-notice", "");
 
-    // --- 2. PERMALINK PARSER, URL BUILDER & XSS-SAFE RICH LINKIFIER ---
-    function parseForumHashRoute(rawHash) {
+    // --- 2. SESSIONSTORAGE DRAFT PERSISTENCE ---
+    function readSessionJson(key) {
+        try {
+            const raw = sessionStorage.getItem(key);
+            return raw ? JSON.parse(raw) : null;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function writeSessionJson(key, obj) {
+        try {
+            if (!obj) sessionStorage.removeItem(key);
+            else sessionStorage.setItem(key, JSON.stringify(obj));
+        } catch (e) {}
+    }
+
+    function saveTopicDraftFromDom() {
+        const title = String((byId("signal-post-title") || {}).value || "");
+        const extUrl = String((byId("signal-post-url") || {}).value || "");
+        const tag = String((byId("signal-post-tag") || {}).value || "");
+        const body = String((byId("signal-post-body") || {}).value || "");
+        if (!title.trim() && !extUrl.trim() && !body.trim()) {
+            writeSessionJson(POST_DRAFT_STORAGE_KEY, null);
+            return;
+        }
+        writeSessionJson(POST_DRAFT_STORAGE_KEY, { title, extUrl, tag, body });
+    }
+
+    function restoreTopicDraftToDom() {
+        const draft = readSessionJson(POST_DRAFT_STORAGE_KEY);
+        if (!draft || typeof draft !== "object") return;
+        const titleEl = byId("signal-post-title");
+        const urlEl = byId("signal-post-url");
+        const tagEl = byId("signal-post-tag");
+        const bodyEl = byId("signal-post-body");
+        if (titleEl && !titleEl.value && draft.title) titleEl.value = String(draft.title).slice(0, 120);
+        if (urlEl && !urlEl.value && draft.extUrl) urlEl.value = String(draft.extUrl).slice(0, 240);
+        if (tagEl && !tagEl.value && draft.tag) {
+            tagEl.value = String(draft.tag).slice(0, 28);
+            if (!sessionAuthorTag) sessionAuthorTag = K.truncateUtf8Str(tagEl.value, 28);
+        }
+        if (bodyEl && !bodyEl.value && draft.body) bodyEl.value = String(draft.body).slice(0, maxPostBodyChars);
+    }
+
+    function saveCommentDraftFromDom() {
+        if (!activeThreadPostId) return;
+        const key = CMT_DRAFT_KEY_PREFIX + activeThreadPostId;
+        const tag = String((byId("signal-comment-tag") || {}).value || "");
+        const body = String((byId("signal-comment-body") || {}).value || "");
+        if (!body.trim()) {
+            writeSessionJson(key, null);
+            return;
+        }
+        writeSessionJson(key, { tag, body });
+    }
+
+    function restoreCommentDraftToDom(postId) {
+        const pid = K.normLower(postId);
+        const bodyEl = byId("signal-comment-body");
+        const tagEl = byId("signal-comment-tag");
+        if (!bodyEl) return;
+        const draft = pid ? readSessionJson(CMT_DRAFT_KEY_PREFIX + pid) : null;
+        if (draft && typeof draft === "object") {
+            bodyEl.value = String(draft.body || "").slice(0, maxCommentBodyChars);
+            if (tagEl && !tagEl.value.trim() && draft.tag) {
+                tagEl.value = String(draft.tag).slice(0, 28);
+            }
+        } else {
+            bodyEl.value = "";
+        }
+        if (tagEl && !tagEl.value.trim() && sessionAuthorTag) {
+            tagEl.value = sessionAuthorTag;
+        }
+        updateCharCounterUi("signal-comment-body", "signal-comment-char-count", maxCommentBodyChars);
+    }
+
+    // --- 3. PERMALINK & /p/<id> PARSERS, OPENGRAPH SHARE URLS & ANTI-PHISHING MARKDOWN LINKIFIER ---
+    function resolveSafeForumStationOverride(rawStationPart, currentStationUrl = "") {
+        const raw = String(rawStationPart ?? "").trim();
+        if (!raw) return { stationUrl: "", blocked: false };
+        let decoded = raw;
+        if (/%[0-9a-f]{2}/i.test(raw)) {
+            try { decoded = decodeURIComponent(raw); } catch (e) {}
+        }
+        const norm = K.tryNormalizeStationUrl(decoded, true);
+        const refUrl = currentStationUrl || P.getActivePocketStationUrl();
+        if (!norm || !K.canSwitchToStationUrl(norm, refUrl)) {
+            return { stationUrl: "", blocked: true };
+        }
+        return { stationUrl: norm, blocked: false };
+    }
+
+    function parseForumHashRoute(rawHash, currentStationUrl = "") {
         let s = String(rawHash ?? "").trim().replace(/^#+/, "").trim();
         if (!s) return null;
-        if (/^post%3a/i.test(s)) {
+        if (/^post%3a/i.test(s) && !s.includes("@")) {
             try { s = decodeURIComponent(s); } catch (e) {}
+        } else if (/^post%3a/i.test(s)) {
+            const atPos = s.indexOf("@");
+            let left = s.slice(0, atPos);
+            try { left = decodeURIComponent(left); } catch (e) {}
+            s = left + s.slice(atPos);
         }
         if (!/^post:/i.test(s)) return null;
-        const parts = s.split(":");
+
+        const atIdx = s.indexOf("@");
+        const corePart = atIdx >= 0 ? s.slice(0, atIdx) : s;
+        const stationPart = atIdx >= 0 ? s.slice(atIdx + 1) : "";
+
+        const parts = corePart.split(":");
         if (parts.length < 2 || parts.length > 3) return null;
         const pid = parts[1].trim().toLowerCase();
         const cid = parts.length === 3 ? parts[2].trim().toLowerCase() : "";
         if (!FORUM_ITEM_ID_RE.test(pid)) return null;
         if (cid && !FORUM_ITEM_ID_RE.test(cid)) return null;
-        return { postId: pid, commentId: cid };
+
+        const stCheck = resolveSafeForumStationOverride(stationPart, currentStationUrl);
+        return {
+            postId: pid,
+            commentId: cid,
+            stationUrl: stCheck.stationUrl,
+            stationBlocked: stCheck.blocked
+        };
     }
 
-    function buildForumHash(postId, commentId = "") {
+    function parseForumPathRoute(pathname, search = "", stationOrigin = "") {
+        const cleanPath = String(pathname ?? "").trim();
+        const m = SHARE_CARD_PATH_RE.exec(cleanPath);
+        if (!m) return null;
+        const pid = String(m[2] || "").trim().toLowerCase();
+        if (!FORUM_ITEM_ID_RE.test(pid)) return null;
+
+        let cid = "";
+        if (search) {
+            try {
+                const sp = new URLSearchParams(search);
+                const rawC = String(sp.get("c") || sp.get("comment_id") || "").trim().toLowerCase();
+                if (rawC && FORUM_ITEM_ID_RE.test(rawC)) cid = rawC;
+            } catch (e) {}
+        }
+
+        let stationUrl = "";
+        let stationBlocked = false;
+        if (stationOrigin) {
+            const stCheck = resolveSafeForumStationOverride(`${stationOrigin}${m[1] || ""}`, P.getActivePocketStationUrl());
+            stationUrl = stCheck.stationUrl;
+            stationBlocked = stCheck.blocked;
+        }
+        return { postId: pid, commentId: cid, stationUrl, stationBlocked };
+    }
+
+    function buildForumHash(postId, commentId = "", stationUrl = "") {
         const pid = K.normLower(postId);
         const cid = K.normLower(commentId);
-        if (!FORUM_ITEM_ID_RE.test(pid)) return "#zaps";
-        return `#post:${pid}${cid && FORUM_ITEM_ID_RE.test(cid) ? ":" + cid : ""}`;
+        if (!FORUM_ITEM_ID_RE.test(pid)) return "#forum";
+        const effSt = K.tryNormalizeStationUrl(stationUrl || getEffectiveForumStationUrl(), true);
+        const stSuffix = (effSt && effSt !== P.DEFAULT_STATION_URL) ? `@${encodeURIComponent(effSt)}` : "";
+        return `#post:${pid}${cid && FORUM_ITEM_ID_RE.test(cid) ? ":" + cid : ""}${stSuffix}`;
     }
 
-    function buildForumPermalinkUrl(postId, commentId = "") {
-        const hash = buildForumHash(postId, commentId);
-        let base = "https://pay.nahkahmotors.com/";
-        try {
-            const loc = window.location;
-            if (loc && (loc.protocol === "https:" || loc.protocol === "http:")) {
-                const cleanPath = String(loc.pathname || "/").replace(/\/index\.html?$/i, "/");
-                base = `${loc.origin}${cleanPath.startsWith("/") ? cleanPath : "/" + cleanPath}`;
-            }
-        } catch (e) {}
-        return `${base}${hash}`;
+    function getDesiredForumHash() {
+        if (activeThreadPostId) {
+            return buildForumHash(activeThreadPostId, activeThreadHighlightCommentId, getEffectiveForumStationUrl());
+        }
+        return "#forum";
+    }
+
+    function buildForumShareUrl(postId, commentId = "", stationUrl = "") {
+        const pid = K.normLower(postId);
+        const cid = K.normLower(commentId);
+        const effSt = K.tryNormalizeStationUrl(stationUrl || getEffectiveForumStationUrl(), true);
+        if (!FORUM_ITEM_ID_RE.test(pid)) {
+            return `${K.resolvePublicWebAppBaseUrl(effSt)}#forum`;
+        }
+        const canUseOgShareCard = Boolean(
+            boardSupportsShareCards &&
+            effSt &&
+            effSt.startsWith("https://") &&
+            !K.isLoopbackStationUrl(effSt)
+        );
+        if (canUseOgShareCard) {
+            const q = (cid && FORUM_ITEM_ID_RE.test(cid)) ? `?c=${encodeURIComponent(cid)}` : "";
+            return `${effSt}/p/${encodeURIComponent(pid)}${q}`;
+        }
+        return `${K.resolvePublicWebAppBaseUrl(effSt)}${buildForumHash(pid, cid, effSt)}`;
     }
 
     function syncBrowserForumHash(hashStr) {
@@ -157,52 +333,83 @@
         return { core, tail };
     }
 
-    function renderRichTokenHtml(token) {
+    function renderThreadAnchorHtml(route, visibleLabel) {
+        const href = buildForumHash(route.postId, route.commentId, route.stationUrl || getEffectiveForumStationUrl());
+        const cmtAttr = route.commentId ? ` data-signal-focus-comment="${esc(route.commentId)}"` : "";
+        const stAttr = route.stationUrl ? ` data-signal-station="${esc(route.stationUrl)}"` : "";
+        return `<a href="${esc(href)}" class="signal-rich-link" data-signal-open-thread="${esc(route.postId)}"${cmtAttr}${stAttr}>${esc(visibleLabel)}</a>`;
+    }
+
+    function renderExternalUrlAnchorHtml(u, customLabel = "") {
+        const cleanLabel = String(customLabel || "").trim();
+        if (!cleanLabel) {
+            return `<a href="${esc(u.href)}" target="_blank" rel="noopener noreferrer" class="signal-rich-link">${esc(u.href)}</a>`;
+        }
+        const hostMatch = URL_LIKE_LABEL_RE.exec(cleanLabel);
+        const spoofedHost = Boolean(
+            hostMatch &&
+            hostMatch[1] &&
+            hostMatch[1].toLowerCase() !== u.hostname.toLowerCase()
+        );
+        const domainSuffix = spoofedHost ? ` (${u.hostname} ↗)` : "";
+        return `<a href="${esc(u.href)}" target="_blank" rel="noopener noreferrer" class="signal-rich-link">${esc(cleanLabel + domainSuffix)}</a>`;
+    }
+
+    function renderRichTokenHtml(token, customLabel = "") {
+        const effSt = getEffectiveForumStationUrl();
+        const cleanLabel = String(customLabel || "").trim();
+
         if (/^#post:/i.test(token)) {
-            const route = parseForumHashRoute(token);
-            if (route) {
-                const cmtAttr = route.commentId ? ` data-signal-focus-comment="${esc(route.commentId)}"` : "";
-                return `<a href="${esc(buildForumHash(route.postId, route.commentId))}" class="signal-rich-link" data-signal-open-thread="${esc(route.postId)}"${cmtAttr}>${esc(token)}</a>`;
+            const route = parseForumHashRoute(token, effSt);
+            if (route && !route.stationBlocked) {
+                return renderThreadAnchorHtml(route, cleanLabel || token);
             }
+            return esc(cleanLabel || token);
         }
 
         if (/^#?nah:/i.test(token)) {
             try {
-                const dec = K.decodeNahPaymentUri(token, P.getActivePocketStationUrl(), true);
+                const dec = K.decodeNahPaymentUri(token, effSt, true);
                 if (!K.getForbiddenRecipientReason(dec.recipient_address, P.getPocketStationInfo())) {
-                    return `<a href="#${esc(dec.nah_uri)}" class="signal-rich-link" data-zap-addr="${esc(dec.nah_uri)}">⚡ ${esc(token)}</a>`;
+                    const lbl = cleanLabel || `⚡ ${token}`;
+                    return `<a href="#${esc(dec.nah_uri)}" class="signal-rich-link" data-zap-addr="${esc(dec.nah_uri)}">${esc(lbl)}</a>`;
                 }
             } catch (e) {}
-            return esc(token);
+            return esc(cleanLabel || token);
         }
 
         if (/^https?:\/\//i.test(token)) {
             let u;
-            try { u = new URL(token); } catch (e) { return esc(token); }
-            if (u.username || u.password) return esc(token);
+            try { u = new URL(token); } catch (e) { return esc(cleanLabel || token); }
+            if (u.username || u.password) return esc(cleanLabel || token);
             const scheme = u.protocol.toLowerCase();
-            const allowHttpLoop = scheme === "http:" && K.isLoopbackStationUrl(P.getActivePocketStationUrl());
-            if (scheme !== "https:" && !allowHttpLoop) return esc(token);
+            const allowHttpLoop = scheme === "http:" && K.isLoopbackStationUrl(effSt);
+            if (scheme !== "https:" && !allowHttpLoop) return esc(cleanLabel || token);
+
+            const shareRoute = parseForumPathRoute(u.pathname, u.search, `${u.protocol}//${u.host}`);
+            if (shareRoute && !shareRoute.stationBlocked) {
+                return renderThreadAnchorHtml(shareRoute, cleanLabel || token);
+            }
 
             if (u.hash && u.hash.length > 1) {
-                const threadRoute = parseForumHashRoute(u.hash);
-                if (threadRoute) {
-                    const cmtAttr = threadRoute.commentId ? ` data-signal-focus-comment="${esc(threadRoute.commentId)}"` : "";
-                    return `<a href="${esc(buildForumHash(threadRoute.postId, threadRoute.commentId))}" class="signal-rich-link" data-signal-open-thread="${esc(threadRoute.postId)}"${cmtAttr}>${esc(token)}</a>`;
+                const threadRoute = parseForumHashRoute(u.hash, effSt);
+                if (threadRoute && !threadRoute.stationBlocked) {
+                    return renderThreadAnchorHtml(threadRoute, cleanLabel || token);
                 }
                 if (/^#(?:nah|bitcoin)(?::|%3a)/i.test(u.hash)) {
                     try {
-                        const dec = K.decodeNahPaymentUri(token, P.getActivePocketStationUrl(), true);
+                        const dec = K.decodeNahPaymentUri(token, effSt, true);
                         if (!K.getForbiddenRecipientReason(dec.recipient_address, P.getPocketStationInfo())) {
-                            return `<a href="#${esc(dec.nah_uri)}" class="signal-rich-link" data-zap-addr="${esc(dec.nah_uri)}">⚡ ${esc(token)}</a>`;
+                            const lbl = cleanLabel || `⚡ ${token}`;
+                            return `<a href="#${esc(dec.nah_uri)}" class="signal-rich-link" data-zap-addr="${esc(dec.nah_uri)}">${esc(lbl)}</a>`;
                         }
                     } catch (e) {}
                 }
             }
-            return `<a href="${esc(u.href)}" target="_blank" rel="noopener noreferrer" class="signal-rich-link">${esc(token)}</a>`;
+            return renderExternalUrlAnchorHtml(u, cleanLabel);
         }
 
-        return esc(token);
+        return esc(cleanLabel || token);
     }
 
     function formatForumRichTextHtml(rawText) {
@@ -214,8 +421,12 @@
         let m;
         while ((m = RICH_TOKEN_RE.exec(src)) !== null) {
             if (m.index > lastIdx) out += esc(src.slice(lastIdx, m.index));
-            const { core, tail } = splitTokenTrailingPunct(m[0]);
-            out += core ? (renderRichTokenHtml(core) + esc(tail)) : esc(m[0]);
+            if (m[1] !== undefined && m[2] !== undefined) {
+                out += renderRichTokenHtml(m[2], m[1]);
+            } else {
+                const { core, tail } = splitTokenTrailingPunct(m[0]);
+                out += core ? (renderRichTokenHtml(core, "") + esc(tail)) : esc(m[0]);
+            }
             lastIdx = m.index + m[0].length;
         }
         if (lastIdx < src.length) out += esc(src.slice(lastIdx));
@@ -230,12 +441,469 @@
             if (u.username || u.password) return "";
             const scheme = u.protocol.toLowerCase();
             if (scheme === "https:") return u.href;
-            if (scheme === "http:" && K.isLoopbackStationUrl(P.getActivePocketStationUrl())) return u.href;
+            if (scheme === "http:" && K.isLoopbackStationUrl(getEffectiveForumStationUrl())) return u.href;
         } catch (e) {}
         return "";
     }
 
-    // --- 3. CHARACTER COUNTERS, STAMP LABELS & FAUCET BUTTON SYNC ---
+    // --- 4. ATOMIC 1-STEP FORUM SPEND, ZAP & PUBLISH ENGINE (+ v8.0.1 FALLBACK) ---
+    function cleanForumItemId(rawId, label = "Forum ID", allowEmpty = false) {
+        const clean = String(rawId ?? "").trim().toLowerCase();
+        if (!clean) {
+            if (allowEmpty) return "";
+            throw new Error(`${label} is required.`);
+        }
+        if (!FORUM_ITEM_ID_RE.test(clean)) {
+            throw new Error(`Invalid ${label}.`);
+        }
+        return clean;
+    }
+
+    function cleanForumBodyText(rawVal, maxChars, label = "Post") {
+        const norm = String(rawVal ?? "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+        const cleaned = Array.from(norm)
+            .map((ch) => {
+                if (ch === "\n" || ch === "\t") return ch;
+                const cp = ch.codePointAt(0) || 0;
+                return ((cp >= 32 && cp < 127) || cp >= 160) ? ch : " ";
+            })
+            .join("")
+            .trim();
+        const cpLen = Array.from(cleaned).length;
+        if (cpLen > maxChars) {
+            throw new Error(`${label} cannot exceed ${maxChars.toLocaleString("en-US")} characters (${cpLen.toLocaleString("en-US")} entered).`);
+        }
+        return cleaned;
+    }
+
+    function validateBoardPostExtUrl(rawUrl, allowLoopback = false) {
+        const clean = String(rawUrl ?? "").trim();
+        if (!clean) return "";
+        if (clean.length > 240) {
+            throw new Error("Link cannot exceed 240 characters.");
+        }
+        for (let i = 0; i < clean.length; i++) {
+            const code = clean.charCodeAt(i);
+            if (code <= 32 || code >= 127) {
+                throw new Error("Link contains invalid characters.");
+            }
+        }
+        const hashIdx = clean.indexOf("#");
+        const basePart = hashIdx >= 0 ? clean.slice(0, hashIdx) : clean;
+        let u;
+        try {
+            u = new URL(basePart);
+        } catch (e) {
+            throw new Error("Link must be a valid https:// web address.");
+        }
+        const allowLoop = Boolean(allowLoopback || K.isLoopbackStationUrl(getEffectiveForumStationUrl()));
+        const scheme = u.protocol.toLowerCase();
+        if (scheme !== "https:" && !(allowLoop && scheme === "http:")) {
+            throw new Error("Link must start with https://.");
+        }
+        if (u.username || u.password) {
+            throw new Error("Link cannot contain login credentials.");
+        }
+        if ((u.pathname || "").split("/").includes("..")) {
+            throw new Error("Link path cannot contain '..'.");
+        }
+        try {
+            K.normalizeStationUrl(`${u.protocol}//${u.host}`, allowLoop);
+        } catch (e) {
+            throw new Error("Link must use a valid public https:// domain.");
+        }
+        return clean;
+    }
+
+    async function ensureForumPocketReady(actionGerund, unlockHint) {
+        if (P.isPocketActionBusy()) throw new Error("Another payment or action is already in progress — wait a moment.");
+        P.touchActivity();
+        const acc = P.getUnlockedAccount();
+        if (!acc || !K.isSessionUnlocked()) {
+            throw new Error(unlockHint);
+        }
+
+        const effForumSt = getEffectiveForumStationUrl();
+        const pocketSt = P.getActivePocketStationUrl();
+        if (effForumSt !== pocketSt) {
+            const mismatchErr = new Error(
+                `Your Pocket is connected to ${P.formatShopChipLabel(pocketSt)}, while this forum is on ${P.formatShopChipLabel(effForumSt)}.`
+            );
+            mismatchErr.forumStationMismatch = effForumSt;
+            throw mismatchErr;
+        }
+
+        if (!(await P.ensurePocketStationReady("send")) || !P.getPocketStationInfo()) {
+            throw new Error(P.getPocketStationGate().reason || "Station is not ready right now.");
+        }
+        if (!P.getWalletStateSnap() && navigator.onLine !== false) {
+            await P.refreshPocketState(false);
+        }
+        if (!P.getWalletStateSnap()) {
+            throw new Error("Pocket balance is still loading — try again in a moment.");
+        }
+
+        const cd = P.getLivePocketCooldowns();
+        if (cd.hasPreparedLock || cd.prepExpiredNeedsSync || cd.hasBroadcastingWd || cd.sendCdSec > 0) {
+            throw new Error(
+                cd.sendCdSec > 0
+                    ? `Brief pause active — wait ${cd.sendCdSec}s before ${actionGerund}.`
+                    : "Finish or cancel your active withdrawal in 🔐 POCKET first."
+            );
+        }
+        return {
+            myAddr: acc.address,
+            myStUrl: pocketSt,
+            stInfo: P.getPocketStationInfo()
+        };
+    }
+
+    function computeForumSpendPlan(amtBig, stInfo, debitLabel, formatShortfallFn = null) {
+        const bounds = P.getPocketZapFloorBounds(stInfo);
+        if (!amtBig || amtBig < bounds.minTapBig) {
+            throw new Error(`Minimum amount on this Station is ${K.formatNahInt(bounds.minTapBig)}.`);
+        }
+        if (amtBig > bounds.maxPayBig) {
+            throw new Error(`Amount exceeds this Station's single-payment limit (${K.formatNahInt(bounds.maxPayBig)}).`);
+        }
+
+        const snap = P.getWalletStateSnap();
+        const pBounds = (snap && snap.pocket_bounds) || {};
+        const fullSweepSend = K.nahBig(pBounds.full_sweep_send_nah);
+        const fullSweepFee = K.nahBig(pBounds.full_sweep_fee_nah);
+        const feeBig = (fullSweepSend > 0n && amtBig === fullSweepSend)
+            ? fullSweepFee
+            : K.computeOperatorFeeNah(amtBig, bounds.sendFeePpm);
+        const curBal = P.getPocketBalanceBig();
+        const debitCheck = P.checkPocketDebitFeasibility(curBal, amtBig + feeBig, stInfo, debitLabel);
+        if (!debitCheck.ok) {
+            if (typeof formatShortfallFn === "function") {
+                throw new Error(formatShortfallFn(curBal, amtBig, feeBig, debitCheck));
+            }
+            if (!debitCheck.enough) {
+                throw new Error(
+                    curBal === 0n
+                        ? "Your Pocket balance is 0 nahs — tap 🎁 GET 150,000 FREE nahs (or 📥 TOP UP) first."
+                        : `Not enough nahs in your Pocket (${K.formatNahInt(curBal)} available; ${K.formatNahInt(amtBig + feeBig)} needed).`
+                );
+            }
+            throw new Error(
+                `This action would drop your Pocket below the ${K.formatNahInt(debitCheck.minFloorBig)} minimum balance required to keep a Pocket open (${K.formatNahInt(curBal)} available).`
+            );
+        }
+        return { bounds, feeBig, curBal, debitCheck };
+    }
+
+    async function postForumPocketSend({
+        myAddr,
+        cleanR,
+        amtBig,
+        feeBig,
+        myStUrl,
+        stInfo,
+        boardPostId = "",
+        boardCommentId = ""
+    }) {
+        const snap = P.getWalletStateSnap();
+        const nonce = Number((snap && snap.pocket_sync && snap.pocket_sync.next_auth_nonce) || 1);
+        return await P.postSignedPocketAction({
+            path: "/station/v1/pocket/send",
+            action: "pocket_send",
+            parts: [myAddr, cleanR, amtBig.toString(), feeBig.toString(), String(nonce)],
+            payload: {
+                sender_address: myAddr,
+                recipient_address: cleanR,
+                amount_nah: K.toJsonSafeInt(amtBig),
+                signed_fee_nah: K.toJsonSafeInt(feeBig),
+                auth_nonce: nonce,
+                ...(boardPostId ? { board_post_id: boardPostId } : {}),
+                ...(boardCommentId ? { board_comment_id: boardCommentId } : {})
+            },
+            stationUrl: myStUrl,
+            stationPubkeyHex: stInfo.station_pubkey_hex,
+            expectedAddress: myAddr
+        });
+    }
+
+    async function sendDirectBoardZap({ postId = "", commentId = "", recipientAddress, amountNah, btnEl = null }) {
+        const { myAddr, myStUrl, stInfo } = await ensureForumPocketReady(
+            "your next zap",
+            "Unlock your Pocket or tap 🎁 GET 150,000 FREE nahs first."
+        );
+
+        const cleanPid = cleanForumItemId(postId, "Forum post ID", true);
+        const cleanCid = cleanForumItemId(commentId, "Forum comment ID", true);
+        if (cleanPid && cleanCid) {
+            throw new Error("Specify either a topic or a comment to zap, not both.");
+        }
+
+        const cleanR = K.normLower(recipientAddress);
+        const addrErr = K.explainInvalidRecipientAddress(cleanR, stInfo);
+        if (addrErr) throw new Error(addrErr);
+        if (cleanR === myAddr) {
+            throw new Error(
+                cleanCid
+                    ? "That is your own comment — other readers can zap it to tip your Pocket."
+                    : "That is your own topic — other readers can zap it to tip your Pocket."
+            );
+        }
+
+        const amtBig = K.parseStrictNahAmount(amountNah);
+        const { feeBig } = computeForumSpendPlan(amtBig, stInfo, "zap + fee");
+
+        return await P.withPocketActionBusy(async () => {
+            return await P.withButtonBusy(btnEl, "⚡...", async () => {
+                const resp = await postForumPocketSend({
+                    myAddr,
+                    cleanR,
+                    amtBig,
+                    feeBig,
+                    myStUrl,
+                    stInfo,
+                    boardPostId: cleanPid,
+                    boardCommentId: cleanCid
+                });
+
+                const rcpt = resp && resp.receipt;
+                const sigOk = await K.verifyPaymentReceipt(rcpt, stInfo.station_pubkey_hex);
+                const isColdTarget = cleanR === P.getStationColdAddress(stInfo);
+                if (sigOk && !isColdTarget) P.rememberZapPeer(cleanR, "", myStUrl, false);
+                P.notifyPaymentSettled({
+                    rail: "POCKET_TO_POCKET",
+                    stationUrl: myStUrl,
+                    senderAddress: myAddr,
+                    recipientAddress: cleanR,
+                    amountNah: amtBig.toString(),
+                    transferId: K.normLower(rcpt && rcpt.transfer_id)
+                });
+                await P.refreshPocketState(false);
+                return {
+                    ok: true,
+                    sigOk,
+                    receipt: rcpt,
+                    boardPost: (resp && resp.board_post) || null,
+                    boardComment: (resp && resp.board_comment) || null,
+                    senderBalanceNah: resp && resp.sender_balance_nah
+                };
+            });
+        });
+    }
+
+    async function publishSignalBoardPost({
+        title,
+        summary = "",
+        bodyMd = "",
+        extUrl = "",
+        authorTag = "@anon",
+        btnEl = null
+    }) {
+        const { myAddr, myStUrl, stInfo } = await ensureForumPocketReady(
+            "publishing",
+            "Unlock your Pocket first (earn 100,000+ nahs in community zaps or complete 1 Bitcoin timechain Top-Up to publish topics)."
+        );
+        const coldAddr = P.getValidStationColdAddress(stInfo);
+        if (!coldAddr) throw new Error("This Station has not set up a receiving address for forum topics.");
+
+        const cleanTitle = K.truncateUtf8Str(title || "", 124);
+        if (cleanTitle.length < 6 || cleanTitle.length > 120) {
+            throw new Error("Topic title must be between 6 and 120 characters.");
+        }
+        const cleanUrl = validateBoardPostExtUrl(extUrl);
+        const cleanBody = cleanForumBodyText(bodyMd, maxPostBodyChars, "Post");
+        const cleanSummary = K.truncateUtf8Str(summary || "", 320);
+        const flatBody = cleanBody.replace(/\s+/g, " ").trim();
+        const fallbackSummary = cleanSummary || K.truncateUtf8Str((flatBody.slice(0, 238) || cleanUrl || cleanTitle), 244);
+        if (fallbackSummary.length < 6 || (!cleanBody && !cleanUrl && fallbackSummary === cleanTitle)) {
+            throw new Error("Write at least a few words or add an https:// link before publishing.");
+        }
+        const cleanTag = K.truncateUtf8Str(authorTag || "@anon", 28) || "@anon";
+
+        const reqMinBig = K.parseStrictNahAmount(minPostZapNah) || DEFAULT_SIGNAL_POST_MIN_ZAP_NAH;
+        const bounds = P.getPocketZapFloorBounds(stInfo);
+        const amtBig = reqMinBig > bounds.minTapBig ? reqMinBig : bounds.minTapBig;
+        const { feeBig } = computeForumSpendPlan(amtBig, stInfo, "topic stamp + fee", (curBal, aBig, fBig, dc) => {
+            const keepOpenNeed = aBig + fBig + dc.minFloorBig;
+            return !dc.enough
+                ? `Publishing a topic costs ${K.formatNahInt(aBig + fBig)} (you have ${K.formatNahInt(curBal)} — earn zaps on your comments or top up your Pocket first).`
+                : `Publishing costs ${K.formatNahInt(aBig + fBig)} and an open Pocket must keep at least ${K.formatNahInt(dc.minFloorBig)} remaining (or empty cleanly to 0) — hold at least ${K.formatNahInt(keepOpenNeed)} (you have ${K.formatNahInt(curBal)}).`;
+        });
+
+        return await P.withPocketActionBusy(async () => {
+            return await P.withButtonBusy(btnEl, "⚡ PUBLISHING...", async () => {
+                const snap = P.getWalletStateSnap();
+                const nonce = Number((snap && snap.pocket_sync && snap.pocket_sync.next_auth_nonce) || 1);
+                let pubResp = null;
+                let rcpt = null;
+
+                try {
+                    pubResp = await P.postSignedPocketAction({
+                        path: "/station/v1/board/post",
+                        action: "board_post_pay",
+                        parts: [myAddr, amtBig.toString(), feeBig.toString(), String(nonce)],
+                        payload: {
+                            author_address: myAddr,
+                            amount_nah: K.toJsonSafeInt(amtBig),
+                            signed_fee_nah: K.toJsonSafeInt(feeBig),
+                            auth_nonce: nonce,
+                            title: cleanTitle,
+                            summary: cleanSummary,
+                            body_md: cleanBody,
+                            ext_url: cleanUrl,
+                            author_tag: cleanTag
+                        },
+                        stationUrl: myStUrl,
+                        stationPubkeyHex: stInfo.station_pubkey_hex,
+                        expectedAddress: myAddr
+                    });
+                    rcpt = pubResp && pubResp.receipt;
+                } catch (err) {
+                    // Legacy v8.0.1 Station fallback (only when Station asks for a pre-sent transfer_id)
+                    if (err && err.isClientReject && /Post zap receipt ID/i.test(String(err.message || ""))) {
+                        const sendResp = await postForumPocketSend({
+                            myAddr, cleanR: coldAddr, amtBig, feeBig, myStUrl, stInfo
+                        });
+                        rcpt = sendResp && sendResp.receipt;
+                        const tid = K.normLower(rcpt && rcpt.transfer_id);
+                        if (!K.isHexStr(tid, 32)) throw new Error("Station did not return a valid receipt ID for your topic.");
+                        pubResp = await P.postSignedPocketAction({
+                            path: "/station/v1/board/post",
+                            action: "board_post",
+                            parts: [myAddr, tid],
+                            payload: {
+                                author_address: myAddr,
+                                transfer_id: tid,
+                                title: cleanTitle,
+                                summary: cleanSummary,
+                                body_md: cleanBody,
+                                ext_url: cleanUrl,
+                                author_tag: cleanTag
+                            },
+                            stationUrl: myStUrl,
+                            stationPubkeyHex: stInfo.station_pubkey_hex,
+                            expectedAddress: myAddr
+                        });
+                    } else {
+                        await P.refreshPocketState(false);
+                        throw err;
+                    }
+                }
+
+                await P.refreshPocketState(false);
+                return { ok: true, post: pubResp && pubResp.post, receipt: rcpt };
+            });
+        });
+    }
+
+    async function publishSignalBoardComment({
+        postId,
+        parentId = "",
+        bodyMd = "",
+        authorTag = "@anon",
+        btnEl = null
+    }) {
+        const { myAddr, myStUrl, stInfo } = await ensureForumPocketReady(
+            "commenting",
+            "Unlock your Pocket or tap 🎁 GET 150,000 FREE nahs first to comment."
+        );
+        const coldAddr = P.getValidStationColdAddress(stInfo);
+        if (!coldAddr) throw new Error("This Station has not set up a receiving address for forum comments.");
+
+        const cleanPid = cleanForumItemId(postId, "Forum post ID");
+        const cleanParId = cleanForumItemId(parentId, "Parent comment ID", true);
+        const cleanBody = cleanForumBodyText(bodyMd, maxCommentBodyChars, "Comment");
+        if (Array.from(cleanBody).length < 2) {
+            throw new Error("Comment must be at least 2 characters.");
+        }
+        const cleanTag = K.truncateUtf8Str(authorTag || "@anon", 28) || "@anon";
+
+        const lastLocalMs = LAST_OWN_COMMENT_AT_MS.get(myAddr) || 0;
+        if (lastLocalMs > 0 && (Date.now() - lastLocalMs) < (SIGNAL_COMMENT_COOLDOWN_SEC * 1000)) {
+            const waitSec = Math.max(1, Math.ceil(((SIGNAL_COMMENT_COOLDOWN_SEC * 1000) - (Date.now() - lastLocalMs)) / 1000));
+            throw new Error(`Please wait ${waitSec}s before posting another comment.`);
+        }
+
+        const reqMinBig = K.parseStrictNahAmount(minCommentZapNah) || DEFAULT_SIGNAL_COMMENT_MIN_ZAP_NAH;
+        const bounds = P.getPocketZapFloorBounds(stInfo);
+        const amtBig = reqMinBig > bounds.minTapBig ? reqMinBig : bounds.minTapBig;
+        const { feeBig } = computeForumSpendPlan(amtBig, stInfo, "comment stamp + fee", (curBal, aBig, fBig, dc) => {
+            if (!dc.enough) {
+                return curBal === 0n
+                    ? "Your Pocket balance is 0 nahs — tap 🎁 GET 150,000 FREE nahs (or 📥 TOP UP) first to comment."
+                    : `Commenting costs ${K.formatNahInt(aBig + fBig)} (you have ${K.formatNahInt(curBal)} available).`;
+            }
+            return `Commenting costs ${K.formatNahInt(aBig + fBig)} and an open Pocket must keep at least ${K.formatNahInt(dc.minFloorBig)} remaining (you have ${K.formatNahInt(curBal)} — receive a zap or top up to keep commenting).`;
+        });
+
+        return await P.withPocketActionBusy(async () => {
+            return await P.withButtonBusy(btnEl, "💬 POSTING...", async () => {
+                const snap = P.getWalletStateSnap();
+                const nonce = Number((snap && snap.pocket_sync && snap.pocket_sync.next_auth_nonce) || 1);
+                let pubResp = null;
+                let rcpt = null;
+
+                try {
+                    pubResp = await P.postSignedPocketAction({
+                        path: "/station/v1/board/comment",
+                        action: "board_comment_pay",
+                        parts: [myAddr, cleanPid, cleanParId, amtBig.toString(), feeBig.toString(), String(nonce)],
+                        payload: {
+                            author_address: myAddr,
+                            post_id: cleanPid,
+                            parent_id: cleanParId,
+                            amount_nah: K.toJsonSafeInt(amtBig),
+                            signed_fee_nah: K.toJsonSafeInt(feeBig),
+                            auth_nonce: nonce,
+                            body_md: cleanBody,
+                            author_tag: cleanTag
+                        },
+                        stationUrl: myStUrl,
+                        stationPubkeyHex: stInfo.station_pubkey_hex,
+                        expectedAddress: myAddr
+                    });
+                    rcpt = pubResp && pubResp.receipt;
+                } catch (err) {
+                    if (err && err.isClientReject && /Comment zap receipt ID/i.test(String(err.message || ""))) {
+                        const sendResp = await postForumPocketSend({
+                            myAddr, cleanR: coldAddr, amtBig, feeBig, myStUrl, stInfo
+                        });
+                        rcpt = sendResp && sendResp.receipt;
+                        const tid = K.normLower(rcpt && rcpt.transfer_id);
+                        if (!K.isHexStr(tid, 32)) throw new Error("Station did not return a valid receipt ID for your comment.");
+                        pubResp = await P.postSignedPocketAction({
+                            path: "/station/v1/board/comment",
+                            action: "board_comment",
+                            parts: [myAddr, cleanPid, cleanParId, tid],
+                            payload: {
+                                author_address: myAddr,
+                                post_id: cleanPid,
+                                parent_id: cleanParId,
+                                transfer_id: tid,
+                                body_md: cleanBody,
+                                author_tag: cleanTag
+                            },
+                            stationUrl: myStUrl,
+                            stationPubkeyHex: stInfo.station_pubkey_hex,
+                            expectedAddress: myAddr
+                        });
+                    } else {
+                        await P.refreshPocketState(false);
+                        throw err;
+                    }
+                }
+
+                K.putBoundedLru(LAST_OWN_COMMENT_AT_MS, myAddr, Date.now(), 16);
+                await P.refreshPocketState(false);
+                return {
+                    ok: true,
+                    comment: (pubResp && pubResp.comment) || null,
+                    post: (pubResp && pubResp.post) || null,
+                    receipt: rcpt
+                };
+            });
+        });
+    }
+
+    // --- 5. FORUM HOST BAR, UNLOCK METER, COUNTERS & FAUCET BUTTON SYNC ---
     const countCodepoints = (str) => Array.from(String(str ?? "")).length;
 
     function updateCharCounterUi(textareaId, counterId, maxChars) {
@@ -245,6 +913,136 @@
         const used = countCodepoints(ta.value);
         cntEl.textContent = `${used.toLocaleString("en-US")} / ${maxChars.toLocaleString("en-US")}`;
         cntEl.className = "mono fs-xs " + (used > maxChars ? "txt-purple fw-700" : (used > Math.floor(maxChars * 0.92) ? "txt-gold" : "txt-muted"));
+    }
+
+    function resolveLiveForumUnlockMeta() {
+        const effSt = getEffectiveForumStationUrl();
+        const snap = P.getWalletStateSnap();
+        if (effSt === P.getActivePocketStationUrl() && snap && snap.faucet && typeof snap.faucet === "object") {
+            return snap.faucet;
+        }
+        return latestBoardFaucetMeta;
+    }
+
+    function renderTopicUnlockStatusUi() {
+        const el = byId("signal-topic-unlock-status");
+        if (!el) return;
+
+        const effSt = getEffectiveForumStationUrl();
+        const pocketSt = P.getActivePocketStationUrl();
+        if (!isPersonalUnlocked()) {
+            el.style.display = "block";
+            P.setHtmlIfChanged(
+                el,
+                `🔒 <strong>Topic Unlock:</strong> Unlock your Pocket first — publishing a top-level topic (${esc(K.formatNahInt(minPostZapNah))}) unlocks once you earn <strong>${esc(K.formatNahInt(minPostZapNah))}+</strong> in community zaps from L1-backed members or complete 1 confirmed <strong>📥 TOP UP</strong> on the Bitcoin timechain.`
+            );
+            return;
+        }
+        if (effSt !== pocketSt) {
+            el.style.display = "block";
+            P.setHtmlIfChanged(
+                el,
+                `🌐 Your Pocket is connected to <strong>${esc(P.formatShopChipLabel(pocketSt))}</strong> — <button type="button" class="zap-inline-btn" data-forum-connect-pocket="${esc(effSt)}">🔄 SWITCH POCKET TO ${esc(P.formatShopChipLabel(effSt))}</button> to publish on this forum.`
+            );
+            return;
+        }
+
+        const fMeta = resolveLiveForumUnlockMeta();
+        if (!fMeta || typeof fMeta !== "object" || fMeta.can_publish_board_post === undefined) {
+            el.style.display = "none";
+            return;
+        }
+
+        const reqBig = K.nahBig(fMeta.topic_unlock_zaps_required_nah || minPostZapNah);
+        const earnedBig = K.nahBig(fMeta.earned_l1_zaps_nah || 0);
+        el.style.display = "block";
+
+        if (fMeta.can_publish_board_post) {
+            const viaTxt = fMeta.has_l1_topup
+                ? "Confirmed Bitcoin Timechain Top-Up"
+                : `${K.formatNahInt(earnedBig)} in Earned Community Zaps`;
+            P.setHtmlIfChanged(
+                el,
+                `<span class="txt-blue fw-700">✓ Topic Publishing Unlocked</span> (${esc(viaTxt)}). Stamp: <strong>${esc(K.formatNahInt(minPostZapNah))}</strong>.`
+            );
+            return;
+        }
+
+        const remBig = reqBig > earnedBig ? (reqBig - earnedBig) : 1n;
+        P.setHtmlIfChanged(
+            el,
+            `⚡ <strong>Topic Unlock Progress:</strong> <strong>${esc(K.formatNahInt(earnedBig))} / ${esc(K.formatNahInt(reqBig))}</strong> earned from L1-backed members (<strong>${esc(K.formatNahInt(remBig))}</strong> more needed) — or complete 1 confirmed <button type="button" data-open-tab="tab-pocket" class="zap-mini-btn">📥 TOP UP</button>. Commenting in any thread (${esc(K.formatNahInt(minCommentZapNah))}) works right away!`
+        );
+    }
+
+    function renderForumStationBar() {
+        const bar = byId("signal-station-bar");
+        if (!bar) return;
+
+        const effSt = getEffectiveForumStationUrl();
+        const pocketSt = P.getActivePocketStationUrl();
+        const isOverride = Boolean(forumStationOverride && effSt !== pocketSt);
+        const hostLbl = P.formatShopChipLabel(effSt);
+
+        const mismatchActionsHtml = isOverride
+            ? `
+                <button type="button" class="zap-inline-btn" data-forum-connect-pocket="${esc(effSt)}" title="Connect your Pocket to this Forum Station">🔄 CONNECT POCKET HERE</button>
+                <button type="button" class="zap-mini-btn" data-forum-reset-host="1" title="Return to your Pocket's Station">↩ ${esc(P.formatShopChipLabel(pocketSt))}</button>
+            `
+            : "";
+
+        const editorHtml = forumHostEditorOpen
+            ? `
+                <div class="input-row mt-2 mb-0">
+                    <input type="url" id="signal-host-url-input" class="sovereign-input input-compact flex-1" value="${esc(effSt)}" placeholder="https://station.nahkahmotors.com" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false">
+                    <button type="button" class="btn-primary btn-compact" data-forum-apply-host="1">LOAD FORUM</button>
+                    ${forumStationOverride ? `<button type="button" class="btn-cream btn-compact" data-forum-reset-host="1">RESET</button>` : ""}
+                </div>
+            `
+            : "";
+
+        bar.style.display = "block";
+        P.setHtmlIfChanged(bar, `
+            <div class="flex-between">
+                <span class="mono fs-xs fw-700 ${isOverride ? "txt-gold" : "txt-ink"}">
+                    🏛️ FORUM HOST: <span class="txt-blue">${esc(hostLbl)}</span>${isOverride ? " (VIEWING EXTERNAL STATION)" : ""}
+                </span>
+                <div class="btn-row">
+                    ${mismatchActionsHtml}
+                    <button type="button" class="zap-mini-btn" data-forum-toggle-host-input="1">${forumHostEditorOpen ? "✕ CLOSE" : "🌐 SWITCH HOST"}</button>
+                </div>
+            </div>
+            ${editorHtml}
+        `);
+
+        if (forumHostEditorOpen) {
+            const hostInp = byId("signal-host-url-input");
+            P.bindEnterKey(hostInp, () => applyForumHostInput());
+        }
+    }
+
+    function applyForumHostInput() {
+        const inp = byId("signal-host-url-input");
+        const rawVal = String((inp && inp.value) || "").trim();
+        let normUrl;
+        try {
+            normUrl = K.coerceStationInputUrl(rawVal || P.getActivePocketStationUrl(), true);
+        } catch (err) {
+            showForumNotice("⚠️ " + esc(err.message), true, true);
+            return;
+        }
+        if (!K.canSwitchToStationUrl(normUrl, P.getActivePocketStationUrl())) {
+            showForumNotice("⚠️ Localhost Station addresses cannot be loaded from a public web page.", true, true);
+            return;
+        }
+        forumStationOverride = normUrl === P.getActivePocketStationUrl() ? "" : normUrl;
+        forumHostEditorOpen = false;
+        openCustomZapKey = "";
+        hideForumNotice();
+        renderForumStationBar();
+        renderTopicUnlockStatusUi();
+        if (activeThreadPostId) closeForumThread(true);
+        refreshFeed(true, false);
     }
 
     function syncForumCostLabels() {
@@ -266,11 +1064,19 @@
 
         updateCharCounterUi("signal-post-body", "signal-post-char-count", maxPostBodyChars);
         updateCharCounterUi("signal-comment-body", "signal-comment-char-count", maxCommentBodyChars);
+        renderTopicUnlockStatusUi();
     }
 
     function syncFaucetButton() {
         const btn = byId("btn-board-try-faucet");
         if (!btn || btn.disabled) return;
+        const effSt = getEffectiveForumStationUrl();
+        const pocketSt = P.getActivePocketStationUrl();
+        if (effSt !== pocketSt) {
+            btn.className = "zap-inline-btn";
+            btn.textContent = `🔄 CONNECT POCKET TO ${P.formatShopChipLabel(effSt)}`;
+            return;
+        }
         if (isPersonalUnlocked()) {
             const bal = P.getPocketBalanceBig();
             if (bal > 0n) {
@@ -292,11 +1098,16 @@
     function applyForumHeaderMeta(data, stUrl) {
         if (!data || typeof data !== "object") return;
         boardStationUrl = stUrl;
+        boardSupportsShareCards = Boolean(typeof data.pay_app_url === "string" && data.pay_app_url.trim());
+        if (data.faucet && typeof data.faucet === "object") {
+            latestBoardFaucetMeta = data.faucet;
+        }
         minZapNah = Math.max(1, Math.floor(Number(data.min_zap_nah || minZapNah || 100)));
         minPostZapNah = Math.max(1, Math.floor(Number(data.min_post_zap_nah || minPostZapNah || 100000)));
         minCommentZapNah = Math.max(1, Math.floor(Number(data.min_comment_zap_nah || minCommentZapNah || 1000)));
         if (Number(data.max_post_body_chars) >= 1000) maxPostBodyChars = Math.floor(Number(data.max_post_body_chars));
         if (Number(data.max_comment_body_chars) >= 500) maxCommentBodyChars = Math.floor(Number(data.max_comment_body_chars));
+        renderForumStationBar();
         syncForumCostLabels();
     }
 
@@ -329,20 +1140,59 @@
             || null;
     }
 
-    // --- 4. CARD RENDERERS (POST CARDS, PINNED GENESIS & NESTED COMMENT TREE) ---
+    // --- 6. CARD RENDERERS (POST CARDS, INLINE CUSTOM ZAP PILL, PINNED GENESIS & PAGINATED COMMENT TREE) ---
+    function isZappableForumAuthor(authorAddr) {
+        const clean = K.normLower(authorAddr);
+        if (!K.isValidP2trAddress(clean)) return false;
+        const nums = K.getNumsColdAddress();
+        if (nums && clean === nums) return false;
+        const stInfo = getEffectiveForumStationUrl() === P.getActivePocketStationUrl() ? P.getPocketStationInfo() : null;
+        return !K.getForbiddenRecipientReason(clean, stInfo);
+    }
+
     function renderZapBarHtml({ itemKind, itemId, authorAddr, isMine, preset1, preset2 }) {
         if (isMine) {
             return `<span class="mono fs-xs fw-700 txt-blue">✓ Zaps go to your Pocket</span>`;
         }
+        if (!isZappableForumAuthor(authorAddr)) {
+            return `<span class="mono fs-xs txt-muted">📡 Genesis Reference</span>`;
+        }
+        const itemKey = `${itemKind === "comment" ? "cmt" : "post"}:${itemId}`;
+        if (openCustomZapKey === itemKey) {
+            const defAmt = Math.max(1000, preset1 * 10).toLocaleString("en-US");
+            return `
+                <div class="signal-zap-bar">
+                    <span class="signal-custom-zap-pill">
+                        <input type="text" inputmode="numeric" maxlength="18" class="sovereign-input input-compact mono signal-custom-zap-input" data-signal-custom-input="${esc(itemKey)}" value="${esc(defAmt)}" placeholder="nahs" aria-label="Custom zap amount in nahs">
+                        <button type="button" class="signal-zap-btn" data-signal-custom-send="${esc(itemId)}" data-signal-custom-kind="${esc(itemKind)}" data-signal-zap-recip="${esc(authorAddr)}">⚡ SEND</button>
+                        <button type="button" class="zap-mini-btn" data-signal-custom-cancel="1" title="Cancel custom zap">✕</button>
+                    </span>
+                </div>
+            `;
+        }
         const dataAttr = itemKind === "comment" ? "data-signal-zap-comment" : "data-signal-zap-post";
-        const customAttr = itemKind === "comment" ? "data-signal-zap-comment-custom" : "data-signal-zap-post-custom";
         return `
             <div class="signal-zap-bar">
                 <button type="button" class="signal-zap-btn" ${dataAttr}="${esc(itemId)}" data-signal-zap-recip="${esc(authorAddr)}" data-signal-zap-amt="${preset1}">⚡ +${esc(preset1.toLocaleString("en-US"))}</button>
                 <button type="button" class="signal-zap-btn" ${dataAttr}="${esc(itemId)}" data-signal-zap-recip="${esc(authorAddr)}" data-signal-zap-amt="${preset2}">⚡ +${esc(preset2.toLocaleString("en-US"))}</button>
-                <button type="button" class="zap-mini-btn" ${customAttr}="${esc(itemId)}" data-signal-zap-recip="${esc(authorAddr)}" title="Send a custom nahs tip">⚡ OTHER</button>
+                <button type="button" class="zap-mini-btn" data-signal-open-custom="${esc(itemKey)}" title="Enter a custom nahs tip">⚡ OTHER</button>
             </div>
         `;
+    }
+
+    function focusOpenCustomZapInput() {
+        if (!openCustomZapKey) return;
+        const cardRoot = byId("signal-board-card");
+        if (!cardRoot) return;
+        const inp = cardRoot.querySelector("input[data-signal-custom-input]");
+        if (inp) {
+            setTimeout(() => {
+                try {
+                    inp.focus({ preventScroll: true });
+                    inp.select();
+                } catch (e) {}
+            }, 30);
+        }
     }
 
     function renderSignalPostCardHtml(post, { isThreadHero = false } = {}) {
@@ -352,7 +1202,7 @@
         const authorAddr = K.normLower(post && post.author_address);
         const myAddr = (P.getUnlockedAccount() && P.getUnlockedAccount().address) || "";
         const isMine = Boolean(myAddr && authorAddr === myAddr);
-        const stUrl = boardStationUrl || P.getActivePocketStationUrl();
+        const stUrl = boardStationUrl || getEffectiveForumStationUrl();
         const stAttr = stUrl ? ` data-inspect-station="${esc(stUrl)}"` : "";
 
         const timeTxt = post && post.created_at ? ` • ${P.formatLocalTime(post.created_at)}` : "";
@@ -415,7 +1265,7 @@
                 }
             }
             leftActions.push(
-                `<button type="button" class="zap-mini-btn" data-signal-share-post="${esc(pid)}" title="Copy permanent link to this topic">🔗 SHARE</button>`
+                `<button type="button" class="zap-mini-btn" data-signal-share-post="${esc(pid)}" title="Copy share link with social preview card">🔗 SHARE</button>`
             );
         }
         if (safeExtUrl) {
@@ -423,7 +1273,7 @@
                 `<a href="${esc(safeExtUrl)}" target="_blank" rel="noopener noreferrer" class="zap-mini-btn">${isSeeded ? "🔗 SN ARCHIVE ↗" : "🔗 OPEN LINK ↗"}</a>`
             );
         }
-        if (K.isValidP2trAddress(authorAddr)) {
+        if (isZappableForumAuthor(authorAddr)) {
             leftActions.push(
                 `<button type="button" class="zap-mini-btn" data-inspect-query="${esc(authorAddr)}"${stAttr} title="Inspect author wallet on Station">🔎 AUTHOR</button>`
             );
@@ -499,8 +1349,11 @@
         const postSlot = byId("signal-thread-post-slot");
         const headingEl = byId("signal-comments-heading");
         const listEl = byId("signal-comments-list");
+        const moreCmtWrap = byId("signal-comments-more-wrap");
+        const moreCmtBtn = byId("btn-signal-more-comments");
         if (!postSlot || !listEl) return;
 
+        renderForumStationBar();
         syncFaucetButton();
         syncForumCostLabels();
 
@@ -508,13 +1361,14 @@
             P.setHtmlIfChanged(postSlot, `<div class="fs-sm txt-muted text-center">Loading full topic &amp; comments...</div>`);
             if (headingEl) headingEl.textContent = "💬 COMMENTS (0)";
             P.setHtmlIfChanged(listEl, "");
+            if (moreCmtWrap) moreCmtWrap.style.display = "none";
             return;
         }
 
         P.setHtmlIfChanged(postSlot, renderSignalPostCardHtml(activeThreadPost, { isThreadHero: true }));
 
         const ordered = orderThreadedComments(activeThreadComments);
-        const totalCnt = Math.max(ordered.length, Math.floor(Number(activeThreadPost.comment_count || 0)));
+        const totalCnt = Math.max(ordered.length, threadTotalComments, Math.floor(Number(activeThreadPost.comment_count || 0)));
         if (headingEl) headingEl.textContent = `💬 COMMENTS (${totalCnt.toLocaleString("en-US")})`;
 
         if (ordered.length === 0) {
@@ -522,13 +1376,15 @@
                 listEl,
                 `<div class="fs-sm txt-muted text-center">No comments yet — be the first to reply above (${esc(K.formatNahInt(minCommentZapNah))} stamp; works immediately with free starter nahs).</div>`
             );
+            if (moreCmtWrap) moreCmtWrap.style.display = "none";
+            focusOpenCustomZapInput();
             return;
         }
 
         const pid = activeThreadPost.post_id;
         const postAuthor = K.normLower(activeThreadPost.author_address);
         const myAddr = (P.getUnlockedAccount() && P.getUnlockedAccount().address) || "";
-        const stUrl = boardStationUrl || P.getActivePocketStationUrl();
+        const stUrl = boardStationUrl || getEffectiveForumStationUrl();
         const stAttr = stUrl ? ` data-inspect-station="${esc(stUrl)}"` : "";
         const preset1 = Math.max(1, Math.floor(Number(minZapNah || 100)));
         const preset2 = Math.max(preset1 * 10, 1000);
@@ -542,7 +1398,7 @@
             const isOp = Boolean(postAuthor && cmtAuthor === postAuthor && !activeThreadPost.is_seeded);
             const isHighlighted = Boolean(activeThreadHighlightCommentId && cid === activeThreadHighlightCommentId);
             const totZappedBig = K.nahBig(cmt.total_zapped_nah);
-            const zapCnt = Math.max(0, Math.floor(Number(cmt.zap_count || 0)));
+            const zapCnt = Math.max(0, Math.floor(Number(cmt.zap_count) || 0));
             const lastTid = K.normLower(cmt.last_zap_transfer_id);
             const lastRcptChip = K.isHexStr(lastTid, 32)
                 ? ` <button type="button" class="receipt-code-tag" data-inspect-query="${esc(lastTid)}"${stAttr} title="View latest comment zap receipt">${esc(K.formatReceiptMatchCode(lastTid))} ✓</button>`
@@ -572,8 +1428,8 @@
                     <div class="signal-comment-foot">
                         <div class="btn-row">
                             <button type="button" class="zap-mini-btn" data-signal-reply-comment="${esc(cid)}" data-signal-reply-tag="${esc(cmt.author_tag || "@anon")}">↩ REPLY</button>
-                            <button type="button" class="zap-mini-btn" data-signal-share-post="${esc(pid)}" data-signal-share-comment="${esc(cid)}" title="Copy direct link to this comment">🔗 LINK</button>
-                            ${K.isValidP2trAddress(cmtAuthor) ? `<button type="button" class="zap-mini-btn" data-inspect-query="${esc(cmtAuthor)}"${stAttr} title="Inspect commenter wallet">🔎 AUTHOR</button>` : ""}
+                            <button type="button" class="zap-mini-btn" data-signal-share-post="${esc(pid)}" data-signal-share-comment="${esc(cid)}" title="Copy share link to this comment">🔗 SHARE</button>
+                            ${isZappableForumAuthor(cmtAuthor) ? `<button type="button" class="zap-mini-btn" data-inspect-query="${esc(cmtAuthor)}"${stAttr} title="Inspect commenter wallet">🔎 AUTHOR</button>` : ""}
                         </div>
                         ${renderZapBarHtml({ itemKind: "comment", itemId: cid, authorAddr: cmtAuthor, isMine, preset1, preset2 })}
                     </div>
@@ -582,6 +1438,19 @@
         }).join("");
 
         P.setHtmlIfChanged(listEl, commentsHtml);
+
+        if (moreCmtWrap) {
+            if (threadHasMoreComments && ordered.length < totalCnt) {
+                moreCmtWrap.style.display = "block";
+                const rem = Math.max(1, totalCnt - ordered.length);
+                if (moreCmtBtn && !loadMoreCommentsInFlight) {
+                    moreCmtBtn.textContent = `▼ LOAD MORE COMMENTS (${rem.toLocaleString("en-US")} MORE)`;
+                }
+            } else {
+                moreCmtWrap.style.display = "none";
+            }
+        }
+        focusOpenCustomZapInput();
     }
 
     function renderFeedViewDom() {
@@ -595,6 +1464,7 @@
         const clearSearchBtn = byId("btn-signal-search-clear");
         if (!listEl) return;
 
+        renderForumStationBar();
         syncFaucetButton();
         syncForumCostLabels();
 
@@ -605,7 +1475,8 @@
             clearSearchBtn.style.display = activeSearchQuery ? "inline-flex" : "none";
         }
 
-        const showPinnedBar = activeSort !== "genesis" && !activeSearchQuery && pinnedPosts.length > 0;
+        const isMineMode = activeSort === "mine";
+        const showPinnedBar = !isMineMode && activeSort !== "genesis" && !activeSearchQuery && pinnedPosts.length > 0;
         if (pinnedWrap && pinnedListEl) {
             if (!showPinnedBar) {
                 pinnedWrap.style.display = "none";
@@ -628,12 +1499,29 @@
             }
         }
 
+        if (isMineMode && !(P.getUnlockedAccount() && K.isSessionUnlocked())) {
+            const unlockCta = K.hasStoredVault()
+                ? `<button type="button" data-open-tab="tab-pocket" class="zap-inline-btn">🔓 UNLOCK POCKET &rarr;</button>`
+                : `<button type="button" data-trigger-board-faucet="1" class="zap-inline-btn">🎁 GET 150,000 FREE nahs</button>`;
+            P.setHtmlIfChanged(
+                listEl,
+                `<div class="fs-sm txt-muted text-center">Unlock your Pocket first to filter your published topics: <div class="mt-2">${unlockCta}</div></div>`
+            );
+            if (moreWrap) moreWrap.style.display = "none";
+            return;
+        }
+
         if (feedPosts.length === 0) {
-            const emptyMsg = activeSearchQuery
-                ? `No forum topics matched "<strong>${esc(activeSearchQuery)}</strong>".`
-                : (activeSort === "genesis"
-                    ? "No Genesis Series episodes found on this Station."
-                    : "No community topics published yet — tap any <strong>Genesis Episode</strong> above to comment with free nahs, or tap <strong>✍️ NEW TOPIC</strong> to open the first community thread!");
+            let emptyMsg;
+            if (activeSearchQuery) {
+                emptyMsg = `No forum topics matched "<strong>${esc(activeSearchQuery)}</strong>".`;
+            } else if (isMineMode) {
+                emptyMsg = `You have not published a top-level topic on <strong>${esc(P.formatShopChipLabel(getEffectiveForumStationUrl()))}</strong> yet — tap <strong>✍️ NEW TOPIC</strong> above when ready, or comment inside any thread!`;
+            } else if (activeSort === "genesis") {
+                emptyMsg = "No Genesis Series episodes found on this Station.";
+            } else {
+                emptyMsg = "No community topics published yet — tap any <strong>Genesis Episode</strong> above to comment with free nahs, or tap <strong>✍️ NEW TOPIC</strong> to open the first community thread!";
+            }
             P.setHtmlIfChanged(listEl, `<div class="fs-sm txt-muted text-center">${emptyMsg}</div>`);
         } else {
             P.setHtmlIfChanged(listEl, feedPosts.map((p) => renderSignalPostCardHtml(p)).join(""));
@@ -653,6 +1541,7 @@
                 moreWrap.style.display = "none";
             }
         }
+        focusOpenCustomZapInput();
     }
 
     function syncReplyBannerUi() {
@@ -670,10 +1559,22 @@
         }
     }
 
-    // --- 5. NETWORK FETCHERS (FEED PAGINATION & FULL-TEXT PERMALINK THREADS) ---
+    // --- 7. NETWORK FETCHERS (FEED PAGINATION & FULL-TEXT PAGINATED THREADS) ---
     async function refreshFeed(isManual = false, appendMore = false) {
         const listEl = byId("signal-board-list");
         if (!listEl) return false;
+
+        const acc = P.getUnlockedAccount();
+        const isUnlocked = Boolean(acc && acc.address && K.isSessionUnlocked());
+        if (activeSort === "mine" && !isUnlocked) {
+            feedPosts = [];
+            feedTotalPosts = 0;
+            feedHasMore = false;
+            feedNextOffset = 0;
+            if (!activeThreadPostId) renderFeedViewDom();
+            return true;
+        }
+
         if (navigator.onLine === false) {
             if (!feedPosts.length && !pinnedPosts.length) {
                 P.setHtmlIfChanged(listEl, `<div class="fs-sm txt-purple fw-700 text-center">Reconnect to the internet to load Signal Forum topics.</div>`);
@@ -681,7 +1582,7 @@
             return false;
         }
 
-        const stUrl = P.getActivePocketStationUrl();
+        const stUrl = getEffectiveForumStationUrl();
         const reqOffset = appendMore ? feedNextOffset : 0;
         const mySeq = ++boardFetchSeq;
 
@@ -691,12 +1592,12 @@
 
         try {
             const qs = new URLSearchParams();
-            qs.set("sort", activeSort);
+            qs.set("sort", activeSort === "mine" ? "new" : activeSort);
             qs.set("limit", String(FORUM_PAGE_LIMIT));
             qs.set("offset", String(reqOffset));
             if (activeSearchQuery) qs.set("q", activeSearchQuery);
-            const acc = P.getUnlockedAccount();
-            if (acc && acc.address) qs.set("address", acc.address);
+            if (activeSort === "mine" && isUnlocked) qs.set("author", acc.address);
+            if (isUnlocked) qs.set("address", acc.address);
 
             const data = await P.fetchStationJson(stUrl, `/station/v1/board?${qs.toString()}`, 10000);
             if (mySeq !== boardFetchSeq) return false;
@@ -734,10 +1635,80 @@
         }
     }
 
-    async function openForumThread(postId, commentId = "", updateHash = true) {
+    async function loadMoreThreadComments() {
+        if (loadMoreCommentsInFlight || !activeThreadPostId || !threadHasMoreComments) return false;
+        const pid = activeThreadPostId;
+        const stUrl = getEffectiveForumStationUrl();
+        const reqOffset = threadNextCommentOffset;
+        const btn = byId("btn-signal-more-comments");
+        loadMoreCommentsInFlight = true;
+
+        try {
+            await P.withButtonBusy(btn, "⏳ LOADING MORE...", async () => {
+                const qs = new URLSearchParams();
+                qs.set("limit", String(COMMENT_PAGE_LIMIT));
+                qs.set("comment_offset", String(reqOffset));
+                const acc = P.getUnlockedAccount();
+                if (acc && acc.address && K.isSessionUnlocked()) qs.set("address", acc.address);
+
+                const data = await P.fetchStationJson(
+                    stUrl,
+                    `/station/v1/board/post/${encodeURIComponent(pid)}?${qs.toString()}`,
+                    10000
+                );
+                if (activeThreadPostId !== pid) return;
+
+                applyForumHeaderMeta(data, stUrl);
+                if (data && data.post) {
+                    activeThreadPost = data.post;
+                    syncCachedPostRecord(activeThreadPost);
+                }
+                const pageCmts = Array.isArray(data && data.comments) ? data.comments : [];
+                const existingIds = new Set(activeThreadComments.map((c) => c && c.comment_id));
+                for (const c of pageCmts) {
+                    if (c && !existingIds.has(c.comment_id)) {
+                        existingIds.add(c.comment_id);
+                        activeThreadComments.push(c);
+                    }
+                }
+                threadNextCommentOffset = reqOffset + pageCmts.length;
+                threadTotalComments = Math.max(
+                    activeThreadComments.length,
+                    Math.floor(Number((data && data.total_comments) ?? (activeThreadPost && activeThreadPost.comment_count) ?? activeThreadComments.length))
+                );
+                threadHasMoreComments = Boolean(data && data.has_more_comments && pageCmts.length > 0);
+            });
+            return true;
+        } catch (err) {
+            showForumNotice("⚠️ " + esc((err && err.message) || "Could not load more comments"), true);
+            return false;
+        } finally {
+            loadMoreCommentsInFlight = false;
+            if (activeThreadPostId === pid) renderThreadViewDom();
+        }
+    }
+
+    async function openForumThread(postId, commentId = "", updateHash = true, stationOverrideUrl = "") {
         const cleanPid = K.normLower(postId);
         const cleanCid = K.normLower(commentId);
         if (!FORUM_ITEM_ID_RE.test(cleanPid)) return false;
+
+        if (stationOverrideUrl) {
+            const stCheck = resolveSafeForumStationOverride(stationOverrideUrl, P.getActivePocketStationUrl());
+            if (stCheck.blocked) {
+                showForumNotice("⚠️ Blocked unsafe or invalid Station address in forum link.", true, true);
+                return false;
+            }
+            if (stCheck.stationUrl) {
+                const nextOverride = stCheck.stationUrl === P.getActivePocketStationUrl() ? "" : stCheck.stationUrl;
+                if (nextOverride !== forumStationOverride) {
+                    forumStationOverride = nextOverride;
+                    pinnedPosts = [];
+                    feedPosts = [];
+                    boardLastFetchedAt = 0;
+                }
+            }
+        }
 
         if (!isZapsTabActive()) {
             switchTab("tab-zaps", false);
@@ -746,15 +1717,26 @@
             savedFeedScrollY = window.scrollY;
         }
 
-        const switchingPost = activeThreadPostId !== cleanPid;
+        const stUrl = getEffectiveForumStationUrl();
+        const switchingPost = activeThreadPostId !== cleanPid || boardStationUrl !== stUrl;
+        if (switchingPost && activeThreadPostId) {
+            saveCommentDraftFromDom();
+        }
+
         activeThreadPostId = cleanPid;
         activeThreadHighlightCommentId = cleanCid;
+        openCustomZapKey = "";
+
         if (switchingPost) {
             activeReplyTarget = null;
             syncReplyBannerUi();
-            const cached = findCachedPost(cleanPid);
+            const cached = boardStationUrl === stUrl ? findCachedPost(cleanPid) : null;
             activeThreadPost = cached ? { ...cached } : null;
             activeThreadComments = [];
+            threadTotalComments = Number((activeThreadPost && activeThreadPost.comment_count) || 0);
+            threadHasMoreComments = false;
+            threadNextCommentOffset = 0;
+            restoreCommentDraftToDom(cleanPid);
         }
 
         const composeBox = byId("signal-compose-box");
@@ -764,7 +1746,7 @@
         if (feedView) feedView.style.display = "none";
         if (threadView) threadView.style.display = "block";
 
-        if (updateHash) syncBrowserForumHash(buildForumHash(cleanPid, cleanCid));
+        if (updateHash) syncBrowserForumHash(buildForumHash(cleanPid, cleanCid, stUrl));
         renderThreadViewDom();
 
         if (switchingPost && !cleanCid) {
@@ -776,18 +1758,32 @@
             return false;
         }
 
-        const stUrl = P.getActivePocketStationUrl();
         const mySeq = ++threadFetchSeq;
+        const initLimit = cleanCid ? SIGNAL_THREAD_MAX_COMMENTS : COMMENT_PAGE_LIMIT;
 
         try {
+            const qs = new URLSearchParams();
+            qs.set("limit", String(initLimit));
+            qs.set("comment_offset", "0");
             const acc = P.getUnlockedAccount();
-            const qs = acc && acc.address ? `?address=${encodeURIComponent(acc.address)}` : "";
-            const data = await P.fetchStationJson(stUrl, `/station/v1/board/post/${encodeURIComponent(cleanPid)}${qs}`, 10000);
+            if (acc && acc.address && K.isSessionUnlocked()) qs.set("address", acc.address);
+
+            const data = await P.fetchStationJson(
+                stUrl,
+                `/station/v1/board/post/${encodeURIComponent(cleanPid)}?${qs.toString()}`,
+                10000
+            );
             if (mySeq !== threadFetchSeq || activeThreadPostId !== cleanPid) return false;
 
             applyForumHeaderMeta(data, stUrl);
             activeThreadPost = (data && data.post) || null;
             activeThreadComments = Array.isArray(data && data.comments) ? data.comments.slice() : [];
+            threadNextCommentOffset = activeThreadComments.length;
+            threadTotalComments = Math.max(
+                activeThreadComments.length,
+                Math.floor(Number((data && data.total_comments) ?? (activeThreadPost && activeThreadPost.comment_count) ?? activeThreadComments.length))
+            );
+            threadHasMoreComments = Boolean(data && data.has_more_comments && activeThreadComments.length > 0);
             if (activeThreadPost) syncCachedPostRecord(activeThreadPost);
 
             renderThreadViewDom();
@@ -809,12 +1805,17 @@
     }
 
     function closeForumThread(updateHash = true) {
+        if (activeThreadPostId) saveCommentDraftFromDom();
         threadFetchSeq++;
         activeThreadPostId = "";
         activeThreadHighlightCommentId = "";
         activeThreadPost = null;
         activeThreadComments = [];
+        threadTotalComments = 0;
+        threadHasMoreComments = false;
+        threadNextCommentOffset = 0;
         activeReplyTarget = null;
+        openCustomZapKey = "";
         syncReplyBannerUi();
 
         const feedView = byId("signal-feed-view");
@@ -822,9 +1823,10 @@
         if (threadView) threadView.style.display = "none";
         if (feedView) feedView.style.display = "block";
 
-        if (updateHash) syncBrowserForumHash("#zaps");
+        if (updateHash) syncBrowserForumHash("#forum");
 
-        if (!boardLastFetchedAt || boardStationUrl !== P.getActivePocketStationUrl()) {
+        const stUrl = getEffectiveForumStationUrl();
+        if (!boardLastFetchedAt || boardStationUrl !== stUrl) {
             refreshFeed(false, false).catch(() => {});
         } else {
             renderFeedViewDom();
@@ -837,11 +1839,49 @@
         }
     }
 
-    // --- 6. USER ACTIONS (FAUCET, ZAP POST/COMMENT, PUBLISH 50K TOPIC & 17K COMMENT) ---
+    // --- 8. USER ACTIONS (HOST CONNECT, FAUCET, ZAP POST/COMMENT, PUBLISH 50K TOPIC & 17K COMMENT) ---
+    async function connectPocketToCurrentForumStation(targetStUrl, btnEl = null) {
+        const norm = K.tryNormalizeStationUrl(targetStUrl || getEffectiveForumStationUrl(), true);
+        if (!norm || P.isPocketActionBusy()) return false;
+        let ok = false;
+        await P.withButtonBusy(btnEl, "🔄 CONNECTING...", async () => {
+            ok = await P.connectPocketStation(norm, false, true);
+        });
+        if (ok) {
+            forumStationOverride = "";
+            hideForumNotice();
+            renderForumStationBar();
+            syncFaucetButton();
+            renderTopicUnlockStatusUi();
+            if (activeThreadPostId) openForumThread(activeThreadPostId, activeThreadHighlightCommentId, true).catch(() => {});
+            else refreshFeed(true, false).catch(() => {});
+        }
+        return ok;
+    }
+
+    function showForumActionError(err, fallbackMsg) {
+        if (err && err.forumStationMismatch) {
+            const st = err.forumStationMismatch;
+            showForumNotice(
+                `🌐 ${esc(err.message)} <button type="button" class="zap-inline-btn" data-forum-connect-pocket="${esc(st)}">🔄 CONNECT POCKET TO ${esc(P.formatShopChipLabel(st))}</button>`,
+                true,
+                true
+            );
+            return;
+        }
+        showForumNotice("❌ " + esc((err && err.message) || fallbackMsg), true, true);
+    }
+
     async function handleBoardFaucetClick(triggerBtn = null) {
         if (P.isPocketActionBusy()) return;
         primeAudio();
         const btn = triggerBtn || byId("btn-board-try-faucet");
+
+        const effSt = getEffectiveForumStationUrl();
+        if (effSt !== P.getActivePocketStationUrl()) {
+            await connectPocketToCurrentForumStation(effSt, btn);
+            return;
+        }
 
         if (isPersonalUnlocked() && P.getPocketBalanceBig() > 0n) {
             switchTab("tab-pocket", true);
@@ -866,8 +1906,11 @@
             if (res.claimRes) {
                 const tid = K.normLower(res.claimRes.receipt && res.claimRes.receipt.transfer_id);
                 const stUrl = P.getActivePocketStationUrl();
+                const saveWalletBtn = K.isEphemeralGeneratedSession()
+                    ? ` <button type="button" data-open-ephemeral-save="1" class="zap-inline-btn">🔒 SAVE WALLET WITH PASSWORD</button>`
+                    : ` <button type="button" data-open-tab="tab-pocket" class="zap-mini-btn">🔐 POCKET</button>`;
                 showForumNotice(
-                    `🎁 <strong>You got ${esc(K.formatNahInt(res.claimRes.amountNahBig))}!</strong> Receipt <button type="button" class="receipt-code-tag" data-inspect-query="${esc(tid)}" data-inspect-station="${esc(stUrl)}">${esc(res.claimRes.matchCode)} ✓</button> — backed 1-for-1 on the Bitcoin timechain. You can zap posts/comments and post threaded replies (${esc(K.formatNahInt(minCommentZapNah))} each) right away, or open <button type="button" data-open-tab="tab-pocket" class="zap-mini-btn">🔐 POCKET</button> to save your wallet with a password!`,
+                    `🎁 <strong>You got ${esc(K.formatNahInt(res.claimRes.amountNahBig))}!</strong> Receipt <button type="button" class="receipt-code-tag" data-inspect-query="${esc(tid)}" data-inspect-station="${esc(stUrl)}">${esc(res.claimRes.matchCode)} ✓</button> — backed 1-for-1 on the Bitcoin timechain. Zap posts/comments and reply in any thread (${esc(K.formatNahInt(minCommentZapNah))} each) right away!${saveWalletBtn}`,
                     false,
                     true
                 );
@@ -885,6 +1928,10 @@
     }
 
     function ensurePocketReadyForForumActionHtml(verbText) {
+        const effSt = getEffectiveForumStationUrl();
+        if (effSt !== P.getActivePocketStationUrl()) {
+            return `🌐 Switch your Pocket to <strong>${esc(P.formatShopChipLabel(effSt))}</strong> first to ${esc(verbText)}: <button type="button" class="zap-inline-btn" data-forum-connect-pocket="${esc(effSt)}">🔄 CONNECT POCKET HERE</button>`;
+        }
         if (!isPersonalUnlocked()) {
             return K.hasStoredVault()
                 ? `🔒 Unlock your saved Pocket first to ${esc(verbText)}: <button type="button" data-open-tab="tab-pocket" class="zap-inline-btn">🔓 UNLOCK POCKET &rarr;</button>`
@@ -896,7 +1943,7 @@
         return "";
     }
 
-    async function handleForumZapClick({ postId = "", commentId = "", recipientAddr, amountStr = "", isCustom = false, btnEl = null }) {
+    async function handleForumZapClick({ postId = "", commentId = "", recipientAddr, amountStr = "", btnEl = null }) {
         if (P.isPocketActionBusy()) return;
         primeAudio();
 
@@ -907,27 +1954,15 @@
             return;
         }
 
-        let amtBig;
-        if (isCustom) {
-            const defAmt = String(Math.max(1000, minZapNah * 10));
-            const rawVal = window.prompt(
-                `How many nahs would you like to zap this ${isCmt ? "comment" : "topic"}? (min ${minZapNah.toLocaleString("en-US")}):`,
-                defAmt
-            );
-            if (rawVal === null) return;
-            amtBig = K.parseStrictNahAmount(rawVal);
-            if (!amtBig) {
-                showForumNotice("⚠️ Enter a valid whole-number nahs amount.", true, true);
-                return;
-            }
-        } else {
-            amtBig = K.parseStrictNahAmount(amountStr);
-            if (!amtBig) return;
+        const amtBig = K.parseStrictNahAmount(amountStr);
+        if (!amtBig) {
+            showForumNotice(`⚠️ Enter a valid whole-number nahs amount (min ${minZapNah.toLocaleString("en-US")}).`, true, true);
+            return;
         }
 
         const origText = btnEl ? btnEl.textContent : "";
         try {
-            const zapRes = await P.sendDirectBoardZap({
+            const zapRes = await sendDirectBoardZap({
                 postId: isCmt ? "" : postId,
                 commentId: isCmt ? commentId : "",
                 recipientAddress: recipientAddr,
@@ -937,6 +1972,7 @@
             if (btnEl && origText) btnEl.textContent = origText;
 
             if (zapRes && zapRes.ok) {
+                openCustomZapKey = "";
                 playChime();
                 if (zapRes.boardPost && zapRes.boardPost.post_id) {
                     syncCachedPostRecord(zapRes.boardPost);
@@ -960,13 +1996,19 @@
             }
         } catch (err) {
             if (btnEl && origText) btnEl.textContent = origText;
-            showForumNotice("❌ " + esc((err && err.message) || "Could not send zap"), true, true);
+            showForumActionError(err, "Could not send zap");
         }
     }
 
     async function handleSubmitTopic() {
         if (P.isPocketActionBusy()) return;
         primeAudio();
+
+        const promptGateHtml = ensurePocketReadyForForumActionHtml("publish a new topic");
+        if (promptGateHtml) {
+            showForumNotice(promptGateHtml, false, true);
+            return;
+        }
 
         const titleEl = byId("signal-post-title");
         const urlEl = byId("signal-post-url");
@@ -983,12 +2025,11 @@
         }
 
         try {
-            const res = await P.publishSignalBoardPost({
+            const res = await publishSignalBoardPost({
                 title: titleEl ? titleEl.value : "",
                 extUrl: urlEl ? urlEl.value : "",
                 authorTag: rawTag || sessionAuthorTag || "@anon",
                 bodyMd: bodyEl ? bodyEl.value : "",
-                minPostZapNah,
                 btnEl
             });
             syncForumCostLabels();
@@ -997,13 +2038,14 @@
                 if (titleEl) titleEl.value = "";
                 if (urlEl) urlEl.value = "";
                 if (bodyEl) bodyEl.value = "";
+                writeSessionJson(POST_DRAFT_STORAGE_KEY, null);
                 updateCharCounterUi("signal-post-body", "signal-post-char-count", maxPostBodyChars);
                 if (composeBox) composeBox.style.display = "none";
 
                 const createdPost = res.post;
                 const tid = K.normLower(res.receipt && res.receipt.transfer_id);
                 showForumNotice(
-                    `✅ <strong>Your Topic Is Live!</strong> Receipt <button type="button" class="receipt-code-tag" data-inspect-query="${esc(tid)}" data-inspect-station="${esc(P.getActivePocketStationUrl())}">${esc(K.formatReceiptMatchCode(tid))} ✓</button> — tap <strong>🔗 SHARE LINK</strong> below to share your permanent link anywhere.`,
+                    `✅ <strong>Your Topic Is Live!</strong> Receipt <button type="button" class="receipt-code-tag" data-inspect-query="${esc(tid)}" data-inspect-station="${esc(P.getActivePocketStationUrl())}">${esc(K.formatReceiptMatchCode(tid))} ✓</button> — tap <strong>🔗 SHARE LINK</strong> below to share your preview card anywhere.`,
                     false,
                     true
                 );
@@ -1016,7 +2058,7 @@
             }
         } catch (err) {
             syncForumCostLabels();
-            showForumNotice("❌ " + esc((err && err.message) || "Could not publish topic"), true, true);
+            showForumActionError(err, "Could not publish topic");
         }
     }
 
@@ -1042,20 +2084,21 @@
         }
 
         const parentId = (activeReplyTarget && activeReplyTarget.commentId) || "";
+        const targetPid = activeThreadPostId;
 
         try {
-            const res = await P.publishSignalBoardComment({
-                postId: activeThreadPostId,
+            const res = await publishSignalBoardComment({
+                postId: targetPid,
                 parentId,
                 authorTag: rawTag || sessionAuthorTag || "@anon",
                 bodyMd: bodyEl ? bodyEl.value : "",
-                minCommentZapNah,
                 btnEl
             });
             syncForumCostLabels();
             if (res && res.ok) {
                 playChime();
                 if (bodyEl) bodyEl.value = "";
+                writeSessionJson(CMT_DRAFT_KEY_PREFIX + targetPid, null);
                 updateCharCounterUi("signal-comment-body", "signal-comment-char-count", maxCommentBodyChars);
                 activeReplyTarget = null;
                 syncReplyBannerUi();
@@ -1074,6 +2117,7 @@
                     newCid = res.comment.comment_id;
                     if (!activeThreadComments.some((c) => c && c.comment_id === newCid)) {
                         activeThreadComments.push(res.comment);
+                        threadTotalComments = Math.max(threadTotalComments + 1, activeThreadComments.length);
                     }
                     activeThreadHighlightCommentId = newCid;
                 }
@@ -1094,22 +2138,23 @@
             }
         } catch (err) {
             syncForumCostLabels();
-            showForumNotice("❌ " + esc((err && err.message) || "Could not post comment"), true, true);
+            showForumActionError(err, "Could not post comment");
         }
     }
 
-    // --- 7. TAB ACTIVATION, DELEGATED CLICKS & DOM BINDING ---
+    // --- 9. TAB ACTIVATION, DELEGATED CLICKS & DOM BINDING ---
     function onZapsTabActivated() {
+        renderForumStationBar();
         syncFaucetButton();
         syncForumCostLabels();
-        const curSt = P.getActivePocketStationUrl();
+        const curSt = getEffectiveForumStationUrl();
         const stationChanged = Boolean(boardStationUrl && boardStationUrl !== curSt);
 
         if (stationChanged) {
             pinnedPosts = [];
             feedPosts = [];
             boardLastFetchedAt = 0;
-            if (activeThreadPostId && !parseForumHashRoute(window.location.hash)) {
+            if (activeThreadPostId && !parseForumHashRoute(window.location.hash, P.getActivePocketStationUrl())) {
                 closeForumThread(false);
             }
         }
@@ -1132,6 +2177,38 @@
     function handleDelegatedClick(targetEl) {
         if (!targetEl || typeof targetEl.closest !== "function") return false;
 
+        const connectPocketHit = targetEl.closest("[data-forum-connect-pocket]");
+        if (connectPocketHit) {
+            connectPocketToCurrentForumStation(connectPocketHit.getAttribute("data-forum-connect-pocket"), connectPocketHit);
+            return true;
+        }
+
+        if (targetEl.closest("[data-forum-toggle-host-input]")) {
+            forumHostEditorOpen = !forumHostEditorOpen;
+            renderForumStationBar();
+            if (forumHostEditorOpen) {
+                const inp = byId("signal-host-url-input");
+                if (inp) setTimeout(() => { try { inp.focus(); inp.select(); } catch (e) {} }, 40);
+            }
+            return true;
+        }
+
+        if (targetEl.closest("[data-forum-apply-host]")) {
+            applyForumHostInput();
+            return true;
+        }
+
+        if (targetEl.closest("[data-forum-reset-host]")) {
+            forumStationOverride = "";
+            forumHostEditorOpen = false;
+            openCustomZapKey = "";
+            hideForumNotice();
+            renderForumStationBar();
+            if (activeThreadPostId) closeForumThread(true);
+            refreshFeed(true, false);
+            return true;
+        }
+
         const faucetHit = targetEl.closest("[data-trigger-board-faucet]");
         if (faucetHit) {
             handleBoardFaucetClick(faucetHit);
@@ -1143,6 +2220,7 @@
             const nextSort = K.normLower(sortHit.getAttribute("data-signal-sort"));
             if (VALID_SORTS.has(nextSort) && (nextSort !== activeSort || activeThreadPostId)) {
                 activeSort = nextSort;
+                openCustomZapKey = "";
                 hideForumNotice();
                 if (activeThreadPostId) closeForumThread(true);
                 refreshFeed(true, false);
@@ -1154,9 +2232,10 @@
         if (openThreadHit) {
             const pid = openThreadHit.getAttribute("data-signal-open-thread") || "";
             const cid = openThreadHit.getAttribute("data-signal-focus-comment") || "";
+            const stOverride = openThreadHit.getAttribute("data-signal-station") || "";
             if (pid) {
                 hideForumNotice();
-                openForumThread(pid, cid, true);
+                openForumThread(pid, cid, true, stOverride);
             }
             return true;
         }
@@ -1177,7 +2256,7 @@
             const pid = shareHit.getAttribute("data-signal-share-post") || "";
             const cid = shareHit.getAttribute("data-signal-share-comment") || "";
             if (pid) {
-                P.copyTextWithFeedback(buildForumPermalinkUrl(pid, cid), shareHit, "✓ LINK COPIED!");
+                P.copyTextWithFeedback(buildForumShareUrl(pid, cid), shareHit, "✓ LINK COPIED!");
             }
             return true;
         }
@@ -1197,25 +2276,46 @@
             return true;
         }
 
+        const openCustomHit = targetEl.closest("[data-signal-open-custom]");
+        if (openCustomHit) {
+            const key = openCustomHit.getAttribute("data-signal-open-custom") || "";
+            openCustomZapKey = openCustomZapKey === key ? "" : key;
+            if (activeThreadPostId) renderThreadViewDom();
+            else renderFeedViewDom();
+            return true;
+        }
+
+        if (targetEl.closest("[data-signal-custom-cancel]")) {
+            openCustomZapKey = "";
+            if (activeThreadPostId) renderThreadViewDom();
+            else renderFeedViewDom();
+            return true;
+        }
+
+        const customSendHit = targetEl.closest("[data-signal-custom-send]");
+        if (customSendHit) {
+            const itemId = customSendHit.getAttribute("data-signal-custom-send") || "";
+            const kind = customSendHit.getAttribute("data-signal-custom-kind") || "post";
+            const recip = customSendHit.getAttribute("data-signal-zap-recip") || "";
+            const pill = customSendHit.closest(".signal-custom-zap-pill");
+            const inp = pill ? pill.querySelector("input[data-signal-custom-input]") : null;
+            handleForumZapClick({
+                postId: kind === "comment" ? "" : itemId,
+                commentId: kind === "comment" ? itemId : "",
+                recipientAddr: recip,
+                amountStr: inp ? inp.value : "",
+                btnEl: customSendHit
+            });
+            return true;
+        }
+
         const zapPostHit = targetEl.closest("[data-signal-zap-post]");
         if (zapPostHit) {
             handleForumZapClick({
                 postId: zapPostHit.getAttribute("data-signal-zap-post") || "",
                 recipientAddr: zapPostHit.getAttribute("data-signal-zap-recip") || "",
                 amountStr: zapPostHit.getAttribute("data-signal-zap-amt") || "",
-                isCustom: false,
                 btnEl: zapPostHit
-            });
-            return true;
-        }
-
-        const zapPostCustomHit = targetEl.closest("[data-signal-zap-post-custom]");
-        if (zapPostCustomHit) {
-            handleForumZapClick({
-                postId: zapPostCustomHit.getAttribute("data-signal-zap-post-custom") || "",
-                recipientAddr: zapPostCustomHit.getAttribute("data-signal-zap-recip") || "",
-                isCustom: true,
-                btnEl: zapPostCustomHit
             });
             return true;
         }
@@ -1226,19 +2326,7 @@
                 commentId: zapCmtHit.getAttribute("data-signal-zap-comment") || "",
                 recipientAddr: zapCmtHit.getAttribute("data-signal-zap-recip") || "",
                 amountStr: zapCmtHit.getAttribute("data-signal-zap-amt") || "",
-                isCustom: false,
                 btnEl: zapCmtHit
-            });
-            return true;
-        }
-
-        const zapCmtCustomHit = targetEl.closest("[data-signal-zap-comment-custom]");
-        if (zapCmtCustomHit) {
-            handleForumZapClick({
-                commentId: zapCmtCustomHit.getAttribute("data-signal-zap-comment-custom") || "",
-                recipientAddr: zapCmtCustomHit.getAttribute("data-signal-zap-recip") || "",
-                isCustom: true,
-                btnEl: zapCmtCustomHit
             });
             return true;
         }
@@ -1264,26 +2352,67 @@
             const opening = box.style.display !== "block";
             box.style.display = opening ? "block" : "none";
             if (opening) {
+                restoreTopicDraftToDom();
                 const tagEl = byId("signal-post-tag");
                 if (tagEl && !tagEl.value.trim() && sessionAuthorTag) tagEl.value = sessionAuthorTag;
                 updateCharCounterUi("signal-post-body", "signal-post-char-count", maxPostBodyChars);
+                renderTopicUnlockStatusUi();
                 const tInp = byId("signal-post-title");
                 if (tInp) setTimeout(() => { try { tInp.focus(); } catch (e) {} }, 40);
             }
         });
         bindClick("btn-cancel-signal-post", () => {
+            saveTopicDraftFromDom();
             const box = byId("signal-compose-box");
             if (box) box.style.display = "none";
         });
         bindClick("btn-submit-signal-post", handleSubmitTopic);
 
+        ["signal-post-title", "signal-post-url", "signal-post-tag"].forEach((id) => {
+            const el = byId(id);
+            if (el) el.addEventListener("input", saveTopicDraftFromDom);
+        });
         const postBodyEl = byId("signal-post-body");
         if (postBodyEl) {
-            postBodyEl.oninput = () => updateCharCounterUi("signal-post-body", "signal-post-char-count", maxPostBodyChars);
+            postBodyEl.oninput = () => {
+                updateCharCounterUi("signal-post-body", "signal-post-char-count", maxPostBodyChars);
+                saveTopicDraftFromDom();
+            };
         }
+
+        const cmtTagEl = byId("signal-comment-tag");
+        if (cmtTagEl) cmtTagEl.addEventListener("input", saveCommentDraftFromDom);
         const cmtBodyEl = byId("signal-comment-body");
         if (cmtBodyEl) {
-            cmtBodyEl.oninput = () => updateCharCounterUi("signal-comment-body", "signal-comment-char-count", maxCommentBodyChars);
+            cmtBodyEl.oninput = () => {
+                updateCharCounterUi("signal-comment-body", "signal-comment-char-count", maxCommentBodyChars);
+                saveCommentDraftFromDom();
+            };
+        }
+
+        const boardCard = byId("signal-board-card");
+        if (boardCard) {
+            boardCard.addEventListener("input", (e) => {
+                const t = e.target;
+                if (t && t.matches && t.matches("input[data-signal-custom-input]")) {
+                    P.formatInputDigitsAsNah(t);
+                }
+            });
+            boardCard.addEventListener("keydown", (e) => {
+                const t = e.target;
+                if (!t || !t.matches || !t.matches("input[data-signal-custom-input]")) return;
+                if (e.key === "Enter" && !e.isComposing && !e.repeat) {
+                    e.preventDefault();
+                    const pill = t.closest(".signal-custom-zap-pill");
+                    const sendBtn = pill ? pill.querySelector("[data-signal-custom-send]") : null;
+                    if (sendBtn) sendBtn.click();
+                } else if (e.key === "Escape") {
+                    e.preventDefault();
+                    openCustomZapKey = "";
+                    if (activeThreadPostId) renderThreadViewDom();
+                    else renderFeedViewDom();
+                }
+            });
         }
 
         const searchInp = byId("signal-search-input");
@@ -1335,6 +2464,10 @@
             });
         });
 
+        bindClick("btn-signal-more-comments", () => {
+            loadMoreThreadComments();
+        });
+
         bindClick("btn-signal-back-feed", () => {
             hideForumNotice();
             closeForumThread(true);
@@ -1343,7 +2476,7 @@
             if (!activeThreadPostId) return;
             const btn = byId("btn-signal-copy-permalink");
             P.copyTextWithFeedback(
-                buildForumPermalinkUrl(activeThreadPostId, activeThreadHighlightCommentId),
+                buildForumShareUrl(activeThreadPostId, activeThreadHighlightCommentId),
                 btn,
                 "✓ LINK COPIED!"
             );
@@ -1358,18 +2491,32 @@
         });
         bindClick("btn-submit-signal-comment", handleSubmitComment);
 
-        window.addEventListener(P.EVT_TEARDOWN_DRAWERS, () => {
+        const syncOnPocketChange = () => {
             if (!P.getUnlockedAccount()) sessionAuthorTag = "";
+            if (forumStationOverride && forumStationOverride === P.getActivePocketStationUrl()) {
+                forumStationOverride = "";
+            }
+            renderForumStationBar();
             syncFaucetButton();
+            renderTopicUnlockStatusUi();
+            if (activeSort === "mine" && isZapsTabActive() && !activeThreadPostId) {
+                refreshFeed(false, false).catch(() => {});
+                return;
+            }
             if (activeThreadPostId) renderThreadViewDom();
             else if (feedPosts.length || pinnedPosts.length) renderFeedViewDom();
-        });
-        window.addEventListener(P.EVT_FAUCET_CLAIMED, () => {
+        };
+
+        window.addEventListener(P.EVT_TEARDOWN_DRAWERS, syncOnPocketChange);
+        window.addEventListener(P.EVT_FAUCET_CLAIMED, syncOnPocketChange);
+        window.addEventListener(P.EVT_POCKET_STATE_SYNCED, () => {
+            renderForumStationBar();
             syncFaucetButton();
-            if (activeThreadPostId) renderThreadViewDom();
-            else if (feedPosts.length || pinnedPosts.length) renderFeedViewDom();
+            renderTopicUnlockStatusUi();
         });
 
+        restoreTopicDraftToDom();
+        renderForumStationBar();
         syncForumCostLabels();
         syncFaucetButton();
     }
@@ -1378,8 +2525,12 @@
         BUILD_ID,
         init,
         parseForumHashRoute,
+        parseForumPathRoute,
         buildForumHash,
-        buildForumPermalinkUrl,
+        buildForumShareUrl,
+        buildForumPermalinkUrl: buildForumShareUrl,
+        getDesiredForumHash,
+        getEffectiveForumStationUrl,
         openForumThread,
         closeForumThread,
         onZapsTabActivated,
