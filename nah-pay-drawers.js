@@ -1,4 +1,4 @@
-// nah-pay-drawers.js (v6.8.2) — Layer 3A: Drawer Shell, GET Quote Runner & Signed Ceremonies (Send, Top-Up & Withdraw)
+// nah-pay-drawers.js (v6.8.3) — Layer 3A: Drawer Shell, GET Quote Runner & Signed Ceremonies (Send, Top-Up & Withdraw)
 
 (function () {
     "use strict";
