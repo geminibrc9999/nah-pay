@@ -1,4 +1,4 @@
-// nah-pay-pocket.js (v6.8.8) — Layer 2: Station Transport, 1-for-1 Backing Gate, Free Starter Gift, Secret-Word Pad, Pocket Dashboard & Friends Hub
+// nah-pay-pocket.js (v6.8.9) — Layer 2: Station Transport, 1-for-1 Backing Gate, Free Starter Gift, Secret-Word Pad, Pocket Dashboard & Friends Hub
 
 (function () {
     "use strict";
@@ -644,7 +644,7 @@
             const cmtAttr = fCid ? ` data-signal-focus-comment="${esc(fCid)}"` : "";
             const stAttr = normSt ? ` data-signal-station="${esc(normSt)}"` : "";
             const titleText = K.truncateUtf8Str((fRef && fRef.post_title) || fPid, 44);
-            forumAnchorHtml = `<a href="${esc(hrefHash)}" class="signal-rich-link" data-signal-open-thread="${esc(fPid)}"${cmtAttr}${stAttr} title="Open in Signal Forum">${esc(titleText)}</a>`;
+            forumAnchorHtml = `<a href="${esc(hrefHash)}" class="signal-rich-link" data-signal-open-thread="${esc(fPid)}"${cmtAttr}${stAttr} title="Open in Forum">${esc(titleText)}</a>`;
         }
 
         const feeBig = K.nahBig(tx && tx.operator_fee_nah);
@@ -2426,7 +2426,7 @@
                             ? ` <button type="button" data-open-ephemeral-save="1" class="zap-mini-btn">🔒 SAVE WALLET</button>`
                             : "";
                         showPocketNotice(
-                            `🎁 <strong>You got ${K.formatNahInt(amtBig)}!</strong> Receipt <span class="receipt-code-tag">${esc(matchCode)}</span> ${sigOk ? "✓ verified" : ""} — backed 1-for-1 on the Bitcoin timechain.${saveBtnHtml} <button type="button" data-open-tab="tab-zaps" class="zap-inline-btn">⚡ OPEN SIGNAL FORUM &rarr;</button>`,
+                            `🎁 <strong>${K.formatNahInt(amtBig)} added to your Pocket!</strong> <span class="receipt-code-tag">${esc(matchCode)}${sigOk ? " ✓" : ""}</span>${saveBtnHtml} <button type="button" data-open-tab="tab-zaps" class="zap-inline-btn">⚡ OPEN FORUM &rarr;</button>`,
                             false,
                             true
                         );
