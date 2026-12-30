@@ -1,4 +1,4 @@
-/* nah-pay.css (v6.8.7) — 5-Color 3D Alien Banking Console (Free-Speech Signal Forum, Threaded Comments, PoW Faucet, Aligned Receipt/Inspector Columns & Dedicated TxID Rows) */
+/* nah-pay.css (v6.8.8) — 5-Color 3D Alien Banking Console (Free-Speech Signal Forum, Host Bar, 5-Mode Sort Tabs, Custom Zap Pill, Threaded Comments, PoW Faucet & Aligned Receipt/Inspector Columns) */
 
 :root {
     --white: #ffffff;
@@ -88,11 +88,11 @@ body {
 .mt-1 { margin-top: 4px; }
 .mt-2 { margin-top: 8px; }
 .mt-3 { margin-top: 12px; }
-.mt-4 { margin-top: 22px; }
 .mb-0 { margin-bottom: 0; }
 .mb-1 { margin-bottom: 5px; }
 .mb-2 { margin-bottom: 9px; }
 .mb-3 { margin-bottom: 14px; }
+.pt-2 { padding-top: 8px; }
 
 .txt-ink { color: var(--black); }
 .txt-white { color: var(--white); }
@@ -178,7 +178,6 @@ button.receipt-code-tag,
 }
 
 .compare-stack,
-.spec-list,
 .env-spec-stack,
 .zap-peer-list,
 .step-list,
@@ -560,19 +559,23 @@ button.receipt-code-tag,
 }
 
 .card-cream.safety-section-card,
-.faucet-claim-banner {
+.faucet-claim-banner,
+.station-bar,
+.tier-box.pocket-tier {
     border: 1.5px solid rgba(255, 149, 0, 0.44);
-    border-left: 5px solid var(--gold);
     box-shadow: var(--slab-3d-gold);
+}
+
+.card-cream.safety-section-card,
+.faucet-claim-banner {
+    border-left: 5px solid var(--gold);
 }
 
 .station-bar,
 .tier-box.pocket-tier {
     background-color: var(--white);
-    border: 1.5px solid rgba(255, 149, 0, 0.44);
     border-radius: 20px;
     padding: 17px;
-    box-shadow: var(--slab-3d-gold);
 }
 
 .station-bar {
@@ -826,14 +829,33 @@ button.receipt-code-tag,
 }
 
 /* --- PROOF-OF-ZAP FREE-SPEECH FORUM & THREADED COMMENTS --- */
+.signal-station-bar {
+    background-color: var(--white);
+    border: 1.5px solid rgba(0, 136, 255, 0.34);
+    border-left: 4.5px solid var(--gold);
+    border-radius: 14px;
+    padding: 10px 12.5px;
+    margin: 0 0 10px 0;
+    box-shadow: var(--slab-3d-blue);
+}
+
+.signal-station-bar .input-row {
+    margin-bottom: 0;
+    flex-wrap: wrap;
+}
+
+.signal-station-bar .sovereign-input {
+    min-width: 170px;
+}
+
 .signal-toolbar {
     margin: 10px 0 12px 0;
 }
 
 .signal-sort-tabs {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
-    gap: 7px;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 6px;
     margin-bottom: 9px;
 }
 
@@ -845,7 +867,7 @@ button.receipt-code-tag,
     color: var(--black);
     border: 1px solid rgba(0, 136, 255, 0.32);
     border-radius: 11px;
-    padding: 7.5px 6px;
+    padding: 7.5px 5px;
     font-family: var(--font-mono);
     font-size: 10.5px;
     font-weight: 700;
@@ -1112,6 +1134,7 @@ button.receipt-code-tag,
     align-items: center;
     gap: 6px;
     flex-wrap: wrap;
+    max-width: 100%;
 }
 
 .signal-zap-btn {
@@ -1144,6 +1167,28 @@ button.receipt-code-tag,
 .signal-zap-btn:disabled {
     opacity: 0.45;
     cursor: not-allowed;
+}
+
+.signal-custom-zap-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+    max-width: 100%;
+    background-color: rgba(0, 136, 255, 0.06);
+    border: 1px solid rgba(0, 136, 255, 0.34);
+    border-radius: 12px;
+    padding: 3.5px 6px;
+}
+
+.signal-custom-zap-pill .sovereign-input.signal-custom-zap-input {
+    width: 104px;
+    min-width: 0;
+    padding: 4.5px 8px;
+    border-radius: 9px;
+    font-size: 11.5px;
+    font-weight: 700;
+    text-align: right;
 }
 
 .signal-thread-nav {
@@ -1398,36 +1443,10 @@ button.receipt-code-tag,
     font-weight: 500;
 }
 
-.spec-list,
 .env-spec-stack,
 .step-list {
     gap: 9px;
     margin-top: 9px;
-}
-
-.spec-row {
-    display: flex;
-    justify-content: space-between;
-    align-items: baseline;
-    flex-wrap: wrap;
-    gap: 6px;
-    padding: 9px 12px;
-    background: rgba(255, 255, 255, 0.05);
-    border: 1px solid rgba(0, 136, 255, 0.36);
-    border-radius: 12px;
-    font-size: 12.5px;
-}
-
-.spec-row-key {
-    color: var(--white);
-    font-weight: 500;
-}
-
-.spec-row-val {
-    font-family: var(--font-mono);
-    font-size: 11.5px;
-    font-weight: 700;
-    color: var(--gold);
 }
 
 .env-spec-item {
@@ -1898,8 +1917,7 @@ button.pill-badge:is(:active, .is-pressed):not(:disabled),
     margin-left: auto;
 }
 
-.quote-row.quote-row-total,
-.quote-row-total {
+.quote-row.quote-row-total {
     border-top: 1px dashed rgba(0, 0, 0, 0.20);
     margin-top: 6px;
     padding-top: 6px;
@@ -2084,11 +2102,7 @@ button.pill-badge:is(:active, .is-pressed):not(:disabled),
     color: var(--muted);
 }
 
-.receipt-table-head > :nth-child(2) {
-    text-align: right;
-}
-
-.receipt-table-head > :last-child {
+.receipt-table-head > :nth-child(n + 2) {
     text-align: right;
 }
 
@@ -2839,6 +2853,18 @@ button.receipt-code-tag:is(:active, .is-pressed) {
     .sovereign-input.input-compact {
         font-size: 16px;
     }
+    .signal-custom-zap-pill {
+        gap: 4px;
+        padding: 3px 5px;
+    }
+    .signal-custom-zap-pill .sovereign-input.signal-custom-zap-input {
+        width: 92px;
+        font-size: 16px;
+        padding: 4px 7px;
+    }
+    .signal-custom-zap-pill .signal-zap-btn {
+        padding: 4.5px 9px;
+    }
     .pocket-station-row {
         flex-direction: column;
         align-items: stretch;
@@ -2855,7 +2881,14 @@ button.receipt-code-tag:is(:active, .is-pressed) {
         grid-template-columns: 1fr;
     }
     .signal-sort-tabs {
-        grid-template-columns: repeat(2, 1fr);
+        grid-template-columns: repeat(6, 1fr);
+        gap: 6px;
+    }
+    .signal-sort-tabs > .signal-sort-btn {
+        grid-column: span 2;
+    }
+    .signal-sort-tabs > .signal-sort-btn:nth-child(n + 4) {
+        grid-column: span 3;
     }
     .signal-comment-card {
         margin-left: calc(var(--cmt-depth, 0) * 8px);
@@ -2927,6 +2960,7 @@ button.receipt-code-tag:is(:active, .is-pressed) {
     .tab-menu,
     .qr-mode-toggle,
     .saved-shops-bar,
+    .signal-station-bar,
     .pos-setup-card,
     .pos-hide-print,
     .pos-banner-paid,
