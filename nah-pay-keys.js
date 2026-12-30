@@ -1,4 +1,4 @@
-// nah-pay-keys.js (v6.8.4) — Layer 1A: Secp256k1, BIP-340 Schnorr, Bech32m, URIs, Public Lookup Parser, QR SVG, PoR Verifiers, PoW Solver & AES-GCM Vault
+// nah-pay-keys.js (v6.8.8) — Layer 1A: Secp256k1, BIP-340 Schnorr, Bech32m, URIs, Public Lookup Parser, QR SVG, PoR Verifiers, PoW Solver & AES-GCM Vault
 
 (function () {
     "use strict";
@@ -59,6 +59,7 @@
     const OFFICIAL_BIP39_SHA256 = "2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda";
     const POCKET_VAULT_STORAGE_KEY = "nah_pay_aes_vault_v1";
     const POCKET_GUARD_STORAGE_KEY = "nah_pay_guard_v1";
+    const EPHEMERAL_STARTER_SESSION_KEY = "nah_pay_ephemeral_starter_v1";
     const POCKET_VAULT_AAD = "NAH-PAY-POCKET-VAULT-V1-PBKDF2-600000-TAPROOT";
 
     const PBKDF2_ROUNDS = 600000;
@@ -70,7 +71,7 @@
     const SHA256_K = new Uint32Array([
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
         0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-        0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+        0xe49b69c1, 0xe49b69c1 ^ 0x0b252ea7, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
         0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
         0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
         0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
@@ -86,7 +87,7 @@
     const MARKDOWN_ZAP_LINK_RE = /^\[[\s\S]+\]\(([^()\s]+)\)[.,;:!?]*$/;
     const EMBEDDED_NAH_TOKEN_RE = /https?:\/\/[^\s<>")\]]+#(?:nah|bitcoin)(?::|%3a)[^\s<>")\]]+|#?(?:nah|bitcoin)(?::|%3a)(?:\/\/|%2f%2f)?[^\s<>")\]]+|(?:bc1|tb1|bcrt1)[a-z0-9]{11,87}/gi;
     const EMBEDDED_BECH32_SCAN_RE = /(?:^|[^a-z0-9])((?:bc1|tb1|bcrt1)[a-z0-9]{11,87})/gi;
-    const STATION_ENDPOINT_SUFFIX_RE = /\/(?:station\/v1(?:\/(?:info|healthz|quote|board|(?:state|coins|por\/proof|receipt|faucet\/challenge)(?:\/[^/]+)?))?|info|healthz)$/i;
+    const STATION_ENDPOINT_SUFFIX_RE = /\/(?:station\/v1(?:\/(?:info|healthz|quote|board(?:\/post\/[^/]+)?|(?:p|state|coins|por\/proof|receipt|faucet\/challenge)(?:\/[^/]+)?))?|p\/[^/]+|info|healthz)$/i;
     const RECEIPT_URL_RE = /^(https?:\/\/[^\s?#]+?)\/(?:station\/v1\/)?receipt\/([0-9a-f]{32})\/?$/i;
     const STATE_OR_PROOF_URL_RE = /^(https?:\/\/[^\s?#]+?)\/(?:station\/v1\/)?(?:state|por\/proof)\/(bc1p[a-z0-9]{11,87})\/?$/i;
     const EXPLORER_TX_URL_RE = /\/tx\/([0-9a-f]{64})(?:[/?#]|$)/i;
@@ -895,9 +896,10 @@
 
         const schemeEnd = s.indexOf("://");
         const pathStart = schemeEnd >= 0 ? s.indexOf("/", schemeEnd + 3) : -1;
-        if (pathStart >= 0 && !s.includes("?") && !s.includes("#")) {
-            const rawPath = s.slice(pathStart).replace(/\/+$/, "");
-            if (!rawPath.split("/").includes("..")) {
+        if (pathStart >= 0 && !s.includes("#")) {
+            const qPos = s.indexOf("?", pathStart);
+            const rawPath = (qPos >= 0 ? s.slice(pathStart, qPos) : s.slice(pathStart)).replace(/\/+$/, "");
+            if (!rawPath.split("/").includes("..") && (qPos < 0 || STATION_ENDPOINT_SUFFIX_RE.test(rawPath))) {
                 s = s.slice(0, pathStart) + rawPath.replace(STATION_ENDPOINT_SUFFIX_RE, "");
             }
         }
@@ -963,16 +965,28 @@
         return s.includes("?") ? s.replace(/^(nah|bitcoin)%3a(?:%2f%2f)?/i, "$1:") : tryDecodePercentOnce(s);
     }
 
-    function resolveWebQrBaseUrl(loc, cleanUri) {
+    function resolvePublicWebAppBaseUrl(targetStationUrl = "", loc = undefined) {
         const defaultBase = "https://pay.nahkahmotors.com/";
-        if (!loc || (loc.protocol !== "https:" && loc.protocol !== "http:")) return defaultBase;
-        if (isLoopbackHost(loc.hostname || "")) {
-            const stMatch = /[?&]station=([^&#]+)/i.exec(cleanUri);
-            const uriTargetsLoop = Boolean(stMatch && stMatch[1] && isLoopbackStationUrl(tryDecodePercentOnce(stMatch[1])));
-            if (!uriTargetsLoop) return defaultBase;
+        let effLoc = loc;
+        if (effLoc === undefined) {
+            try { effLoc = window.location; } catch (e) { effLoc = null; }
         }
-        const cleanPath = String(loc.pathname || "/").replace(/\/index\.html?$/i, "/");
-        return `${loc.origin}${cleanPath.startsWith("/") ? cleanPath : "/" + cleanPath}`;
+        if (!effLoc || (effLoc.protocol !== "https:" && effLoc.protocol !== "http:")) return defaultBase;
+        if (isLoopbackHost(effLoc.hostname || "")) {
+            if (!targetStationUrl || !isLoopbackStationUrl(targetStationUrl)) return defaultBase;
+        }
+        const strippedPath = String(effLoc.pathname || "/")
+            .replace(/\/(?:station\/v1\/)?p\/[^/]+\/?$/i, "/")
+            .replace(/\/index\.html?$/i, "/");
+        const leadPath = strippedPath.startsWith("/") ? strippedPath : ("/" + strippedPath);
+        const cleanPath = leadPath.endsWith("/") ? leadPath : (leadPath + "/");
+        return `${effLoc.origin}${cleanPath}`;
+    }
+
+    function resolveWebQrBaseUrl(loc, cleanUri) {
+        const stMatch = /[?&]station=([^&#]+)/i.exec(String(cleanUri ?? ""));
+        const targetSt = (stMatch && stMatch[1]) ? tryDecodePercentOnce(stMatch[1]) : "";
+        return resolvePublicWebAppBaseUrl(targetSt, loc === undefined ? null : loc);
     }
 
     function encodeNahWebQrUrl(rawNahUri) {
@@ -1866,7 +1880,7 @@
         return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${total} ${total}" shape-rendering="crispEdges" role="img" aria-label="Payment QR code"><rect width="${total}" height="${total}" fill="#ffffff"/><g fill="#000000">${rects.join("")}</g></svg>`;
     }
 
-    // --- 6. TIMEOUT TRANSPORT, VERIFIED BIP-39 WORDLIST, 1-TAP TEST WALLET & BIP-86 AES-GCM VAULT ---
+    // --- 6. TIMEOUT TRANSPORT, VERIFIED BIP-39 WORDLIST, SESSIONSTORAGE STARTER WALLET & BIP-86 AES-GCM VAULT ---
     async function requestRawWithTimeout(url, opts = {}, timeoutMs = 10000) {
         const ctrl = new AbortController();
         const timer = setTimeout(() => ctrl.abort(), Math.max(1500, Number(timeoutMs) || 10000));
@@ -2168,6 +2182,46 @@
         );
     }
 
+    function isValidEphemeralStarterEnvelope(v) {
+        return Boolean(
+            v && typeof v === "object" && Number(v.v) === 1 &&
+            isHexStr(v.k, 64) &&
+            isHexStr(v.iv, 24) &&
+            typeof v.ct === "string" && v.ct.length >= 32 && isEvenHexStr(v.ct) &&
+            Number.isFinite(Number(v.exp)) && Number(v.exp) > 0
+        );
+    }
+
+    function wipeEphemeralStarterSessionStorage() {
+        try { sessionStorage.removeItem(EPHEMERAL_STARTER_SESSION_KEY); } catch (e) {}
+    }
+
+    function readEphemeralStarterEnvelope() {
+        try {
+            const raw = sessionStorage.getItem(EPHEMERAL_STARTER_SESSION_KEY);
+            if (!raw) return null;
+            const parsed = JSON.parse(raw);
+            if (isValidEphemeralStarterEnvelope(parsed) && Date.now() <= Number(parsed.exp)) {
+                return parsed;
+            }
+        } catch (e) {}
+        wipeEphemeralStarterSessionStorage();
+        return null;
+    }
+
+    function touchEphemeralStarterExpiry(nextExpMs) {
+        if (!ephemeralGeneratedSession || !sessionAesKey) return;
+        try {
+            const raw = sessionStorage.getItem(EPHEMERAL_STARTER_SESSION_KEY);
+            if (!raw) return;
+            const parsed = JSON.parse(raw);
+            if (isValidEphemeralStarterEnvelope(parsed)) {
+                parsed.exp = Number(nextExpMs);
+                sessionStorage.setItem(EPHEMERAL_STARTER_SESSION_KEY, JSON.stringify(parsed));
+            }
+        } catch (e) {}
+    }
+
     function readStoredVaultEnvelope() {
         try {
             const raw = localStorage.getItem(POCKET_VAULT_STORAGE_KEY);
@@ -2180,6 +2234,7 @@
     }
 
     const hasStoredVault = () => readStoredVaultEnvelope() !== null;
+    const hasEphemeralStarterSession = () => !hasStoredVault() && readEphemeralStarterEnvelope() !== null;
     const isEphemeralGeneratedSession = () => Boolean(ephemeralGeneratedSession && sessionAesKey);
 
     function getGuardState() {
@@ -2220,7 +2275,10 @@
         tabHiddenAt = document.hidden ? nowMs : 0;
     }
 
-    function lockSessionRamKey() {
+    function lockSessionRamKey(preserveEphemeralReload = false) {
+        if (!preserveEphemeralReload) {
+            wipeEphemeralStarterSessionStorage();
+        }
         ephemeralGeneratedSession = false;
         sessionAesKey = null;
         zeroize(sessionVaultIv, sessionVaultCt);
@@ -2234,16 +2292,16 @@
         }
     }
 
-    function triggerSessionAutoLock() {
+    function triggerSessionAutoLock(preserveEphemeralReload = false) {
         const hadSession = Boolean(sessionAesKey);
-        lockSessionRamKey();
-        if (hadSession && typeof autoLockCallback === "function") autoLockCallback();
+        lockSessionRamKey(preserveEphemeralReload);
+        if (hadSession && !preserveEphemeralReload && typeof autoLockCallback === "function") autoLockCallback();
     }
 
     function isSessionUnlocked() {
         if (!sessionAesKey || !sessionVaultIv || !sessionVaultCt) return false;
         if (Date.now() > sessionExpiresAt) {
-            triggerSessionAutoLock();
+            triggerSessionAutoLock(false);
             return false;
         }
         return true;
@@ -2262,8 +2320,9 @@
         const now = Date.now();
         sessionExpiresAt = now + SESSION_IDLE_MS;
         tabHiddenAt = document.hidden ? now : 0;
+        touchEphemeralStarterExpiry(sessionExpiresAt);
         if (sessionTimer) clearTimeout(sessionTimer);
-        sessionTimer = setTimeout(triggerSessionAutoLock, SESSION_IDLE_MS);
+        sessionTimer = setTimeout(() => triggerSessionAutoLock(false), SESSION_IDLE_MS);
     }
 
     document.addEventListener("visibilitychange", () => {
@@ -2277,16 +2336,17 @@
             const now = Date.now();
             const expired = (sessionExpiresAt > 0 && now > sessionExpiresAt) || (tabHiddenAt > 0 && (now - tabHiddenAt) > BACKGROUND_LOCK_MS);
             tabHiddenAt = 0;
-            if (expired) triggerSessionAutoLock();
+            if (expired) triggerSessionAutoLock(false);
         }
     });
 
+    // Browsers fire pagehide on F5 / pull-to-refresh as well as tab close: clear RAM buffers while preserving sessionStorage for reload recovery.
     window.addEventListener("pagehide", () => {
-        if (sessionAesKey) triggerSessionAutoLock();
+        if (sessionAesKey) lockSessionRamKey(Boolean(ephemeralGeneratedSession));
     });
 
     function wipeStoredVaultAndSession() {
-        lockSessionRamKey();
+        lockSessionRamKey(false);
         setGuardState(0, 0);
         try { localStorage.removeItem(POCKET_VAULT_STORAGE_KEY); } catch (e) {}
     }
@@ -2324,6 +2384,7 @@
                     )
                 );
 
+                wipeEphemeralStarterSessionStorage();
                 ephemeralGeneratedSession = false;
                 activateVaultSessionRam(aesKey, iv, ctBytes);
 
@@ -2359,21 +2420,82 @@
     }
 
     async function createEphemeralTaprootSession() {
-        assertCipherApiReady();
-        if (hasStoredVault()) {
-            throw new Error("You already have a saved password-locked Pocket in this browser — unlock it with your password instead.");
-        }
-        const words = await generateRandomBip39Words(12);
-        const randBytes = cipherApi.getRandomValues(new Uint8Array(18));
-        const tempSessionKey = `${bytesToHex(randBytes)}A1!`;
-        zeroize(randBytes);
-        try {
-            const { account } = await importAndEncryptTaprootWallet(words, tempSessionKey, false);
-            ephemeralGeneratedSession = true;
-            return { account };
-        } finally {
-            words.fill("");
-        }
+        return await withVaultLock("Pocket creation is already in progress — please wait.", async () => {
+            if (hasStoredVault()) {
+                throw new Error("You already have a saved password-locked Pocket in this browser — unlock it with your password instead.");
+            }
+            const words = await generateRandomBip39Words(12);
+            let plainBytes = null;
+            let rawKey32 = null;
+            try {
+                plainBytes = utf8Bytes(words.join(" "));
+                words.fill("");
+                const { account } = await deriveTweakedTaprootKeyMaterial(plainBytes, false);
+
+                rawKey32 = cipherApi.getRandomValues(new Uint8Array(32));
+                const iv = cipherApi.getRandomValues(new Uint8Array(12));
+                const aesKey = await cipherApi.subtle.importKey(
+                    "raw", rawKey32, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]
+                );
+                const ctBytes = new Uint8Array(
+                    await cipherApi.subtle.encrypt(
+                        { name: "AES-GCM", iv, additionalData: utf8Bytes(POCKET_VAULT_AAD) },
+                        aesKey,
+                        plainBytes
+                    )
+                );
+
+                wipeEphemeralStarterSessionStorage();
+                activateVaultSessionRam(aesKey, iv, ctBytes);
+                ephemeralGeneratedSession = true;
+                try {
+                    sessionStorage.setItem(EPHEMERAL_STARTER_SESSION_KEY, JSON.stringify({
+                        v: 1,
+                        k: bytesToHex(rawKey32),
+                        iv: bytesToHex(iv),
+                        ct: bytesToHex(ctBytes),
+                        exp: sessionExpiresAt
+                    }));
+                } catch (e) {}
+                return { account };
+            } finally {
+                words.fill("");
+                zeroize(plainBytes, rawKey32);
+            }
+        });
+    }
+
+    async function restoreEphemeralTaprootSession() {
+        return await withVaultLock("Pocket session restore is in progress — please wait.", async () => {
+            if (hasStoredVault()) {
+                wipeEphemeralStarterSessionStorage();
+                return null;
+            }
+            const env = readEphemeralStarterEnvelope();
+            if (!env) return null;
+
+            let rawKey32 = null;
+            let iv = null;
+            let ct = null;
+            try {
+                rawKey32 = hexToBytes(env.k);
+                iv = hexToBytes(env.iv);
+                ct = hexToBytes(env.ct);
+                const aesKey = await cipherApi.subtle.importKey(
+                    "raw", rawKey32, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]
+                );
+                const { account } = await decryptVaultAndDerive(aesKey, iv, ct, false);
+                activateVaultSessionRam(aesKey, iv, ct);
+                ephemeralGeneratedSession = true;
+                touchEphemeralStarterExpiry(sessionExpiresAt);
+                return { account };
+            } catch (e) {
+                lockSessionRamKey(false);
+                return null;
+            } finally {
+                zeroize(rawKey32, iv, ct);
+            }
+        });
     }
 
     async function revealEphemeralSessionWords(expectedAddress = "") {
@@ -2403,6 +2525,13 @@
     }
 
     async function persistEphemeralSessionWithPassword(password, expectedAddress = "") {
+        try {
+            const probeKey = "__nah_pay_ls_probe__";
+            localStorage.setItem(probeKey, "1");
+            localStorage.removeItem(probeKey);
+        } catch (e) {
+            throw new Error("Browser storage is blocked (Private Browsing mode) — copy your 12 seed words to physical paper instead.");
+        }
         const words = await revealEphemeralSessionWords(expectedAddress);
         try {
             const res = await importAndEncryptTaprootWallet(words, password, true);
@@ -2449,6 +2578,7 @@
 
                 const aesKey = await deriveVaultAesKey(pwdBytes, salt, Number(vaultObj.iterations), ["decrypt"]);
                 const { account } = await decryptVaultAndDerive(aesKey, iv, ct, false);
+                wipeEphemeralStarterSessionStorage();
                 ephemeralGeneratedSession = false;
                 activateVaultSessionRam(aesKey, iv, ct);
                 return account;
@@ -2549,14 +2679,17 @@
             coerceStationInputUrl("[::1]:8090", true) !== "http://[::1]:8090" ||
             coerceStationInputUrl("https://station.nahkahmotors.com/station/v1/info", true) !== DEF_ST ||
             coerceStationInputUrl("https://station.nahkahmotors.com/station/v1/board", true) !== DEF_ST ||
+            coerceStationInputUrl("https://station.nahkahmotors.com/p/ep0-timechain-micro-zaps?c=cmt-1", true) !== DEF_ST ||
             coerceStationInputUrl("station.nahkahmotors.com/healthz/", true) !== DEF_ST ||
             coerceStationInputUrl(`https://station.nahkahmotors.com/station/v1/state/${VEC_ADDR}`, true) !== DEF_ST ||
             coerceStationInputUrl(`https://pay.nahkahmotors.com/#${safeUri}`, true) !== DEF_ST ||
             coerceStationInputUrl("[Genesis](https://station.nahkahmotors.com/station/v1/info)", true) !== DEF_ST ||
             tryNormalizeStationUrl("javascript:alert(1)", true) !== "" ||
-            canSwitchToStationUrl("http://127.0.0.1:8090", DEF_ST) || !canSwitchToStationUrl(DEF_ST, DEF_ST)
+            canSwitchToStationUrl("http://127.0.0.1:8090", DEF_ST) || !canSwitchToStationUrl(DEF_ST, DEF_ST) ||
+            !isValidEphemeralStarterEnvelope({ v: 1, k: "aa".repeat(32), iv: "bb".repeat(12), ct: "cc".repeat(32), exp: Date.now() + 5000 }) ||
+            isValidEphemeralStarterEnvelope({ v: 1, k: "aa".repeat(31), iv: "bb".repeat(12), ct: "cc".repeat(32), exp: Date.now() + 5000 })
         ) {
-            throw new Error("Formatter, IPv6/SSRF & URL guard self-test failed.");
+            throw new Error("Formatter, IPv6/SSRF, starter envelope & URL guard self-test failed.");
         }
 
         const vecBytes = utf8Bytes("abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about");
@@ -2569,10 +2702,11 @@
             const loopUri = encodeNahPaymentUri({ recipientAddress: VEC_ADDR, stationUrl: "http://127.0.0.1:8090" });
             if (
                 resolveWebQrBaseUrl({ protocol: "https:", hostname: "pay.nahkahmotors.com", origin: "https://pay.nahkahmotors.com", pathname: "/index.html" }, safeUri) !== "https://pay.nahkahmotors.com/" ||
+                resolvePublicWebAppBaseUrl(DEF_ST, { protocol: "https:", hostname: "pay.nahkahmotors.com", origin: "https://pay.nahkahmotors.com", pathname: "/p/ep0-timechain-micro-zaps" }) !== "https://pay.nahkahmotors.com/" ||
                 resolveWebQrBaseUrl({ protocol: "http:", hostname: "localhost", origin: "http://localhost:8080", pathname: "/index.html" }, safeUri) !== "https://pay.nahkahmotors.com/" ||
                 resolveWebQrBaseUrl({ protocol: "http:", hostname: "127.0.0.1", origin: "http://127.0.0.1:8080", pathname: "/index.html" }, loopUri) !== "http://127.0.0.1:8080/"
             ) {
-                throw new Error("Web QR base URL normalization self-test failed.");
+                throw new Error("Web QR & public app base URL normalization self-test failed.");
             }
 
             const decProse = decodeNahPaymentUri(`Zap me on Stacker News: [⚡ Zap [100k] nahs](https://pay.nahkahmotors.com/#${safeUri}).`, DEF_ST, true);
@@ -2670,17 +2804,18 @@
         putBoundedLru, escapeHtml, normLower, truncateUtf8Str, isHexStr, cleanHex64,
         cmpBigAsc, cmpBigDesc, parseNonNegBigInt, nahBig, parseStrictNahAmount, computeOperatorFeeNah,
         toJsonSafeInt, formatNahInt, formatSatsInt, formatReceiptMatchCode,
-        isValidP2trAddress, getForbiddenRecipientReason, explainInvalidRecipientAddress,
+        isValidP2trAddress, getNumsColdAddress, getForbiddenRecipientReason, explainInvalidRecipientAddress,
         normalizeStationUrl, normalizeOptionalStationUrl, tryNormalizeStationUrl, coerceStationInputUrl,
         isLoopbackStationUrl, canSwitchToStationUrl, inspectStationUrlBinding,
-        encodeNahPaymentUri, encodeNahWebQrUrl, unwrapNahPaymentInput, decodeNahPaymentUri,
+        resolvePublicWebAppBaseUrl, encodeNahPaymentUri, encodeNahWebQrUrl, unwrapNahPaymentInput, decodeNahPaymentUri,
         parsePublicLookupQuery, tryParseNahInput, createBoundUriTracker, syncBoundUriTracker,
         verifyPaymentReceipt, verifyPorRootDetailed, verifyPorLeafProofDetailed,
         hasLeadingZeroBits, solveFaucetPowChallenge,
         buildQrSvgHtml, requestRawWithTimeout,
         ensureWordlistReady, isWordlistReady, matchBip39WordsByPrefix, getValidNextBip39Letters,
         validateMnemonic, generateRandomBip39Words, evaluatePasswordStrength, hasStoredVault,
-        isEphemeralGeneratedSession, createEphemeralTaprootSession,
+        isEphemeralGeneratedSession, hasEphemeralStarterSession,
+        createEphemeralTaprootSession, restoreEphemeralTaprootSession,
         revealEphemeralSessionWords, persistEphemeralSessionWithPassword,
         isSessionUnlocked, isSessionReadyForBackgroundHandoff, refreshSessionTimeout,
         lockSessionRamKey, wipeStoredVaultAndSession, importAndEncryptTaprootWallet, unlockStoredTaprootWallet,
