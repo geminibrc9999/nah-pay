@@ -1,4 +1,4 @@
-// nah-pay-core.js (v6.8) — Layer 1B: SegWit Wire, Runestones, Dual-Explorer Tracer, Fast-Path Timechain Vault Verifier & Tx Builders
+// nah-pay-core.js (v6.8.8) — Layer 1B: SegWit Wire, Runestones, Dual-Explorer Tracer, Fast-Path Timechain Vault Verifier & Tx Builders
 
 (function () {
     "use strict";
@@ -464,7 +464,7 @@
         return Array.isArray(data) ? data : [];
     }
 
-    // --- 3. SEGWIT WIRE CODEC & TAG-22 RUNESTONE ENGINE ---
+    // --- 3. SEGWIT WIRE CODEC & CANONICAL `ord` TAG-22 RUNESTONE ENGINE ---
     function u32le(n) {
         const b = new Uint8Array(4);
         new DataView(b.buffer).setUint32(0, n >>> 0, true);
@@ -754,6 +754,10 @@
             return vals;
         };
 
+        takeTag(20n, 2, (v) => v[0] <= MAX_U64 && v[1] <= MAX_U32 && !(v[0] === 0n && v[1] > 0n));
+        const ptrVals = takeTag(22n, 1, (v) => v[0] < BigInt(outs.length));
+        const pointerVo = ptrVals ? Number(ptrVals[0]) : null;
+
         const flagVals = takeTag(2n, 1);
         let flags = flagVals ? flagVals[0] : 0n;
         const etching = (flags & 0b001n) !== 0n;
@@ -761,19 +765,19 @@
         flags &= etching ? ~0b111n : ~0b001n;
         if (flags !== 0n) return cenotaph();
 
-        takeTag(4n, 1);
-        const pmVals = takeTag(6n, 1);
-        const capVals = takeTag(8n, 1);
-        const amtVals = takeTag(10n, 1);
-        for (const t of [12n, 14n, 16n, 18n]) takeTag(t, 1, (v) => v[0] <= MAX_U64);
-        takeTag(20n, 2, (v) => v[0] <= MAX_U64 && v[1] <= MAX_U32 && !(v[0] === 0n && v[1] > 0n));
-        const ptrVals = takeTag(22n, 1, (v) => v[0] < BigInt(outs.length));
-        const pointerVo = ptrVals ? Number(ptrVals[0]) : null;
-
         if (etching) {
+            takeTag(4n, 1);
+            const pmVals = takeTag(6n, 1);
+            let capVals = null;
+            let amtVals = null;
+            if (terms) {
+                capVals = takeTag(8n, 1);
+                amtVals = takeTag(10n, 1);
+                for (const t of [12n, 14n, 16n, 18n]) takeTag(t, 1, (v) => v[0] <= MAX_U64);
+            }
             const premine = pmVals ? pmVals[0] : 0n;
-            const cap = (terms && capVals) ? capVals[0] : 0n;
-            const amt = (terms && amtVals) ? amtVals[0] : 0n;
+            const cap = capVals ? capVals[0] : 0n;
+            const amt = amtVals ? amtVals[0] : 0n;
             if (premine + (cap * amt) > MAX_U128) return cenotaph();
         }
         for (const k of fields.keys()) {
@@ -2455,13 +2459,36 @@
                 { value: 1200n, scriptPubKey: sampleSpk }
             ];
             const rsExact = allocateRunestoneNahOutputs(tag22Outs, null);
+
+            const edictPayload = encodeNahRunestoneSpk([{ amount: 100000n, outputIndex: 1 }], 2).subarray(3);
+            const oddPayload = concatBytes(new Uint8Array([0x01, 0x05, 0x63, 0x07]), edictPayload);
+            const oddOuts = [
+                { value: 0n, scriptPubKey: concatBytes(new Uint8Array([0x6a, 0x5d, oddPayload.length]), oddPayload) },
+                { value: 546n, scriptPubKey: sampleSpk }
+            ];
+            const rsOdd = allocateRunestoneNahOutputs(oddOuts, 100000n);
+            const cenotaphSpks = [
+                new Uint8Array([0x6a, 0x5d, 0x02, 0x06, 0x01]),
+                new Uint8Array([0x6a, 0x5d, 0x02, 0x04, 0x01]),
+                new Uint8Array([0x6a, 0x5d, 0x02, 0x08, 0x01]),
+                new Uint8Array([0x6a, 0x5d, 0x02, 0x02, 0x02]),
+                new Uint8Array([0x6a, 0x5d, 0x04, 0x02, 0x01, 0x08, 0x01]),
+                new Uint8Array([0x6a, 0x5d, 0x04, 0x02, 0x01, 0x0c, 0x01])
+            ];
+            const allCenotaphsBurned = cenotaphSpks.every((spk) => {
+                const outs = [{ value: 0n, scriptPubKey: spk }, { value: 546n, scriptPubKey: sampleSpk }];
+                return allocateRunestoneNahOutputs(outs, 100000n).status === "CENOTAPH" && !canVoutCarryRunestoneNah(outs, 1);
+            });
+
             if (
                 !isOpReturnSpk(tag22Outs[0].scriptPubKey) || !isRunestoneSpk(tag22Outs[0].scriptPubKey) ||
                 isOpReturnSpk(sampleSpk) || isRunestoneSpk(sampleSpk) ||
                 rsExact.openVouts.size !== 0 || rsExact.alloc.get(1) !== 100000n ||
-                canVoutCarryRunestoneNah(tag22Outs, 0) || !canVoutCarryRunestoneNah(tag22Outs, 1) || canVoutCarryRunestoneNah(tag22Outs, 2)
+                canVoutCarryRunestoneNah(tag22Outs, 0) || !canVoutCarryRunestoneNah(tag22Outs, 1) || canVoutCarryRunestoneNah(tag22Outs, 2) ||
+                rsOdd.status !== "OK" || rsOdd.alloc.get(1) !== 100000n ||
+                !allCenotaphsBurned
             ) {
-                throw new Error("Runestone Tag 22 pointer & output-carry predicate self-test failed.");
+                throw new Error("Runestone Tag 22 pointer, ord Etching/Terms gating & Cenotaph self-test failed.");
             }
 
             const numsVault = getNumsColdAddress();
