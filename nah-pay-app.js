@@ -1,9 +1,10 @@
-// nah-pay-app.js (v6.8.7) — Layer 3D: 4-Tab Router, Permalink & #nah: Deep-Link Controller, Multi-Tab Zap Handoff, Live QR Drawers & Boot Orchestrator
+// nah-pay-app.js (v6.8.8) — Layer 3D: 4-Tab Router, /p/<id> & #post: Permalink Router, #nah: Deep-Link Controller, Multi-Tab Zap Handoff, Live QR Drawers & Boot Orchestrator
 
 (function () {
     "use strict";
 
     const BUILD_ID = "6.8";
+    const APP_VERSION_LABEL = "v6.8.8";
     const RECV_POLL_MS = 2800;
     const RECV_UNSYNCED_INFO_REFRESH_MS = 10000;
     const AUTO_SYNC_THROTTLE_MS = 10000;
@@ -24,7 +25,7 @@
 
     const TAB_TO_HASH = Object.freeze({
         "tab-intro": "#why",
-        "tab-zaps": "#zaps",
+        "tab-zaps": "#forum",
         "tab-pocket": "#pocket",
         "tab-merchant": "#merchant"
     });
@@ -103,6 +104,26 @@
         !P.getUnlockedInternalAddressReason() &&
         K && K.isSessionUnlocked()
     );
+
+    function getCleanAppPathname() {
+        let rawPath = "/";
+        try { rawPath = String(window.location.pathname || "/"); } catch (e) {}
+        const stripped = rawPath.replace(/\/(?:station\/v1\/)?p\/[^/]+\/?$/i, "/");
+        return stripped.startsWith("/") ? stripped : ("/" + stripped);
+    }
+
+    function replaceBrowserLocationHash(hashStr = "") {
+        try {
+            if (window.history && typeof window.history.replaceState === "function") {
+                const cleanPath = getCleanAppPathname();
+                const target = `${cleanPath}${hashStr}`;
+                const cur = `${window.location.pathname || "/"}${window.location.search || ""}${window.location.hash || ""}`;
+                if (cur !== target) {
+                    window.history.replaceState(null, "", target);
+                }
+            }
+        } catch (e) {}
+    }
 
     // --- 2. SHARED AUDIO CHIME & SCREEN WAKELOCK ---
     function primeAudioContext() {
@@ -190,12 +211,7 @@
     }
 
     function clearAddressBarDeepLink(keepPocketHash = false) {
-        try {
-            if (window.history && typeof window.history.replaceState === "function") {
-                const hash = keepPocketHash ? "#pocket" : "";
-                window.history.replaceState(null, "", `${window.location.pathname || "/"}${hash}`);
-            }
-        } catch (e) {}
+        replaceBrowserLocationHash(keepPocketHash ? "#pocket" : "");
     }
 
     function doesUriMatchSettlement(rawUri, info) {
@@ -632,16 +648,11 @@
         }
 
         if (updateUrlHash && !pendingDeepLinkUri) {
-            const openThreadPid = (tabId === "tab-zaps" && F && typeof F.getActiveThreadPostId === "function")
-                ? F.getActiveThreadPostId()
-                : "";
-            const desiredHash = openThreadPid
-                ? F.buildForumHash(openThreadPid)
+            const desiredHash = (tabId === "tab-zaps" && F && typeof F.getDesiredForumHash === "function")
+                ? F.getDesiredForumHash()
                 : (TAB_TO_HASH[tabId] || "");
-            if (desiredHash && window.location.hash !== desiredHash) {
-                try {
-                    window.history.replaceState(null, "", `${window.location.pathname || "/"}${desiredHash}`);
-                } catch (e) {}
+            if (desiredHash) {
+                replaceBrowserLocationHash(desiredHash);
             }
         }
 
@@ -960,20 +971,18 @@
                 const senderLabel = peerName
                     ? `${esc(peerName)} (${P.shortAddress(senderClean)})`
                     : P.shortAddress(senderClean);
-                const copySenderBtn = M
-                    ? ` ${M.renderPayerActionButtonsHtml(senderClean, stUrl, { allowZap: false, onDarkBg: true, stationInfoObj: stInfo })}`
+                const senderActionsHtml = M
+                    ? ` ${M.renderPayerActionButtonsHtml(senderClean, stUrl, { allowZap: false, allowInspect: true, onDarkBg: true, stationInfoObj: stInfo })}`
                     : "";
                 const isOnChain = rail === "POCKET_WITHDRAW" || rail === "SPONSORED_WITHDRAW";
 
-                if (M) {
-                    M.prependPaidBannerTap(recentRecvTapHtmls, paidBannerEl, {
-                        headline: recvTapCount > 1
-                            ? `✅ ZAP #${recvTapCount}: +${K.formatNahInt(amtBig)} RECEIVED!`
-                            : `✅ +${K.formatNahInt(amtBig)} RECEIVED!`,
-                        matchCode: K.formatReceiptMatchCode(tid),
-                        detailHtml: `${isOnChain ? "Bitcoin Timechain Payout" : "Receipt Verified"} • From: ${senderLabel}${copySenderBtn} • ${esc(P.formatLocalTime(tx.created_at, true))}${P.renderReceiptProofAnchorHtml(stUrl, tid, true)}`
-                    });
-                }
+                P.prependPaidBannerTap(recentRecvTapHtmls, paidBannerEl, {
+                    headline: recvTapCount > 1
+                        ? `✅ ZAP #${recvTapCount}: +${K.formatNahInt(amtBig)} RECEIVED!`
+                        : `✅ +${K.formatNahInt(amtBig)} RECEIVED!`,
+                    matchCode: K.formatReceiptMatchCode(tid),
+                    detailHtml: `${isOnChain ? "Bitcoin Timechain Payout" : "Receipt Verified"} • From: ${senderLabel}${senderActionsHtml} • ${esc(P.formatLocalTime(tx.created_at, true))}${P.renderReceiptProofAnchorHtml(stUrl, tid, true)}`
+                });
             }
         };
 
@@ -1148,20 +1157,18 @@
             }
         });
 
-        if (M) {
-            M.bindQrStageControls({
-                webBtnId: "btn-recv-mode-web",
-                rawBtnId: "btn-recv-mode-raw",
-                copyBtnId: "btn-copy-recv-uri",
-                printBtnId: "btn-print-recv-qr",
-                setFormat: (fmt) => { recvQrFormat = fmt; render(); },
-                getFormat: () => recvQrFormat,
-                getPayload: () => curDisplayedUri,
-                rawCopiedLabel: "✓ WALLET LINK COPIED!",
-                webCopiedLabel: "✓ ZAP LINK COPIED!",
-                touchOnPrint: true
-            });
-        }
+        P.bindQrStageControls({
+            webBtnId: "btn-recv-mode-web",
+            rawBtnId: "btn-recv-mode-raw",
+            copyBtnId: "btn-copy-recv-uri",
+            printBtnId: "btn-print-recv-qr",
+            setFormat: (fmt) => { recvQrFormat = fmt; render(); },
+            getFormat: () => recvQrFormat,
+            getPayload: () => curDisplayedUri,
+            rawCopiedLabel: "✓ WALLET LINK COPIED!",
+            webCopiedLabel: "✓ ZAP LINK COPIED!",
+            touchOnPrint: true
+        });
         D.bindNahAmountInput(aInp, render);
         if (mInp) {
             mInp.oninput = () => {
@@ -1182,7 +1189,7 @@
         scheduleRecvPoll(initSnapFresh ? RECV_POLL_MS : 400);
     }
 
-    // --- 5. PERMALINK & DEEP-LINK HASH INSPECTOR, GLOBAL DELEGATION & BOOT ---
+    // --- 5. /p/<id> & #post: PERMALINK ROUTER, #nah: DEEP-LINK INSPECTOR, GLOBAL DELEGATION & BOOT ---
     function bindTabNavigationSync() {
         document.addEventListener("click", (e) => {
             const targetEl = (e.target && e.target.nodeType === 1) ? e.target : (e.target && e.target.parentElement);
@@ -1205,23 +1212,38 @@
     function inspectIncomingRoute(allowQueryFallback = false) {
         let rawCandidate = "";
         let isExplicitPayment = false;
+        const curStation = P ? P.getActivePocketStationUrl() : "";
 
         try {
             const rawHash = String(window.location.hash || "");
             if (rawHash.length > 1) {
-                const forumRoute = F ? F.parseForumHashRoute(rawHash) : null;
+                const forumRoute = F ? F.parseForumHashRoute(rawHash, curStation) : null;
                 if (forumRoute) {
-                    return { tabId: "tab-zaps", forumRoute, uri: "", error: "" };
+                    return { tabId: "tab-zaps", forumRoute, fromPathRoute: false, uri: "", error: "" };
                 }
                 const hashBody = rawHash.replace(/^#+/, "").trim();
                 const tabMatch = HASH_TO_TAB[hashBody.toLowerCase()];
-                if (tabMatch) return { tabId: tabMatch, forumRoute: null, uri: "", error: "" };
+                if (tabMatch) return { tabId: tabMatch, forumRoute: null, fromPathRoute: false, uri: "", error: "" };
                 if (PAYMENT_HASH_PREFIX_RE.test(hashBody)) {
                     rawCandidate = K.unwrapNahPaymentInput(rawHash) || hashBody;
                     isExplicitPayment = true;
                 }
             }
             if (!isExplicitPayment && allowQueryFallback) {
+                if (F && typeof F.parseForumPathRoute === "function") {
+                    const pathRoute = F.parseForumPathRoute(window.location.pathname || "/", window.location.search || "", "");
+                    if (pathRoute) {
+                        let resolvedRoute = pathRoute;
+                        const sp = new URLSearchParams(window.location.search || "");
+                        const rawStParam = String(sp.get("station") || "").trim();
+                        if (rawStParam && typeof F.parseForumHashRoute === "function") {
+                            const synthHash = `#post:${pathRoute.postId}${pathRoute.commentId ? ":" + pathRoute.commentId : ""}@${encodeURIComponent(rawStParam)}`;
+                            const checked = F.parseForumHashRoute(synthHash, curStation);
+                            if (checked) resolvedRoute = checked;
+                        }
+                        return { tabId: "tab-zaps", forumRoute: resolvedRoute, fromPathRoute: true, uri: "", error: "" };
+                    }
+                }
                 const sp = new URLSearchParams(window.location.search || "");
                 for (const key of ["uri", "qr", "nah"]) {
                     if (sp.has(key)) {
@@ -1233,25 +1255,42 @@
                 }
             }
         } catch (e) {
-            return { tabId: "", forumRoute: null, uri: "", error: "" };
+            return { tabId: "", forumRoute: null, fromPathRoute: false, uri: "", error: "" };
         }
 
-        if (!isExplicitPayment) return { tabId: "", forumRoute: null, uri: "", error: "" };
+        if (!isExplicitPayment) return { tabId: "", forumRoute: null, fromPathRoute: false, uri: "", error: "" };
         if (!rawCandidate) {
-            return { tabId: "", forumRoute: null, uri: "", error: "Payment link is empty — ask the sender for a valid #nah: link." };
+            return { tabId: "", forumRoute: null, fromPathRoute: false, uri: "", error: "Payment link is empty — ask the sender for a valid #nah: link." };
         }
         try {
-            return { tabId: "", forumRoute: null, uri: decodeSafeIncomingNahUri(rawCandidate).nah_uri, error: "" };
+            return { tabId: "", forumRoute: null, fromPathRoute: false, uri: decodeSafeIncomingNahUri(rawCandidate).nah_uri, error: "" };
         } catch (err) {
-            return { tabId: "", forumRoute: null, uri: "", error: (err && err.message) || "Invalid #nah: payment link." };
+            return { tabId: "", forumRoute: null, fromPathRoute: false, uri: "", error: (err && err.message) || "Invalid #nah: payment link." };
         }
     }
 
     function handleIncomingRoute(isInitialBoot = false) {
         const route = inspectIncomingRoute(isInitialBoot);
         if (route.forumRoute && F) {
+            const fr = route.forumRoute;
+            if (fr.stationBlocked) {
+                replaceBrowserLocationHash("#forum");
+                openPayTab("tab-zaps", false, false);
+                if (P) {
+                    P.setNoticeBox(
+                        "signal-board-notice",
+                        "⚠️ <strong>Blocked Unsafe Forum Link:</strong> That link pointed to an invalid or private/localhost Station address.",
+                        true,
+                        "always"
+                    );
+                }
+                return route;
+            }
+            if (route.fromPathRoute && typeof F.buildForumHash === "function") {
+                replaceBrowserLocationHash(F.buildForumHash(fr.postId, fr.commentId, fr.stationUrl));
+            }
             openPayTab("tab-zaps", false, true);
-            F.openForumThread(route.forumRoute.postId, route.forumRoute.commentId, false);
+            F.openForumThread(fr.postId, fr.commentId, Boolean(route.fromPathRoute), fr.stationUrl);
             return route;
         }
         if (route.tabId) {
@@ -1294,6 +1333,12 @@
             ["[data-copy-box]", (el) => {
                 const box = byId(el.getAttribute("data-copy-box") || "");
                 if (box) P.copyTextWithFeedback(box.textContent || "", el, el.getAttribute("data-copied-label") || "✓ COPIED!");
+            }],
+            ["[data-open-ephemeral-save]", () => {
+                if (P.isPocketActionBusy()) return;
+                P.touchActivity();
+                if (activeTabId !== "tab-pocket") openPayTab("tab-pocket", true);
+                P.openEphemeralSaveForm();
             }],
             ["[data-retry-deeplink]", (el) => {
                 if (P.isPocketActionBusy() || D.isDrawerGateInFlight()) return;
@@ -1370,10 +1415,27 @@
         window.addEventListener("hashchange", () => { if (bootCompleted) handleIncomingRoute(false); });
 
         window.addEventListener("pageshow", (e) => {
-            if (e.persisted) {
-                if (P.getUnlockedAccount() && !K.isSessionUnlocked()) P.lockPocketSession(true);
-                else if (!P.getUnlockedAccount()) P.clearSensitiveInputs();
+            if (!e.persisted) return;
+            if (
+                !K.isSessionUnlocked() &&
+                !K.hasStoredVault() &&
+                typeof K.hasEphemeralStarterSession === "function" &&
+                K.hasEphemeralStarterSession()
+            ) {
+                K.restoreEphemeralTaprootSession().then((restored) => {
+                    if (restored && restored.account && restored.account.address) {
+                        P.restoreUnlockedEphemeralPocket(restored.account);
+                        if (F) F.syncFaucetButton();
+                    } else if (P.getUnlockedAccount()) {
+                        P.lockPocketSession(true);
+                    }
+                }).catch(() => {
+                    if (P.getUnlockedAccount()) P.lockPocketSession(true);
+                });
+                return;
             }
+            if (P.getUnlockedAccount() && !K.isSessionUnlocked()) P.lockPocketSession(true);
+            else if (!P.getUnlockedAccount()) P.clearSensitiveInputs();
         });
 
         window.addEventListener("online", () => {
@@ -1481,15 +1543,16 @@
 
     function renderBuildMismatchFallback(detailMsg) {
         const hashKey = String(window.location.hash || "").replace(/^#+/, "").trim().toLowerCase();
-        openPayTab(HASH_TO_TAB[hashKey] || "tab-pocket", false);
+        const fallbackTab = /^post:/i.test(hashKey) ? "tab-zaps" : (HASH_TO_TAB[hashKey] || "tab-pocket");
+        openPayTab(fallbackTab, false);
 
         const bannerHtml = `
-            <div>🔄 <strong>App Update Ready (v6.8.7):</strong> ${esc(detailMsg)}</div>
+            <div>🔄 <strong>App Update Ready (${esc(APP_VERSION_LABEL)}):</strong> ${esc(detailMsg)}</div>
             <button type="button" data-reload-page="1" class="btn-primary mt-2">
-                ↻ RELOAD LATEST VERSION (v6.8.7)
+                ↻ RELOAD LATEST VERSION (${esc(APP_VERSION_LABEL)})
             </button>
         `;
-        ["pocket-status-msg", "pos-status-msg"].forEach((id) => {
+        ["pocket-status-msg", "pos-status-msg", "signal-board-notice"].forEach((id) => {
             const el = byId(id);
             if (el) {
                 el.classList.add("notice-error");
@@ -1501,7 +1564,7 @@
         if (bootCard) bootCard.style.display = "none";
         const regCard = byId("pos-register-card");
         if (regCard) {
-            regCard.innerHTML = `<span class="txt-purple fw-700">🔄 Tap RELOAD LATEST VERSION below to finish updating all nah pay v6.8.7 scripts.</span>`;
+            regCard.innerHTML = `<span class="txt-purple fw-700">🔄 Tap RELOAD LATEST VERSION below to finish updating all nah pay ${esc(APP_VERSION_LABEL)} scripts.</span>`;
         }
     }
 
@@ -1521,7 +1584,7 @@
             !M || M.BUILD_ID !== BUILD_ID
         ) {
             renderBuildMismatchFallback(
-                "Your browser loaded a mix of cached and updated files — tap below (or hard-refresh with Cmd+Shift+R / Ctrl+F5) to load nah pay v6.8.7 cleanly."
+                `Your browser loaded a mix of cached and updated files — tap below (or hard-refresh with Cmd+Shift+R / Ctrl+F5) to load nah pay ${APP_VERSION_LABEL} cleanly.`
             );
             return;
         }
@@ -1536,7 +1599,14 @@
 
         const savedPocketSt = P.readStorageStr(P.POCKET_STATION_KEY);
         if (savedPocketSt) {
-            try { P.setActivePocketStationUrl(K.coerceStationInputUrl(savedPocketSt, true)); } catch (e) {}
+            try {
+                const candSt = K.coerceStationInputUrl(savedPocketSt, true);
+                let pageOrigin = "";
+                try { pageOrigin = String(window.location.origin || ""); } catch (e) {}
+                if (!K.isLoopbackStationUrl(candSt) || K.isLoopbackStationUrl(pageOrigin)) {
+                    P.setActivePocketStationUrl(candSt);
+                }
+            } catch (e) {}
         }
 
         P.loadSavedShopsFromStorage();
@@ -1558,20 +1628,36 @@
         M.init(appBridge);
         bindEvents();
         P.renderSavedShopsBar();
-        P.showPocketEntryOrUnlockScreen();
 
         try {
             await K.runSelfTest();
         } catch (selfTestErr) {
+            P.showPocketEntryOrUnlockScreen();
             openPayTab("tab-pocket", false);
             P.showPocketNotice(`🚨 <strong>Wallet Security Check Failed:</strong> ${esc((selfTestErr && selfTestErr.message) || "Open nah pay over HTTPS.")}`, true);
             return;
         }
 
+        let restoredStarter = false;
+        if (!K.hasStoredVault() && typeof K.hasEphemeralStarterSession === "function" && K.hasEphemeralStarterSession()) {
+            try {
+                const restored = await K.restoreEphemeralTaprootSession();
+                if (restored && restored.account && restored.account.address) {
+                    restoredStarter = Boolean(P.restoreUnlockedEphemeralPocket(restored.account));
+                    if (restoredStarter) F.syncFaucetButton();
+                }
+            } catch (e) {
+                restoredStarter = false;
+            }
+        }
+        if (!restoredStarter) {
+            P.showPocketEntryOrUnlockScreen();
+        }
+
         bootCompleted = true;
         initZapHandoffChannel();
         const route = handleIncomingRoute(true);
-        if (!route.tabId && !route.forumRoute && !route.uri && !route.error && K.hasStoredVault()) {
+        if (!route.tabId && !route.forumRoute && !route.uri && !route.error && (K.hasStoredVault() || P.getUnlockedAccount())) {
             openPayTab("tab-pocket", false);
         }
     }
