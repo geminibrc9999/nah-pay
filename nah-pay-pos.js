@@ -1,4 +1,4 @@
-// nah-pay-pos.js (v6.8.9) — Layer 3C: Keyless Shop Counter Register, Live QR Stage & Public bc1p / Receipt Inspector
+// nah-pay-pos.js (v6.9.0) — Layer 3C: Keyless Shop Counter Register, Live QR Stage & Public bc1p / Receipt Inspector
 
 (function () {
     "use strict";
@@ -48,6 +48,7 @@
 
     const posKnownReceiptsByStation = new Map();
     const posKnownForumRefsByStation = new Map();
+    const posCommentQuoteCache = new Map();
 
     const getActiveTabId = () => (appBridge && typeof appBridge.getActiveTabId === "function")
         ? appBridge.getActiveTabId()
@@ -104,7 +105,7 @@
         return normUrl;
     }
 
-    // --- 2. FORUM REFERENCE LINKS, RECEIPT CACHE & PAYER ACTION BUTTONS ---
+    // --- 2. FORUM REFERENCE LINKS, COMMENT QUOTE RESOLVER, RECEIPT CACHE & PAYER ACTION BUTTONS ---
     function sanitizeForumRef(rawRef) {
         if (!rawRef || typeof rawRef !== "object") return null;
         const pid = K.normLower(rawRef.post_id);
@@ -115,15 +116,80 @@
         return { post_id: pid, comment_id: cid, post_title: postTitle };
     }
 
-    function renderForumRefLinkHtml(rawRef, stationUrl = activePosStationUrl) {
-        const ref = sanitizeForumRef(rawRef);
-        if (!ref) return "";
+    function buildForumRefAttrs(ref, stationUrl = activePosStationUrl) {
         const normSt = K.tryNormalizeStationUrl(stationUrl, true);
         const stSuffix = (normSt && normSt !== P.DEFAULT_STATION_URL) ? `@${encodeURIComponent(normSt)}` : "";
         const hrefHash = `#post:${ref.post_id}${ref.comment_id ? ":" + ref.comment_id : ""}${stSuffix}`;
         const cmtAttr = ref.comment_id ? ` data-signal-focus-comment="${esc(ref.comment_id)}"` : "";
         const stAttr = normSt ? ` data-signal-station="${esc(normSt)}"` : "";
+        return { hrefHash, cmtAttr, stAttr };
+    }
+
+    function renderForumRefLinkHtml(rawRef, stationUrl = activePosStationUrl) {
+        const ref = sanitizeForumRef(rawRef);
+        if (!ref) return "";
+        const { hrefHash, cmtAttr, stAttr } = buildForumRefAttrs(ref, stationUrl);
         return `<a href="${esc(hrefHash)}" class="signal-rich-link" data-signal-open-thread="${esc(ref.post_id)}"${cmtAttr}${stAttr} title="Open in Forum">${esc(ref.post_title)}</a>`;
+    }
+
+    function renderForumJumpBtnHtml(rawRef, stationUrl = activePosStationUrl) {
+        const ref = sanitizeForumRef(rawRef);
+        if (!ref) return "";
+        const { hrefHash, cmtAttr, stAttr } = buildForumRefAttrs(ref, stationUrl);
+        const label = ref.comment_id ? "💬 View" : "⚡ View";
+        const title = ref.comment_id ? "Open comment in Forum" : "Open topic in Forum";
+        return `<a href="${esc(hrefHash)}" class="zap-mini-btn" data-signal-open-thread="${esc(ref.post_id)}"${cmtAttr}${stAttr} title="${esc(title)}">${esc(label)}</a>`;
+    }
+
+    async function resolveInspectedForumComment(stationUrl, forumRef) {
+        const ref = sanitizeForumRef(forumRef);
+        if (!ref || !ref.comment_id) return null;
+
+        const F = window.NahPayForum;
+        if (F && typeof F.findCachedComment === "function") {
+            const cached = F.findCachedComment(stationUrl, ref.post_id, ref.comment_id);
+            if (cached && cached.body_md) {
+                return {
+                    author_tag: K.truncateUtf8Str(cached.author_tag || "@anon", 28) || "@anon",
+                    body_md: String(cached.body_md || ""),
+                    postTitle: ""
+                };
+            }
+        }
+
+        const normSt = K.tryNormalizeStationUrl(stationUrl, true);
+        if (!normSt) return null;
+        const cacheKey = `${normSt}|${ref.post_id}|${ref.comment_id}`;
+        if (posCommentQuoteCache.has(cacheKey)) {
+            return posCommentQuoteCache.get(cacheKey) || null;
+        }
+
+        const data = await P.fetchStationJson(
+            normSt,
+            `/station/v1/board/post/${encodeURIComponent(ref.post_id)}?limit=500&comment_offset=0`,
+            5000
+        ).catch(() => null);
+        const comments = (data && Array.isArray(data.comments)) ? data.comments : [];
+        const fetchedPostTitle = (data && data.post && data.post.title)
+            ? K.truncateUtf8Str(data.post.title, 48)
+            : "";
+        if (comments.length > 0 && F && typeof F.cacheThreadComments === "function") {
+            F.cacheThreadComments(normSt, ref.post_id, comments);
+        }
+
+        let hit = null;
+        for (const c of comments) {
+            const cid = K.normLower(c && c.comment_id);
+            if (!FORUM_ITEM_ID_RE.test(cid)) continue;
+            const entry = {
+                author_tag: K.truncateUtf8Str((c && c.author_tag) || "@anon", 28) || "@anon",
+                body_md: String((c && c.body_md) || ""),
+                postTitle: fetchedPostTitle
+            };
+            K.putBoundedLru(posCommentQuoteCache, `${normSt}|${ref.post_id}|${cid}`, entry, 256);
+            if (cid === ref.comment_id) hit = entry;
+        }
+        return hit;
     }
 
     function canZapCustomerFromRegister(cleanCustomerAddr = "", stationInfoObj = posStationInfo) {
@@ -731,7 +797,7 @@
         });
     }
 
-    // --- 4. PUBLIC bc1p & RECEIPT INSPECTOR (WITH BACK-TO-FORUM / BACK-TO-POCKET RESTORE) ---
+    // --- 4. PUBLIC bc1p & RECEIPT INSPECTOR (WITH RESOLVED COMMENT QUOTE & BACK-TO-FORUM RESTORE) ---
     function describeRailLabel(rawRail, isColdTarget = false, forumRef = null) {
         const rail = String(rawRail || "").trim().toUpperCase();
         if (rail === "POCKET_FAUCET") return "🎁 Free Starter Gift (1-for-1 Backed)";
@@ -874,7 +940,9 @@
             switchTab("tab-zaps", false);
             try {
                 if (window.history && typeof window.history.replaceState === "function") {
-                    window.history.replaceState(null, "", `${window.location.pathname || "/"}${restoreHash}`);
+                    const cleanPath = String(window.location.pathname || "/").replace(/\/(?:station\/v1\/)?p\/[^/]+\/?$/i, "/");
+                    const normPath = cleanPath.startsWith("/") ? cleanPath : ("/" + cleanPath);
+                    window.history.replaceState(null, "", `${normPath}${restoreHash}`);
                 }
             } catch (e) {}
         } else {
@@ -1047,8 +1115,33 @@
                     const feeValText = stSatsBig > 0n
                         ? `${K.formatNahInt(opFeeBig)} + ${K.formatSatsInt(stSatsBig)} exit fee`
                         : K.formatNahInt(opFeeBig);
-                    const forumRef = sanitizeForumRef((rcpt && rcpt.forum_ref) || findKnownForumRef(stationUrl, tid));
-                    const forumLinkHtml = forumRef ? renderForumRefLinkHtml(forumRef, stationUrl) : "";
+
+                    let effForumRef = sanitizeForumRef((rcpt && rcpt.forum_ref) || findKnownForumRef(stationUrl, tid));
+                    let forumValHtml = "";
+                    if (effForumRef) {
+                        if (effForumRef.comment_id) {
+                            const resolvedCmt = await resolveInspectedForumComment(stationUrl, effForumRef);
+                            if (myLookupSeq !== posLookupSeq) return;
+                            if (resolvedCmt && resolvedCmt.postTitle && K.normLower(effForumRef.post_title) === effForumRef.post_id) {
+                                effForumRef = { ...effForumRef, post_title: resolvedCmt.postTitle };
+                            }
+                            const topicLinkHtml = renderForumRefLinkHtml(effForumRef, stationUrl);
+                            const flatBody = resolvedCmt
+                                ? String(resolvedCmt.body_md || "").replace(/\s+/g, " ").trim()
+                                : "";
+                            if (flatBody) {
+                                const isLong = Array.from(flatBody).length > 180;
+                                const excerpt = K.truncateUtf8Str(flatBody, 180) + (isLong ? "…" : "");
+                                const authorLbl = K.truncateUtf8Str(resolvedCmt.author_tag || "@anon", 28) || "@anon";
+                                forumValHtml = `<div class="inspect-comment-quote"><strong>${esc(authorLbl)}:</strong> "${esc(excerpt)}"</div><div class="fs-xs txt-muted">Topic: "${topicLinkHtml}"</div>`;
+                            } else {
+                                forumValHtml = `<span class="fs-xs txt-muted">On topic</span> "${topicLinkHtml}"`;
+                            }
+                        } else {
+                            const topicLinkHtml = renderForumRefLinkHtml(effForumRef, stationUrl);
+                            forumValHtml = topicLinkHtml ? `"${topicLinkHtml}"` : "";
+                        }
+                    }
 
                     setLookupResultHtml(`
                         ${remoteBannerHtml}
@@ -1070,15 +1163,15 @@
                                 },
                                 {
                                     key: "Method",
-                                    valHtml: esc(describeRailLabel(railUpper, isColdRecip, forumRef)),
+                                    valHtml: esc(describeRailLabel(railUpper, isColdRecip, effForumRef)),
                                     actionsHtml: isTimechainReceipt
                                         ? P.timechainAddrLinkHtml(explorerTargetAddr, "⛓️ Explorer ↗", "zap-mini-btn")
                                         : ""
                                 },
-                                forumLinkHtml ? {
-                                    key: forumRef.comment_id ? "Forum Comment" : "Forum Topic",
-                                    valHtml: `"${forumLinkHtml}"`,
-                                    actionsHtml: `<span class="mono fs-xs txt-muted">${esc(forumRef.comment_id || forumRef.post_id)}</span>`
+                                (effForumRef && forumValHtml) ? {
+                                    key: effForumRef.comment_id ? "Forum Comment" : "Forum Topic",
+                                    valHtml: forumValHtml,
+                                    actionsHtml: renderForumJumpBtnHtml(effForumRef, stationUrl)
                                 } : null,
                                 {
                                     key: "Timestamp",
