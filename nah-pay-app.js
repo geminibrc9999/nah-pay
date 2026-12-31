@@ -1,10 +1,10 @@
-// nah-pay-app.js (v6.8.8) — Layer 3D: 4-Tab Router, /p/<id> & #post: Permalink Router, #nah: Deep-Link Controller, Multi-Tab Zap Handoff, Live QR Drawers & Boot Orchestrator
+// nah-pay-app.js (v6.9.0) — Layer 3D: 4-Tab Router, /p/<id> & #post: Permalink Router, #nah: Deep-Link Controller, Multi-Tab Zap Handoff, Live QR Drawers & Boot Orchestrator
 
 (function () {
     "use strict";
 
     const BUILD_ID = "6.8";
-    const APP_VERSION_LABEL = "v6.8.8";
+    const APP_VERSION_LABEL = "v6.9.0";
     const RECV_POLL_MS = 2800;
     const RECV_UNSYNCED_INFO_REFRESH_MS = 10000;
     const AUTO_SYNC_THROTTLE_MS = 10000;
@@ -1204,8 +1204,25 @@
             e.preventDefault();
             const targetTab = tabTrigger.getAttribute("data-open-tab");
             if (!targetTab) return;
-            if (tabTrigger.classList.contains("tab-btn")) openPayTab(targetTab, true);
-            else setTimeout(() => openPayTab(targetTab, true), 65);
+            if (tabTrigger.classList.contains("tab-btn")) {
+                if (
+                    bootCompleted &&
+                    targetTab === "tab-zaps" &&
+                    activeTabId === "tab-zaps" &&
+                    F &&
+                    typeof F.onActiveForumTabRetapped === "function"
+                ) {
+                    F.onActiveForumTabRetapped();
+                    if (!pendingDeepLinkUri) {
+                        const desiredHash = typeof F.getDesiredForumHash === "function" ? F.getDesiredForumHash() : "#forum";
+                        replaceBrowserLocationHash(desiredHash);
+                    }
+                    return;
+                }
+                openPayTab(targetTab, true);
+            } else {
+                setTimeout(() => openPayTab(targetTab, true), 65);
+            }
         });
     }
 
@@ -1537,7 +1554,6 @@
         bindClick("btn-act-withdraw", () => D.openWithdrawDrawer("", "", "", "", false, false));
 
         P.bindZapPeerFormInputs();
-        bindClick("btn-refresh-zap-board", () => { P.touchActivity(); P.refreshZapBoard(true); });
         bindClick("btn-board-checkin", D.handleBoardCheckIn);
     }
 
