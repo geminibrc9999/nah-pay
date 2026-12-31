@@ -1,20 +1,29 @@
-<!-- index.html (v6.8.9) — 4-Tab nah pay Shell (Free-Speech Forum, Cross-Station Host Bar, Threaded Comments, 150k PoW Faucet, Pocket & Shop Register) -->
+<!-- index.html (v6.9.0) — 4-Tab nah pay Shell (Free-Speech Forum, Cross-Station Host Bar, Threaded Comments, 150k PoW Faucet, Pocket & Shop Register) -->
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
+    <meta http-equiv="Content-Security-Policy" content="script-src 'self' https://static.cloudflareinsights.com; object-src 'none'; base-uri 'self'; form-action 'none';">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-title" content="nah pay">
     <meta name="theme-color" content="#ffffff">
     <meta name="description" content="nah pay — Instant 0.1-second zaps, Free-Speech Forum with threaded comments, 150,000 free starter nahs, and Shop Register backed 1-for-1 on the Bitcoin timechain.">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="nah pay">
+    <meta property="og:url" content="https://pay.nahkahmotors.com/">
+    <meta property="og:title" content="NAH PAY 💎 — Instant Checkout &amp; Free-Speech Zaps on the Bitcoin Timechain">
+    <meta property="og:description" content="Instant 0.1-second zaps, Free-Speech Forum with threaded comments, 150,000 free starter nahs, and Shop Register backed 1-for-1 on the Bitcoin timechain.">
+    <meta name="twitter:card" content="summary">
+    <meta name="twitter:title" content="NAH PAY 💎 — Instant Checkout &amp; Free-Speech Zaps on the Bitcoin Timechain">
+    <meta name="twitter:description" content="Instant 0.1-second zaps, Free-Speech Forum with threaded comments, 150,000 free starter nahs, and Shop Register backed 1-for-1 on the Bitcoin timechain.">
     <title>NAH PAY 💎 — Instant Checkout &amp; Free-Speech Zaps Backed 1-for-1 on the Bitcoin Timechain</title>
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23000000' stroke='%23ff9500' stroke-width='5'/%3E%3Ccircle cx='32' cy='32' r='22' fill='none' stroke='%236d28d9' stroke-width='2.5'/%3E%3Cpolygon points='32,10 52,26 32,54 12,26' fill='%230088ff'/%3E%3Cpolygon points='32,10 52,26 32,26' fill='%23ffffff'/%3E%3C/svg%3E">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anton&family=IBM+Plex+Mono:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
-    <link rel="stylesheet" href="nah-pay.css?v=688">
+    <link rel="stylesheet" href="nah-pay.css?v=690">
 </head>
 <body>
     <div class="mainframe">
@@ -471,8 +480,11 @@
                                 <span id="signal-comment-char-count" class="mono fs-xs txt-muted">0 / 17,000</span>
                             </div>
                             <div id="signal-reply-target-bar" class="signal-reply-banner" style="display: none;">
-                                <span>↩ Replying to <strong id="signal-reply-target-lbl">@anon</strong></span>
-                                <button type="button" id="btn-cancel-comment-reply" class="zap-mini-btn txt-purple">✕ CANCEL REPLY</button>
+                                <div class="flex-1">
+                                    <span>↩ Replying to <strong id="signal-reply-target-lbl">@anon</strong></span>
+                                    <div id="signal-reply-target-quote" class="fs-xs txt-muted mt-1" style="display: none;"></div>
+                                </div>
+                                <button type="button" id="btn-cancel-comment-reply" class="zap-mini-btn txt-purple">✕ CANCEL</button>
                             </div>
                             <input type="text" id="signal-comment-tag" maxlength="28" class="sovereign-input input-compact mb-2" placeholder="@name (optional)">
                             <textarea id="signal-comment-body" maxlength="17000" rows="4" class="sovereign-input signal-textarea mb-2" placeholder="Write a comment..."></textarea>
@@ -1088,8 +1100,8 @@ COLD_SWEEP_MAX_FEERATE=5.0</div>
     <script data-cfasync="false" src="nah-pay-core.js?v=688" defer></script>
     <script data-cfasync="false" src="nah-pay-pocket.js?v=689" defer></script>
     <script data-cfasync="false" src="nah-pay-drawers.js?v=683" defer></script>
-    <script data-cfasync="false" src="nah-pay-forum.js?v=689" defer></script>
-    <script data-cfasync="false" src="nah-pay-pos.js?v=689" defer></script>
-    <script data-cfasync="false" src="nah-pay-app.js?v=688" defer></script>
+    <script data-cfasync="false" src="nah-pay-forum.js?v=690" defer></script>
+    <script data-cfasync="false" src="nah-pay-pos.js?v=690" defer></script>
+    <script data-cfasync="false" src="nah-pay-app.js?v=690" defer></script>
 </body>
 </html>
