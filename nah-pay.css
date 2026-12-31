@@ -1,4 +1,4 @@
-/* nah-pay.css (v6.8.8) — 5-Color 3D Alien Banking Console (Free-Speech Signal Forum, Host Bar, 5-Mode Sort Tabs, Custom Zap Pill, Threaded Comments, PoW Faucet & Aligned Receipt/Inspector Columns) */
+/* nah-pay.css (v6.9.0) — 5-Color 3D Alien Banking Console (Free-Speech Forum, Host Bar, 5-Mode Sort Tabs, Clickable Author Badges, Custom Zap Pill, Threaded Comments, PoW Faucet & Aligned Receipt/Inspector Columns) */
 
 :root {
     --white: #ffffff;
@@ -169,6 +169,8 @@ button.pill-badge,
 .signal-zap-btn,
 .signal-sort-btn,
 .signal-pinned-bar,
+.signal-author-btn,
+.signal-cmt-author-btn,
 button.receipt-code-tag,
 .qr-mode-btn,
 .shop-chip-btn {
@@ -1007,6 +1009,7 @@ button.receipt-code-tag,
 .signal-ep-badge {
     display: inline-flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 4px;
     font-family: var(--font-mono);
     font-size: 10px;
@@ -1023,6 +1026,34 @@ button.receipt-code-tag,
 .signal-ep-badge.community-badge {
     color: var(--white);
     border-color: var(--blue);
+}
+
+button.signal-author-btn {
+    appearance: none;
+    -webkit-appearance: none;
+    cursor: pointer;
+    text-align: left;
+    transition: transform 0.08s ease, border-color 0.1s ease, color 0.1s ease;
+}
+
+.signal-cmt-author-btn {
+    appearance: none;
+    -webkit-appearance: none;
+    background: transparent;
+    border: none;
+    padding: 0;
+    margin: 0;
+    font-family: var(--font-ui);
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--black);
+    cursor: pointer;
+    line-height: 1.3;
+    transition: transform 0.08s ease, color 0.1s ease;
+}
+
+:is(button.signal-author-btn, .signal-cmt-author-btn):is(:active, .is-pressed) {
+    transform: translateY(1px);
 }
 
 .signal-score-pill {
@@ -1070,6 +1101,14 @@ button.receipt-code-tag,
 @media (hover: hover) and (pointer: fine) {
     .signal-title-btn:hover {
         color: var(--blue);
+    }
+    button.signal-ep-badge.signal-author-btn:hover {
+        border-color: var(--gold);
+        color: var(--gold);
+    }
+    .signal-cmt-author-btn:hover {
+        color: var(--blue);
+        text-decoration: underline;
     }
 }
 
@@ -1225,12 +1264,9 @@ button.receipt-code-tag,
     font-size: 12px;
 }
 
-.signal-comment-meta-row {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 8px;
-    align-items: center;
-    margin-bottom: 8px;
+#signal-reply-target-quote {
+    overflow-wrap: break-word;
+    font-style: italic;
 }
 
 .signal-comment-stack {
@@ -2199,6 +2235,19 @@ button.pill-badge:is(:active, .is-pressed):not(:disabled),
     overflow-wrap: break-word;
 }
 
+.inspect-comment-quote {
+    margin-bottom: 4px;
+    padding: 6px 9px;
+    background: rgba(0, 136, 255, 0.05);
+    border-left: 3px solid var(--gold);
+    border-radius: 8px;
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1.48;
+    color: var(--black);
+    overflow-wrap: break-word;
+}
+
 .inspect-actions {
     display: inline-flex;
     align-items: center;
@@ -2876,8 +2925,7 @@ button.receipt-code-tag:is(:active, .is-pressed) {
     .feature-trio,
     .cta-grid-2,
     .zap-peer-form,
-    .signal-compose-row,
-    .signal-comment-meta-row {
+    .signal-compose-row {
         grid-template-columns: 1fr;
     }
     .signal-sort-tabs {
