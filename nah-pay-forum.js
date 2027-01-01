@@ -1,9 +1,9 @@
-// nah-pay-forum.js (v6.9.0) — Layer 3B: Free-Speech Forum, Atomic 1-Step Stamps, Downlink Recovery, /p/<id> Share Links, Cross-Station Host Bar, 5-Mode Feed & Nested Threads
+// nah-pay-forum.js (v6.9.1) — Layer 3B: Free-Speech Forum, Atomic 1-Step Stamps, Strict Receipt Verification, Zero-XSS Markdown, /p/<id> Share Links, Cross-Station Host Bar, 5-Mode Feed & Nested Threads
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "6.8";
+    const BUILD_ID = "6.9";
     const K = window.NahPayKeys;
     const P = window.NahPayPocket;
     if (!K || typeof K.runSelfTest !== "function" || typeof K.assertBuildVersion !== "function" || !P) {
@@ -27,9 +27,11 @@
     const AUTHOR_TAG_SESSION_KEY = "nah_pay_forum_author_tag_v1";
 
     const VALID_SORTS = new Set(["hot", "new", "top", "genesis", "mine"]);
-    const FORUM_ITEM_ID_RE = /^[a-z0-9][a-z0-9_-]{1,63}$/i;
+    const FORUM_ITEM_ID_RE = P.FORUM_ITEM_ID_RE;
     const SHARE_CARD_PATH_RE = /^(.*?)\/(?:station\/v1\/)?p\/([a-z0-9][a-z0-9_-]{1,63})\/?$/i;
     const URL_LIKE_LABEL_RE = /^(?:https?:\/\/)?([a-z0-9-]+(?:\.[a-z0-9-]+)+)(?:[:/?#]|$)/i;
+    const FENCED_CODE_BLOCK_RE = /```(?:[a-z0-9_+-]{0,24})?[ \t]*\n([\s\S]*?)```/gi;
+    const INLINE_CODE_SPAN_RE = /`([^`\r\n]{1,320})`/g;
     const RICH_TOKEN_RE = /\[([^\[\]\r\n]{1,160})\]\((https?:\/\/(?:[^\s<>()"'`]|\([^\s<>()"'`]*\))+|#post:[a-z0-9_-]+(?::[a-z0-9_-]+)?(?:@[^\s<>()"'`]+)?|#?nah:(?:\/\/)?bc1p[a-z0-9]{11,87}(?:\?[^\s<>()"'`]*)?)\)|https?:\/\/[^\s<>"'`]+|#post:[a-z0-9_-]+(?::[a-z0-9_-]+)?(?:@[^\s<>"'`]+)?|#?nah:(?:\/\/)?bc1p[a-z0-9]{11,87}(?:\?[^\s<>"'`]*)?/gi;
 
     const byId = P.byId;
@@ -296,7 +298,7 @@
         updateCharCounterUi("signal-comment-body", "signal-comment-char-count", maxCommentBodyChars);
     }
 
-    // --- 3. PERMALINK & /p/<id> PARSERS, SHARE URLS & ANTI-PHISHING MARKDOWN LINKIFIER ---
+    // --- 3. PERMALINK & /p/<id> PARSERS, SHARE URLS & ZERO-XSS MARKDOWN LINKIFIER ---
     function resolveSafeForumStationOverride(rawStationPart, currentStationUrl = "") {
         const raw = String(rawStationPart ?? "").trim();
         if (!raw) return { stationUrl: "", blocked: false };
@@ -306,7 +308,7 @@
         }
         const norm = K.tryNormalizeStationUrl(decoded, true);
         const refUrl = currentStationUrl || P.getActivePocketStationUrl();
-        if (!norm || !K.canSwitchToStationUrl(norm, refUrl)) {
+        if (!norm || !K.canUseStationFromPage(norm, refUrl)) {
             return { stationUrl: "", blocked: true };
         }
         return { stationUrl: norm, blocked: false };
@@ -371,14 +373,8 @@
         return { postId: pid, commentId: cid, stationUrl, stationBlocked };
     }
 
-    function buildForumHash(postId, commentId = "", stationUrl = "") {
-        const pid = K.normLower(postId);
-        const cid = K.normLower(commentId);
-        if (!FORUM_ITEM_ID_RE.test(pid)) return "#forum";
-        const effSt = K.tryNormalizeStationUrl(stationUrl || getEffectiveForumStationUrl(), true);
-        const stSuffix = (effSt && effSt !== P.DEFAULT_STATION_URL) ? `@${encodeURIComponent(effSt)}` : "";
-        return `#post:${pid}${cid && FORUM_ITEM_ID_RE.test(cid) ? ":" + cid : ""}${stSuffix}`;
-    }
+    const buildForumHash = (postId, commentId = "", stationUrl = "") =>
+        P.buildForumThreadHash(postId, commentId, stationUrl || getEffectiveForumStationUrl());
 
     function getDesiredForumHash() {
         if (activeThreadPostId) {
@@ -408,14 +404,7 @@
     }
 
     function syncBrowserForumHash(hashStr) {
-        if (!isZapsTabActive()) return;
-        try {
-            if (window.history && typeof window.history.replaceState === "function" && window.location.hash !== hashStr) {
-                const cleanPath = String(window.location.pathname || "/").replace(/\/(?:station\/v1\/)?p\/[^/]+\/?$/i, "/");
-                const normPath = cleanPath.startsWith("/") ? cleanPath : ("/" + cleanPath);
-                window.history.replaceState(null, "", `${normPath}${hashStr}`);
-            }
-        } catch (e) {}
+        if (isZapsTabActive()) P.replaceCleanLocationHash(hashStr);
     }
 
     function splitTokenTrailingPunct(rawToken) {
@@ -443,12 +432,15 @@
         return { core, tail };
     }
 
-    function renderThreadAnchorHtml(route, visibleLabel) {
-        const href = buildForumHash(route.postId, route.commentId, route.stationUrl || getEffectiveForumStationUrl());
-        const cmtAttr = route.commentId ? ` data-signal-focus-comment="${esc(route.commentId)}"` : "";
-        const stAttr = route.stationUrl ? ` data-signal-station="${esc(route.stationUrl)}"` : "";
-        return `<a href="${esc(href)}" class="signal-rich-link" data-signal-open-thread="${esc(route.postId)}"${cmtAttr}${stAttr}>${esc(visibleLabel)}</a>`;
-    }
+    const renderThreadAnchorHtml = (route, visibleLabel) => P.renderForumThreadLinkHtml(
+        { post_id: route.postId, comment_id: route.commentId, post_title: route.postId },
+        route.stationUrl || "",
+        {
+            labelText: visibleLabel,
+            titleText: "",
+            hashStationUrl: route.stationUrl || getEffectiveForumStationUrl()
+        }
+    );
 
     function renderExternalUrlAnchorHtml(u, customLabel = "") {
         const cleanLabel = String(customLabel || "").trim();
@@ -548,25 +540,138 @@
         return esc(cleanLabel || token);
     }
 
-    function formatForumRichTextHtml(rawText) {
-        const src = String(rawText ?? "");
-        if (!src) return "";
+    function formatEscapedInlineEmphasisHtml(plainSlice) {
+        if (!plainSlice) return "";
+        let safe = esc(plainSlice);
+        safe = safe.replace(/\*\*([^\*\r\n]+?)\*\*/g, "<strong>$1</strong>");
+        safe = safe.replace(/(^|[\s(])\*([^\s*][^*\r\n]*?[^\s*]|[^\s*])\*(?=$|[\s.,;:!?)])/g, "$1<em>$2</em>");
+        return safe;
+    }
+
+    function formatNonCodeInlineHtml(textChunk) {
+        if (!textChunk) return "";
         RICH_TOKEN_RE.lastIndex = 0;
         let out = "";
         let lastIdx = 0;
         let m;
-        while ((m = RICH_TOKEN_RE.exec(src)) !== null) {
-            if (m.index > lastIdx) out += esc(src.slice(lastIdx, m.index));
+        while ((m = RICH_TOKEN_RE.exec(textChunk)) !== null) {
+            if (m.index > lastIdx) out += formatEscapedInlineEmphasisHtml(textChunk.slice(lastIdx, m.index));
             if (m[1] !== undefined && m[2] !== undefined) {
                 out += renderRichTokenHtml(m[2], m[1]);
             } else {
                 const { core, tail } = splitTokenTrailingPunct(m[0]);
-                out += core ? (renderRichTokenHtml(core, "") + esc(tail)) : esc(m[0]);
+                out += core ? (renderRichTokenHtml(core, "") + esc(tail)) : formatEscapedInlineEmphasisHtml(m[0]);
             }
             lastIdx = m.index + m[0].length;
         }
-        if (lastIdx < src.length) out += esc(src.slice(lastIdx));
+        if (lastIdx < textChunk.length) out += formatEscapedInlineEmphasisHtml(textChunk.slice(lastIdx));
         return out;
+    }
+
+    function formatInlineRichHtml(rawSegment) {
+        const src = String(rawSegment ?? "");
+        if (!src) return "";
+        INLINE_CODE_SPAN_RE.lastIndex = 0;
+        let out = "";
+        let lastIdx = 0;
+        let m;
+        while ((m = INLINE_CODE_SPAN_RE.exec(src)) !== null) {
+            if (m.index > lastIdx) out += formatNonCodeInlineHtml(src.slice(lastIdx, m.index));
+            out += `<code class="signal-inline-code">${esc(m[1])}</code>`;
+            lastIdx = m.index + m[0].length;
+        }
+        if (lastIdx < src.length) out += formatNonCodeInlineHtml(src.slice(lastIdx));
+        return out;
+    }
+
+    function appendProseMarkdownBlocks(rawProse, blocksOut) {
+        if (!rawProse) return;
+        const lines = rawProse.split("\n");
+        let textBuf = [];
+        let quoteBuf = [];
+
+        const flushText = () => {
+            if (textBuf.length > 0) {
+                blocksOut.push({ type: "text", lines: textBuf });
+                textBuf = [];
+            }
+        };
+        const flushQuote = () => {
+            if (quoteBuf.length > 0) {
+                blocksOut.push({
+                    type: "block",
+                    html: `<div class="signal-quote">${quoteBuf.map(formatInlineRichHtml).join("\n")}</div>`
+                });
+                quoteBuf = [];
+            }
+        };
+
+        for (const line of lines) {
+            const qMatch = /^>[ \t]?(.*)$/.exec(line);
+            if (qMatch) {
+                flushText();
+                quoteBuf.push(qMatch[1]);
+                continue;
+            }
+            flushQuote();
+
+            const hMatch = /^(#{1,3})[ \t]+(.+?)[ \t]*$/.exec(line);
+            if (hMatch) {
+                flushText();
+                blocksOut.push({
+                    type: "block",
+                    html: `<div class="signal-md-h">${formatInlineRichHtml(hMatch[2])}</div>`
+                });
+                continue;
+            }
+            textBuf.push(line);
+        }
+        flushQuote();
+        flushText();
+    }
+
+    function formatForumRichTextHtml(rawText, { inlineOnly = false } = {}) {
+        const src = String(rawText ?? "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+        if (!src) return "";
+        if (inlineOnly) {
+            const cleanSummary = src.replace(/^(?:#{1,3}|>)[ \t]+/, "");
+            return formatInlineRichHtml(cleanSummary);
+        }
+
+        FENCED_CODE_BLOCK_RE.lastIndex = 0;
+        const blocks = [];
+        let lastIdx = 0;
+        let m;
+        while ((m = FENCED_CODE_BLOCK_RE.exec(src)) !== null) {
+            if (m.index > lastIdx) appendProseMarkdownBlocks(src.slice(lastIdx, m.index), blocks);
+            const codeBody = String(m[1] || "").replace(/\n$/, "");
+            blocks.push({
+                type: "block",
+                html: `<pre class="signal-code-block">${esc(codeBody)}</pre>`
+            });
+            lastIdx = m.index + m[0].length;
+        }
+        if (lastIdx < src.length) appendProseMarkdownBlocks(src.slice(lastIdx), blocks);
+
+        const htmlParts = [];
+        for (let i = 0; i < blocks.length; i++) {
+            const item = blocks[i];
+            if (item.type === "block") {
+                htmlParts.push(item.html);
+                continue;
+            }
+            const lines = item.lines.slice();
+            if (i > 0 && blocks[i - 1].type === "block") {
+                while (lines.length > 0 && !lines[0].trim()) lines.shift();
+            }
+            if (i + 1 < blocks.length && blocks[i + 1].type === "block") {
+                while (lines.length > 0 && !lines[lines.length - 1].trim()) lines.pop();
+            }
+            if (lines.length > 0) {
+                htmlParts.push(lines.map(formatInlineRichHtml).join("\n"));
+            }
+        }
+        return htmlParts.join("");
     }
 
     function sanitizeExternalPostUrl(rawExt) {
@@ -582,7 +687,7 @@
         return "";
     }
 
-    // --- 4. ATOMIC 1-STEP FORUM SPEND, DOWNLINK TIMEOUT RECOVERY & PUBLISH ENGINE ---
+    // --- 4. ATOMIC 1-STEP FORUM SPEND, STRICT RECEIPT VERIFICATION & DOWNLINK TIMEOUT RECOVERY ---
     function cleanForumItemId(rawId, label = "Forum ID", allowEmpty = false) {
         const clean = String(rawId ?? "").trim().toLowerCase();
         if (!clean) {
@@ -732,31 +837,26 @@
 
     function snapshotPreSpendState() {
         const snap = P.getWalletStateSnap();
-        const nonce = Number((snap && snap.pocket_sync && snap.pocket_sync.next_auth_nonce) || 1);
-        const prevTids = new Set(
-            ((snap && snap.recent_transfers) || []).map((t) => K.normLower(t && t.transfer_id)).filter(Boolean)
-        );
-        return { nonce, prevTids };
+        return {
+            nonce: Number((snap && snap.pocket_sync && snap.pocket_sync.next_auth_nonce) || 1),
+            prevTids: P.snapshotRecentTransferIds(snap)
+        };
     }
 
-    async function findRecoveredForumSpendReceipt({ prevNonce, prevTids, myAddr, cleanRecip, amtBig, stationPubkeyHex }) {
+    async function findRecoveredForumSpendReceipt({ prevNonce, prevTids, expectedRcpt, stationPubkeyHex }) {
         const afterSnap = P.getWalletStateSnap();
         const afterNonce = Number((afterSnap && afterSnap.pocket_sync && afterSnap.pocket_sync.next_auth_nonce) || 0);
         if (!afterSnap || afterNonce <= prevNonce || !stationPubkeyHex) return null;
-        for (const tx of (afterSnap.recent_transfers || [])) {
-            const tid = K.normLower(tx && tx.transfer_id);
-            if (!tid || prevTids.has(tid)) continue;
-            if (String(tx.rail || "").trim().toUpperCase() !== "POCKET_TO_POCKET") continue;
-            if (K.normLower(tx.sender_address) !== myAddr || K.normLower(tx.recipient_address) !== cleanRecip) continue;
-            if (K.nahBig(tx.amount_nah) !== amtBig) continue;
-            if (await K.verifyPaymentReceipt(tx, stationPubkeyHex)) {
-                const fRef = (afterSnap.forum_refs && typeof afterSnap.forum_refs === "object")
-                    ? (afterSnap.forum_refs[tid] || null)
-                    : null;
-                return { receipt: tx, tid, forumRef: fRef, afterSnap };
-            }
-        }
-        return null;
+        const hitRcpt = await P.findNewVerifiedTransferReceipt({
+            afterSnap,
+            prevTransferIds: prevTids,
+            stationPubkeyHex,
+            ...expectedRcpt
+        });
+        if (!hitRcpt) return null;
+        const tid = K.normLower(hitRcpt.transfer_id);
+        const fRef = P.sanitizeForumRef(afterSnap.forum_refs && afterSnap.forum_refs[tid]);
+        return { receipt: hitRcpt, tid, forumRef: fRef, afterSnap };
     }
 
     async function postForumPocketSend({
@@ -813,15 +913,23 @@
         const addrErr = K.explainInvalidRecipientAddress(cleanR, stInfo);
         if (addrErr) throw new Error(addrErr);
         if (cleanR === myAddr) {
-            throw new Error(
-                cleanCid
-                    ? "That is your own comment."
-                    : "That is your own topic."
-            );
+            throw new Error(cleanCid ? "That is your own comment." : "That is your own topic.");
         }
 
+        const minRequiredBig = BigInt(Math.max(1, Math.floor(Number(minZapNah || 100))));
         const amtBig = K.parseStrictNahAmount(amountNah);
+        if (!amtBig || amtBig < minRequiredBig) {
+            throw new Error(`Minimum zap on this Forum is ${K.formatNahInt(minRequiredBig)}.`);
+        }
         const { feeBig } = computeForumSpendPlan(amtBig, stInfo, "zap + fee");
+        const expectedZapRcpt = {
+            rail: "POCKET_TO_POCKET",
+            senderAddr: myAddr,
+            recipientAddr: cleanR,
+            amountBig: amtBig,
+            minFeeBig: feeBig,
+            maxFeeBig: feeBig + 2n
+        };
 
         return await P.withPocketActionBusy(async () => {
             return await P.withButtonBusy(btnEl, "⚡...", async () => {
@@ -840,17 +948,19 @@
                     });
 
                     const rcpt = resp && resp.receipt;
-                    const sigOk = await K.verifyPaymentReceipt(rcpt, stInfo.station_pubkey_hex);
+                    const sigOk = await P.verifyExpectedReceipt(rcpt, stInfo.station_pubkey_hex, expectedZapRcpt);
                     const isColdTarget = cleanR === P.getStationColdAddress(stInfo);
-                    if (sigOk && !isColdTarget) P.rememberZapPeer(cleanR, "", myStUrl, false);
-                    P.notifyPaymentSettled({
-                        rail: "POCKET_TO_POCKET",
-                        stationUrl: myStUrl,
-                        senderAddress: myAddr,
-                        recipientAddress: cleanR,
-                        amountNah: amtBig.toString(),
-                        transferId: K.normLower(rcpt && rcpt.transfer_id)
-                    });
+                    if (sigOk) {
+                        if (!isColdTarget) P.rememberZapPeer(cleanR, "", myStUrl, false);
+                        P.notifyPaymentSettled({
+                            rail: "POCKET_TO_POCKET",
+                            stationUrl: myStUrl,
+                            senderAddress: myAddr,
+                            recipientAddress: cleanR,
+                            amountNah: amtBig.toString(),
+                            transferId: K.normLower(rcpt && rcpt.transfer_id)
+                        });
+                    }
 
                     const resultObj = {
                         ok: true,
@@ -872,9 +982,7 @@
                     const rec = await findRecoveredForumSpendReceipt({
                         prevNonce: nonce,
                         prevTids,
-                        myAddr,
-                        cleanRecip: cleanR,
-                        amtBig,
+                        expectedRcpt: expectedZapRcpt,
                         stationPubkeyHex: stInfo.station_pubkey_hex
                     });
                     if (!rec) throw err;
@@ -901,6 +1009,106 @@
                 }
             });
         });
+    }
+
+    async function executeAtomicOrLegacyBoardPublish({
+        myAddr,
+        myStUrl,
+        stInfo,
+        coldAddr,
+        amtBig,
+        feeBig,
+        atomicPath,
+        atomicAction,
+        buildAtomicParts,
+        buildAtomicPayload,
+        legacyRejectRe,
+        legacyAction,
+        buildLegacyParts,
+        buildLegacyPayload,
+        matchRecoveredFn
+    }) {
+        const { nonce, prevTids } = snapshotPreSpendState();
+        const expectedStampRcpt = {
+            rail: "POCKET_TO_POCKET",
+            senderAddr: myAddr,
+            recipientAddr: coldAddr,
+            amountBig: amtBig,
+            minFeeBig: feeBig,
+            maxFeeBig: feeBig + 2n
+        };
+
+        let pubResp = null;
+        let rcpt = null;
+
+        try {
+            pubResp = await P.postSignedPocketAction({
+                path: atomicPath,
+                action: atomicAction,
+                parts: buildAtomicParts(nonce),
+                payload: buildAtomicPayload(nonce),
+                stationUrl: myStUrl,
+                stationPubkeyHex: stInfo.station_pubkey_hex,
+                expectedAddress: myAddr
+            });
+            rcpt = pubResp && pubResp.receipt;
+        } catch (err) {
+            if (err && err.isClientReject && legacyRejectRe.test(String(err.message || ""))) {
+                try {
+                    const sendResp = await postForumPocketSend({
+                        myAddr, cleanR: coldAddr, amtBig, feeBig, nonce, myStUrl, stInfo
+                    });
+                    rcpt = sendResp && sendResp.receipt;
+                    const tid = K.normLower(rcpt && rcpt.transfer_id);
+                    if (!K.isHexStr(tid, 32)) {
+                        throw new Error("Station did not return a valid receipt ID.");
+                    }
+                    pubResp = await P.postSignedPocketAction({
+                        path: atomicPath,
+                        action: legacyAction,
+                        parts: buildLegacyParts(tid),
+                        payload: buildLegacyPayload(tid),
+                        stationUrl: myStUrl,
+                        stationPubkeyHex: stInfo.station_pubkey_hex,
+                        expectedAddress: myAddr
+                    });
+                } catch (legacyErr) {
+                    await P.refreshPocketState(false);
+                    throw legacyErr;
+                }
+            } else {
+                await P.refreshPocketState(false);
+                if (!(err && err.isClientReject)) {
+                    const rec = await findRecoveredForumSpendReceipt({
+                        prevNonce: nonce,
+                        prevTids,
+                        expectedRcpt: expectedStampRcpt,
+                        stationPubkeyHex: stInfo.station_pubkey_hex
+                    });
+                    const matched = (rec && typeof matchRecoveredFn === "function") ? matchRecoveredFn(rec.forumRef) : null;
+                    if (rec && matched) {
+                        return {
+                            ok: true,
+                            recovered: true,
+                            sigOk: true,
+                            receipt: rec.receipt,
+                            ...matched
+                        };
+                    }
+                }
+                throw err;
+            }
+        }
+
+        const sigOk = await P.verifyExpectedReceipt(rcpt, stInfo.station_pubkey_hex, expectedStampRcpt);
+        await P.refreshPocketState(false);
+        return {
+            ok: true,
+            recovered: false,
+            sigOk,
+            pubResp,
+            receipt: rcpt
+        };
     }
 
     async function publishSignalBoardPost({
@@ -955,85 +1163,52 @@
                 : `Publishing costs ${K.formatNahInt(aBig + fBig)} and an open Pocket must keep at least ${K.formatNahInt(dc.minFloorBig)} remaining (or empty cleanly to 0) — hold at least ${K.formatNahInt(keepOpenNeed)} (you have ${K.formatNahInt(curBal)}).`;
         });
 
+        const basePostFields = {
+            author_address: myAddr,
+            title: cleanTitle,
+            summary: cleanSummary,
+            body_md: cleanBody,
+            ext_url: cleanUrl,
+            author_tag: cleanTag
+        };
+
         return await P.withPocketActionBusy(async () => {
             return await P.withButtonBusy(btnEl, "⚡ PUBLISHING...", async () => {
-                const { nonce, prevTids } = snapshotPreSpendState();
-                let pubResp = null;
-                let rcpt = null;
-
-                try {
-                    pubResp = await P.postSignedPocketAction({
-                        path: "/station/v1/board/post",
-                        action: "board_post_pay",
-                        parts: [myAddr, amtBig.toString(), feeBig.toString(), String(nonce)],
-                        payload: {
-                            author_address: myAddr,
-                            amount_nah: K.toJsonSafeInt(amtBig),
-                            signed_fee_nah: K.toJsonSafeInt(feeBig),
-                            auth_nonce: nonce,
-                            title: cleanTitle,
-                            summary: cleanSummary,
-                            body_md: cleanBody,
-                            ext_url: cleanUrl,
-                            author_tag: cleanTag
-                        },
-                        stationUrl: myStUrl,
-                        stationPubkeyHex: stInfo.station_pubkey_hex,
-                        expectedAddress: myAddr
-                    });
-                    rcpt = pubResp && pubResp.receipt;
-                } catch (err) {
-                    if (err && err.isClientReject && /Post zap receipt ID/i.test(String(err.message || ""))) {
-                        const sendResp = await postForumPocketSend({
-                            myAddr, cleanR: coldAddr, amtBig, feeBig, nonce, myStUrl, stInfo
-                        });
-                        rcpt = sendResp && sendResp.receipt;
-                        const tid = K.normLower(rcpt && rcpt.transfer_id);
-                        if (!K.isHexStr(tid, 32)) throw new Error("Station did not return a valid receipt ID for your topic.");
-                        pubResp = await P.postSignedPocketAction({
-                            path: "/station/v1/board/post",
-                            action: "board_post",
-                            parts: [myAddr, tid],
-                            payload: {
-                                author_address: myAddr,
-                                transfer_id: tid,
-                                title: cleanTitle,
-                                summary: cleanSummary,
-                                body_md: cleanBody,
-                                ext_url: cleanUrl,
-                                author_tag: cleanTag
-                            },
-                            stationUrl: myStUrl,
-                            stationPubkeyHex: stInfo.station_pubkey_hex,
-                            expectedAddress: myAddr
-                        });
-                    } else {
-                        await P.refreshPocketState(false);
-                        if (!(err && err.isClientReject)) {
-                            const rec = await findRecoveredForumSpendReceipt({
-                                prevNonce: nonce,
-                                prevTids,
-                                myAddr,
-                                cleanRecip: coldAddr,
-                                amtBig,
-                                stationPubkeyHex: stInfo.station_pubkey_hex
-                            });
-                            const recPid = K.normLower(rec && rec.forumRef && rec.forumRef.post_id);
-                            if (rec && FORUM_ITEM_ID_RE.test(recPid) && !(rec.forumRef && rec.forumRef.comment_id)) {
-                                return {
-                                    ok: true,
-                                    recovered: true,
-                                    post: { post_id: recPid, title: cleanTitle },
-                                    receipt: rec.receipt
-                                };
-                            }
-                        }
-                        throw err;
-                    }
-                }
-
-                await P.refreshPocketState(false);
-                return { ok: true, recovered: false, post: pubResp && pubResp.post, receipt: rcpt };
+                const res = await executeAtomicOrLegacyBoardPublish({
+                    myAddr,
+                    myStUrl,
+                    stInfo,
+                    coldAddr,
+                    amtBig,
+                    feeBig,
+                    atomicPath: "/station/v1/board/post",
+                    atomicAction: "board_post_pay",
+                    buildAtomicParts: (nonce) => [myAddr, amtBig.toString(), feeBig.toString(), String(nonce)],
+                    buildAtomicPayload: (nonce) => ({
+                        ...basePostFields,
+                        amount_nah: K.toJsonSafeInt(amtBig),
+                        signed_fee_nah: K.toJsonSafeInt(feeBig),
+                        auth_nonce: nonce
+                    }),
+                    legacyRejectRe: /Post zap receipt ID/i,
+                    legacyAction: "board_post",
+                    buildLegacyParts: (tid) => [myAddr, tid],
+                    buildLegacyPayload: (tid) => ({
+                        ...basePostFields,
+                        transfer_id: tid
+                    }),
+                    matchRecoveredFn: (fRef) => (fRef && !fRef.comment_id)
+                        ? { post: { post_id: fRef.post_id, title: cleanTitle } }
+                        : null
+                });
+                if (res.recovered) return res;
+                return {
+                    ok: true,
+                    recovered: false,
+                    sigOk: res.sigOk,
+                    post: (res.pubResp && res.pubResp.post) || null,
+                    receipt: res.receipt
+                };
             });
         });
     }
@@ -1078,100 +1253,60 @@
             return `Commenting costs ${K.formatNahInt(aBig + fBig)} and an open Pocket must keep at least ${K.formatNahInt(dc.minFloorBig)} remaining (you have ${K.formatNahInt(curBal)} — receive a zap or top up to keep commenting).`;
         });
 
+        const baseCommentFields = {
+            author_address: myAddr,
+            post_id: cleanPid,
+            parent_id: cleanParId,
+            body_md: cleanBody,
+            author_tag: cleanTag
+        };
+
         return await P.withPocketActionBusy(async () => {
             return await P.withButtonBusy(btnEl, "💬 POSTING...", async () => {
-                const { nonce, prevTids } = snapshotPreSpendState();
-                let pubResp = null;
-                let rcpt = null;
-
-                try {
-                    pubResp = await P.postSignedPocketAction({
-                        path: "/station/v1/board/comment",
-                        action: "board_comment_pay",
-                        parts: [myAddr, cleanPid, cleanParId, amtBig.toString(), feeBig.toString(), String(nonce)],
-                        payload: {
-                            author_address: myAddr,
-                            post_id: cleanPid,
-                            parent_id: cleanParId,
-                            amount_nah: K.toJsonSafeInt(amtBig),
-                            signed_fee_nah: K.toJsonSafeInt(feeBig),
-                            auth_nonce: nonce,
-                            body_md: cleanBody,
-                            author_tag: cleanTag
-                        },
-                        stationUrl: myStUrl,
-                        stationPubkeyHex: stInfo.station_pubkey_hex,
-                        expectedAddress: myAddr
-                    });
-                    rcpt = pubResp && pubResp.receipt;
-                } catch (err) {
-                    if (err && err.isClientReject && /Comment zap receipt ID/i.test(String(err.message || ""))) {
-                        const sendResp = await postForumPocketSend({
-                            myAddr, cleanR: coldAddr, amtBig, feeBig, nonce, myStUrl, stInfo
-                        });
-                        rcpt = sendResp && sendResp.receipt;
-                        const tid = K.normLower(rcpt && rcpt.transfer_id);
-                        if (!K.isHexStr(tid, 32)) throw new Error("Station did not return a valid receipt ID for your comment.");
-                        pubResp = await P.postSignedPocketAction({
-                            path: "/station/v1/board/comment",
-                            action: "board_comment",
-                            parts: [myAddr, cleanPid, cleanParId, tid],
-                            payload: {
-                                author_address: myAddr,
-                                post_id: cleanPid,
-                                parent_id: cleanParId,
-                                transfer_id: tid,
-                                body_md: cleanBody,
-                                author_tag: cleanTag
-                            },
-                            stationUrl: myStUrl,
-                            stationPubkeyHex: stInfo.station_pubkey_hex,
-                            expectedAddress: myAddr
-                        });
-                    } else {
-                        await P.refreshPocketState(false);
-                        if (!(err && err.isClientReject)) {
-                            const rec = await findRecoveredForumSpendReceipt({
-                                prevNonce: nonce,
-                                prevTids,
-                                myAddr,
-                                cleanRecip: coldAddr,
-                                amtBig,
-                                stationPubkeyHex: stInfo.station_pubkey_hex
-                            });
-                            const recPid = K.normLower(rec && rec.forumRef && rec.forumRef.post_id);
-                            const recCid = K.normLower(rec && rec.forumRef && rec.forumRef.comment_id);
-                            if (rec && recPid === cleanPid && FORUM_ITEM_ID_RE.test(recCid)) {
-                                K.putBoundedLru(LAST_OWN_COMMENT_AT_MS, myAddr, Date.now(), 16);
-                                return {
-                                    ok: true,
-                                    recovered: true,
-                                    comment: { comment_id: recCid },
-                                    post: null,
-                                    receipt: rec.receipt
-                                };
-                            }
-                        }
-                        throw err;
-                    }
-                }
-
+                const res = await executeAtomicOrLegacyBoardPublish({
+                    myAddr,
+                    myStUrl,
+                    stInfo,
+                    coldAddr,
+                    amtBig,
+                    feeBig,
+                    atomicPath: "/station/v1/board/comment",
+                    atomicAction: "board_comment_pay",
+                    buildAtomicParts: (nonce) => [myAddr, cleanPid, cleanParId, amtBig.toString(), feeBig.toString(), String(nonce)],
+                    buildAtomicPayload: (nonce) => ({
+                        ...baseCommentFields,
+                        amount_nah: K.toJsonSafeInt(amtBig),
+                        signed_fee_nah: K.toJsonSafeInt(feeBig),
+                        auth_nonce: nonce
+                    }),
+                    legacyRejectRe: /Comment zap receipt ID/i,
+                    legacyAction: "board_comment",
+                    buildLegacyParts: (tid) => [myAddr, cleanPid, cleanParId, tid],
+                    buildLegacyPayload: (tid) => ({
+                        ...baseCommentFields,
+                        transfer_id: tid
+                    }),
+                    matchRecoveredFn: (fRef) => (fRef && fRef.post_id === cleanPid && fRef.comment_id)
+                        ? { comment: { comment_id: fRef.comment_id }, post: null }
+                        : null
+                });
                 K.putBoundedLru(LAST_OWN_COMMENT_AT_MS, myAddr, Date.now(), 16);
-                const createdComment = (pubResp && pubResp.comment) || null;
+                if (res.recovered) return res;
+                const createdComment = (res.pubResp && res.pubResp.comment) || null;
                 if (createdComment) cacheThreadComments(myStUrl, cleanPid, [createdComment]);
-                await P.refreshPocketState(false);
                 return {
                     ok: true,
                     recovered: false,
+                    sigOk: res.sigOk,
                     comment: createdComment,
-                    post: (pubResp && pubResp.post) || null,
-                    receipt: rcpt
+                    post: (res.pubResp && res.pubResp.post) || null,
+                    receipt: res.receipt
                 };
             });
         });
     }
 
-    // --- 5. FORUM HOST BAR, UNLOCK METER, COUNTERS & FAUCET BUTTON SYNC ---
+    // --- 5. FORUM HOST BAR, UNLOCK METER, COUNTERS, SAVE-WALLET PILL & FAUCET BUTTON SYNC ---
     const countCodepoints = (str) => Array.from(String(str ?? "")).length;
 
     function updateCharCounterUi(textareaId, counterId, maxChars) {
@@ -1292,7 +1427,7 @@
             showForumNotice("⚠️ " + esc(err.message), true, true);
             return;
         }
-        if (!K.canSwitchToStationUrl(normUrl, P.getActivePocketStationUrl())) {
+        if (!K.canUseStationFromPage(normUrl, P.getActivePocketStationUrl())) {
             showForumNotice("⚠️ Localhost Station addresses cannot be loaded from a public web page.", true, true);
             return;
         }
@@ -1323,6 +1458,16 @@
     }
 
     function syncFaucetButton(fastBalanceOverride = null) {
+        const savePill = byId("btn-board-save-wallet");
+        if (savePill) {
+            const showSavePill = Boolean(
+                P.getUnlockedAccount() &&
+                K.isSessionUnlocked() &&
+                K.isEphemeralGeneratedSession()
+            );
+            savePill.style.display = showSavePill ? "inline-flex" : "none";
+        }
+
         const btn = byId("btn-board-try-faucet");
         if (!btn || btn.disabled) return;
         const effSt = getEffectiveForumStationUrl();
@@ -1395,7 +1540,7 @@
             || null;
     }
 
-    // --- 6. CARD RENDERERS (POST CARDS, CLICKABLE AUTHOR FILTER, INLINE CUSTOM ZAP PILL & PAGINATED COMMENT TREE) ---
+    // --- 6. CARD RENDERERS (POST CARDS, AUTHOR ACTIONS, INLINE CUSTOM ZAP PILL & PAGINATED COMMENT TREE) ---
     function isZappableForumAuthor(authorAddr) {
         const clean = K.normLower(authorAddr);
         if (!K.isValidP2trAddress(clean)) return false;
@@ -1491,7 +1636,9 @@
 
         const rawSummary = String((post && post.summary) || "").trim();
         const showSummary = Boolean(rawSummary && (!isThreadHero || !hasBody || !rawBody.startsWith(rawSummary.replace(/…$/, ""))));
-        const summaryHtml = showSummary ? `<p class="signal-post-summary">${formatForumRichTextHtml(rawSummary)}</p>` : "";
+        const summaryHtml = showSummary
+            ? `<p class="signal-post-summary">${formatForumRichTextHtml(rawSummary, { inlineOnly: true })}</p>`
+            : "";
 
         let bodyBlockHtml = "";
         if (isThreadHero) {
@@ -1674,8 +1821,8 @@
                 ? `<span class="signal-score-pill">⚡ ${esc(K.formatNahInt(totZappedBig))} • ${esc(zapCnt.toLocaleString("en-US"))}</span>`
                 : "";
 
-            const authorNameHtml = K.isValidP2trAddress(cmtAuthor)
-                ? `<button type="button" class="signal-cmt-author-btn" data-signal-filter-author="${esc(cmtAuthor)}" title="Filter topics by ${esc(cmtTagText)}">${esc(cmtTagText)}</button>`
+            const authorNameHtml = isZappableForumAuthor(cmtAuthor)
+                ? `<button type="button" class="signal-cmt-author-btn" data-inspect-query="${esc(cmtAuthor)}"${stAttr} title="Inspect ${esc(cmtTagText)} wallet &amp; activity">${esc(cmtTagText)}</button>`
                 : `<strong class="fs-sm">${esc(cmtTagText)}</strong>`;
 
             const cmtZapBarHtml = renderZapBarHtml({ itemKind: "comment", itemId: cid, authorAddr: cmtAuthor, isMine, preset1, preset2 });
@@ -2166,6 +2313,17 @@
     }
 
     // --- 8. USER ACTIONS (HOST CONNECT, FAUCET, 0.1S ZAP FEEDBACK, PUBLISH TOPIC & COMMENT) ---
+    function renderForumReceiptChipHtml(tid, stUrl, sigOk) {
+        const cleanTid = K.normLower(tid);
+        const code = K.formatReceiptMatchCode(cleanTid);
+        if (!K.isHexStr(cleanTid, 32)) {
+            return `<span class="receipt-code-tag">${esc(code)}</span>`;
+        }
+        const checkSuffix = sigOk ? " ✓" : "";
+        const warnSuffix = sigOk ? "" : ` <span class="txt-purple fw-700">⚠️ Unverified receipt</span>`;
+        return `<button type="button" class="receipt-code-tag" data-inspect-query="${esc(cleanTid)}" data-inspect-station="${esc(stUrl)}">${esc(code)}${checkSuffix}</button>${warnSuffix}`;
+    }
+
     async function connectPocketToCurrentForumStation(targetStUrl, btnEl = null) {
         const norm = K.tryNormalizeStationUrl(targetStUrl || getEffectiveForumStationUrl(), true);
         if (!norm || P.isPocketActionBusy()) return false;
@@ -2232,11 +2390,12 @@
             if (res.claimRes) {
                 const tid = K.normLower(res.claimRes.receipt && res.claimRes.receipt.transfer_id);
                 const stUrl = P.getActivePocketStationUrl();
+                const rcptHtml = renderForumReceiptChipHtml(tid, stUrl, Boolean(res.claimRes.sigOk));
                 const saveWalletBtn = K.isEphemeralGeneratedSession()
-                    ? ` <button type="button" data-open-ephemeral-save="1" class="zap-inline-btn">🔒 SAVE WALLET WITH PASSWORD</button>`
+                    ? ` <button type="button" data-open-ephemeral-save="1" class="zap-inline-btn zap-save-pill">🔑 SAVE WALLET</button>`
                     : ` <button type="button" data-open-tab="tab-pocket" class="zap-mini-btn">🔐 POCKET</button>`;
                 showForumNotice(
-                    `🎁 <strong>${esc(K.formatNahInt(res.claimRes.amountNahBig))} added to your Pocket!</strong> <button type="button" class="receipt-code-tag" data-inspect-query="${esc(tid)}" data-inspect-station="${esc(stUrl)}">${esc(res.claimRes.matchCode)} ✓</button>${saveWalletBtn}`,
+                    `🎁 <strong>${esc(K.formatNahInt(res.claimRes.amountNahBig))} added to your Pocket!</strong> ${rcptHtml}${saveWalletBtn}`,
                     false,
                     true
                 );
@@ -2280,9 +2439,10 @@
             return;
         }
 
+        const minRequiredBig = BigInt(Math.max(1, Math.floor(Number(minZapNah || 100))));
         const amtBig = K.parseStrictNahAmount(amountStr);
-        if (!amtBig) {
-            showForumNotice(`⚠️ Enter a valid whole-number nahs amount (min ${minZapNah.toLocaleString("en-US")}).`, true, true);
+        if (!amtBig || amtBig < minRequiredBig) {
+            showForumNotice(`⚠️ Minimum zap on this Forum is <strong>${esc(K.formatNahInt(minRequiredBig))}</strong>.`, true, true);
             return;
         }
 
@@ -2291,7 +2451,7 @@
 
         const applyZapUiUpdate = (resObj) => {
             resetOpenCustomZapState();
-            playChime();
+            if (resObj.sigOk) playChime();
             if (resObj.boardPost && resObj.boardPost.post_id) {
                 syncCachedPostRecord(resObj.boardPost);
             }
@@ -2308,11 +2468,11 @@
             syncFaucetButton(resObj.senderBalanceNah !== undefined ? resObj.senderBalanceNah : null);
 
             const tid = K.normLower(resObj.receipt && resObj.receipt.transfer_id);
-            const code = K.formatReceiptMatchCode(tid);
             const stUrl = P.getActivePocketStationUrl();
+            const rcptHtml = renderForumReceiptChipHtml(tid, stUrl, Boolean(resObj.sigOk));
             showForumNotice(
-                `⚡ <strong>Zapped +${esc(K.formatNahInt(amtBig))}!</strong> <button type="button" class="receipt-code-tag" data-inspect-query="${esc(tid)}" data-inspect-station="${esc(stUrl)}">${esc(code)} ✓</button> • Balance: <strong>${esc(K.formatNahInt(resObj.senderBalanceNah))}</strong>`,
-                false
+                `⚡ <strong>Zapped +${esc(K.formatNahInt(amtBig))}!</strong> ${rcptHtml} • Balance: <strong>${esc(K.formatNahInt(resObj.senderBalanceNah))}</strong>`,
+                !resObj.sigOk
             );
         };
 
@@ -2378,7 +2538,7 @@
             });
             syncForumCostLabels();
             if (res && res.ok) {
-                playChime();
+                if (res.sigOk) playChime();
                 if (titleEl) titleEl.value = "";
                 if (urlEl) urlEl.value = "";
                 if (bodyEl) bodyEl.value = "";
@@ -2388,9 +2548,10 @@
 
                 const createdPost = res.post;
                 const tid = K.normLower(res.receipt && res.receipt.transfer_id);
+                const rcptHtml = renderForumReceiptChipHtml(tid, P.getActivePocketStationUrl(), Boolean(res.sigOk));
                 showForumNotice(
-                    `✅ <strong>Topic published!</strong> <button type="button" class="receipt-code-tag" data-inspect-query="${esc(tid)}" data-inspect-station="${esc(P.getActivePocketStationUrl())}">${esc(K.formatReceiptMatchCode(tid))} ✓</button>`,
-                    false,
+                    `✅ <strong>Topic published!</strong> ${rcptHtml}`,
+                    !res.sigOk,
                     true
                 );
                 syncFaucetButton();
@@ -2440,7 +2601,7 @@
             });
             syncForumCostLabels();
             if (res && res.ok) {
-                playChime();
+                if (res.sigOk) playChime();
                 if (bodyEl) bodyEl.value = "";
                 writeSessionJson(CMT_DRAFT_KEY_PREFIX + targetPid, null);
                 updateCharCounterUi("signal-comment-body", "signal-comment-char-count", maxCommentBodyChars);
@@ -2449,9 +2610,10 @@
 
                 const newCid = K.normLower(res.comment && res.comment.comment_id);
                 const tid = K.normLower(res.receipt && res.receipt.transfer_id);
+                const rcptHtml = renderForumReceiptChipHtml(tid, P.getActivePocketStationUrl(), Boolean(res.sigOk));
                 showForumNotice(
-                    `💬 <strong>Comment posted!</strong> <button type="button" class="receipt-code-tag" data-inspect-query="${esc(tid)}" data-inspect-station="${esc(P.getActivePocketStationUrl())}">${esc(K.formatReceiptMatchCode(tid))} ✓</button>`,
-                    false
+                    `💬 <strong>Comment posted!</strong> ${rcptHtml}`,
+                    !res.sigOk
                 );
                 syncFaucetButton();
 
