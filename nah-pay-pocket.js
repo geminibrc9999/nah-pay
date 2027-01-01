@@ -1,9 +1,9 @@
-// nah-pay-pocket.js (v6.9.2) — Layer 2: Station Transport, 1-for-1 Backing Gate, Free Starter Gift, Secret-Word Pad, Non-Destructive Seed Backup & WebView Guard, Pocket Dashboard & Friends Hub
+// nah-pay-pocket.js (v6.9.3) — Layer 2: Station Transport, 1-for-1 Backing Gate, Free Starter Gift, Secret-Word Pad, Non-Destructive Seed Backup & WebView Guard, Pocket Dashboard & Friends Hub
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "6.9.2";
+    const BUILD_ID = "6.9.3";
     const K = window.NahPayKeys;
     if (!K || typeof K.runSelfTest !== "function" || typeof K.assertBuildVersion !== "function") {
         throw new Error("Wallet modules (nah-pay-keys.js & nah-pay-core.js) must load before nah-pay-pocket.js.");
@@ -242,16 +242,10 @@
         return "";
     }
 
-    function stripMarkdownForPreview(rawText, maxChars = 0) {
+    function formatPlainTextExcerpt(rawText, maxChars = 0) {
         const flat = String(rawText ?? "")
             .replace(/\r\n/g, "\n")
             .replace(/\r/g, "\n")
-            .replace(/```(?:[a-z0-9_+-]{0,24})?[ \t]*\n?([\s\S]*?)```/gi, (_, code) => ` ${String(code || "").trim()} `)
-            .replace(/\[([^\[\]\r\n]{1,160})\]\((?:https?:\/\/|#post:|#?nah:)[^\s)]+\)/gi, "$1")
-            .replace(/`([^`\r\n]{1,320})`/g, "$1")
-            .replace(/^[ \t]*(?:#{1,3}|>)[ \t]+/gm, "")
-            .replace(/\*\*([^\*\r\n]+?)\*\*/g, "$1")
-            .replace(/(^|[\s(])\*([^\s*][^*\r\n]*?[^\s*]|[^\s*])\*(?=$|[\s.,;:!?)])/g, "$1$2")
             .replace(/\s+/g, " ")
             .trim();
         const cap = Math.floor(Number(maxChars || 0));
@@ -2286,7 +2280,18 @@
             if (ackChk) ackChk.disabled = true;
             try {
                 await withButtonBusy(saveConfirmBtn, "🔐 SAVING...", async () => {
-                    await K.persistEphemeralSessionWithPassword(p1, myAddr);
+                    try {
+                        await K.persistEphemeralSessionWithPassword(p1, myAddr, false);
+                    } catch (conflictErr) {
+                        if (!(conflictErr && conflictErr.vaultExistsConflict)) throw conflictErr;
+                        const okOverwrite = confirm(
+                            "Another saved password-locked Pocket was saved in this browser (for example from another tab).\n\n" +
+                            "Replacing it overwrites that saved browser vault — make sure you have offline paper backups for BOTH 12-word wallets before continuing."
+                        );
+                        if (!okOverwrite) return;
+                        await K.persistEphemeralSessionWithPassword(p1, myAddr, true);
+                    }
+                    if (!K.hasStoredVault()) return;
                     isStatelessSession = false;
                     clearEphemeralBackupUiState();
                     const badge = byId("pocket-storage-badge");
@@ -2886,12 +2891,26 @@
         await withButtonBusy("btn-pay-finalize-import", "🔐 SAVING POCKET...", async () => {
             try {
                 const wordsCopy = importWords.slice();
-                const { account, persisted } = await K.importAndEncryptTaprootWallet(wordsCopy, p1, !wantRamOnly);
+                let res;
+                try {
+                    res = await K.importAndEncryptTaprootWallet(wordsCopy, p1, !wantRamOnly, false);
+                } catch (conflictErr) {
+                    if (!(conflictErr && conflictErr.vaultExistsConflict)) throw conflictErr;
+                    const okOverwrite = confirm(
+                        "Another saved password-locked Pocket already exists in this browser.\n\n" +
+                        "Importing a new wallet overwrites that saved vault — confirm you have offline paper backups for BOTH wallets before continuing."
+                    );
+                    if (!okOverwrite) {
+                        wordsCopy.fill("");
+                        return;
+                    }
+                    res = await K.importAndEncryptTaprootWallet(wordsCopy, p1, !wantRamOnly, true);
+                }
                 wordsCopy.fill("");
                 clearImportPadState();
-                await activateUnlockedPocketSession(account, wantRamOnly || !persisted, !wantRamOnly && !persisted);
+                await activateUnlockedPocketSession(res.account, wantRamOnly || !res.persisted, !wantRamOnly && !res.persisted);
                 window.dispatchEvent(new CustomEvent(EVT_POCKET_UNLOCKED, {
-                    detail: { address: account.address, hasPendingDeepLink: hasPendingDeepLink() }
+                    detail: { address: res.account.address, hasPendingDeepLink: hasPendingDeepLink() }
                 }));
             } catch (err) {
                 showPocketNotice("❌ " + esc((err && err.message) || "Could not import wallet"), true);
@@ -3944,7 +3963,7 @@
         SIGNAL_POST_MAX_BODY_CHARS, SIGNAL_COMMENT_MAX_BODY_CHARS, FORUM_ITEM_ID_RE,
         EVT_TEARDOWN_DRAWERS, EVT_WITHDRAW_LOCK_CLEARED, EVT_FAUCET_CLAIMED, EVT_POCKET_STATE_SYNCED, EVT_POCKET_UNLOCKED,
         byId, esc, setHtmlIfChanged, hideAndClearElements, replaceCleanLocationHash,
-        detectVolatileBrowserEnv, stripMarkdownForPreview,
+        detectVolatileBrowserEnv, formatPlainTextExcerpt,
         sanitizeForumRef, buildForumThreadHash, renderForumThreadLinkHtml,
         snapshotRecentTransferIds, doesReceiptMatchExpectedFields, verifyExpectedReceipt, findNewVerifiedTransferReceipt,
         renderQrModeStage, bindQrStageControls, renderPaidBannerItemHtml, prependPaidBannerTap,
