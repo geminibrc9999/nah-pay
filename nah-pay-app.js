@@ -1,10 +1,10 @@
-// nah-pay-app.js (v6.9.0) — Layer 3D: 4-Tab Router, /p/<id> & #post: Permalink Router, #nah: Deep-Link Controller, Multi-Tab Zap Handoff, Live QR Drawers & Boot Orchestrator
+// nah-pay-app.js (v6.9.1) — Layer 3D: 4-Tab Router, /p/<id> & #post: Permalink Router, #nah: Deep-Link Controller, Multi-Tab Zap Handoff, Live QR Drawers & Boot Orchestrator
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "6.8";
-    const APP_VERSION_LABEL = "v6.9.0";
+    const BUILD_ID = "6.9";
+    const APP_VERSION_LABEL = "v6.9.1";
     const RECV_POLL_MS = 2800;
     const RECV_UNSYNCED_INFO_REFRESH_MS = 10000;
     const AUTO_SYNC_THROTTLE_MS = 10000;
@@ -105,22 +105,17 @@
         K && K.isSessionUnlocked()
     );
 
-    function getCleanAppPathname() {
-        let rawPath = "/";
-        try { rawPath = String(window.location.pathname || "/"); } catch (e) {}
-        const stripped = rawPath.replace(/\/(?:station\/v1\/)?p\/[^/]+\/?$/i, "/");
-        return stripped.startsWith("/") ? stripped : ("/" + stripped);
-    }
-
-    function replaceBrowserLocationHash(hashStr = "") {
+    function replaceAppLocationHash(hashStr = "") {
+        if (P && typeof P.replaceCleanLocationHash === "function") {
+            P.replaceCleanLocationHash(hashStr);
+            return;
+        }
         try {
             if (window.history && typeof window.history.replaceState === "function") {
-                const cleanPath = getCleanAppPathname();
-                const target = `${cleanPath}${hashStr}`;
-                const cur = `${window.location.pathname || "/"}${window.location.search || ""}${window.location.hash || ""}`;
-                if (cur !== target) {
-                    window.history.replaceState(null, "", target);
-                }
+                const cleanPath = (K && typeof K.cleanAppPathname === "function")
+                    ? K.cleanAppPathname(window.location.pathname || "/", false)
+                    : "/";
+                window.history.replaceState(null, "", `${cleanPath}${hashStr}`);
             }
         } catch (e) {}
     }
@@ -211,7 +206,7 @@
     }
 
     function clearAddressBarDeepLink(keepPocketHash = false) {
-        replaceBrowserLocationHash(keepPocketHash ? "#pocket" : "");
+        replaceAppLocationHash(keepPocketHash ? "#pocket" : "");
     }
 
     function doesUriMatchSettlement(rawUri, info) {
@@ -309,7 +304,7 @@
         const addrFullHtml = `<div class="mono fs-xs fw-700 break-all mt-2">${P.formatAddressHighlight(dec.recipient_address)}</div>`;
 
         const isRemoteStation = Boolean(!dec.is_local_station && dec.station_url);
-        const canSwitchRemote = isRemoteStation && K.canSwitchToStationUrl(dec.station_url, activeStationUrl);
+        const canSwitchRemote = isRemoteStation && K.canUseStationFromPage(dec.station_url, activeStationUrl);
         const remoteStationNote = isRemoteStation
             ? `<div class="fs-xs txt-blue mt-2">🌐 Station: <strong>${esc(P.formatShopChipLabel(dec.station_url))}</strong></div>`
             : "";
@@ -652,7 +647,7 @@
                 ? F.getDesiredForumHash()
                 : (TAB_TO_HASH[tabId] || "");
             if (desiredHash) {
-                replaceBrowserLocationHash(desiredHash);
+                replaceAppLocationHash(desiredHash);
             }
         }
 
@@ -1215,13 +1210,19 @@
                     F.onActiveForumTabRetapped();
                     if (!pendingDeepLinkUri) {
                         const desiredHash = typeof F.getDesiredForumHash === "function" ? F.getDesiredForumHash() : "#forum";
-                        replaceBrowserLocationHash(desiredHash);
+                        replaceAppLocationHash(desiredHash);
                     }
                     return;
                 }
                 openPayTab(targetTab, true);
             } else {
-                setTimeout(() => openPayTab(targetTab, true), 65);
+                const changingTab = targetTab !== activeTabId;
+                setTimeout(() => {
+                    openPayTab(targetTab, true);
+                    if (changingTab && window.scrollY > 120) {
+                        try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch (err) { window.scrollTo(0, 0); }
+                    }
+                }, 65);
             }
         });
     }
@@ -1291,7 +1292,7 @@
         if (route.forumRoute && F) {
             const fr = route.forumRoute;
             if (fr.stationBlocked) {
-                replaceBrowserLocationHash("#forum");
+                replaceAppLocationHash("#forum");
                 openPayTab("tab-zaps", false, false);
                 if (P) {
                     P.setNoticeBox(
@@ -1304,7 +1305,7 @@
                 return route;
             }
             if (route.fromPathRoute && typeof F.buildForumHash === "function") {
-                replaceBrowserLocationHash(F.buildForumHash(fr.postId, fr.commentId, fr.stationUrl));
+                replaceAppLocationHash(F.buildForumHash(fr.postId, fr.commentId, fr.stationUrl));
             }
             openPayTab("tab-zaps", false, true);
             F.openForumThread(fr.postId, fr.commentId, Boolean(route.fromPathRoute), fr.stationUrl);
@@ -1491,6 +1492,9 @@
                 return;
             }
             if (!bootCompleted) return;
+            if (P.getUnlockedAccount() && !K.isSessionUnlocked()) {
+                P.lockPocketSession(true);
+            }
             syncScreenWakeLock().catch(() => {});
             if (activeTabId === "tab-merchant" && M && M.hasActivePosSale()) M.pollPosCounterState(true);
             if (activeTabId === "tab-zaps" && F) F.onZapsTabActivated();
@@ -1536,6 +1540,7 @@
         });
         P.bindEnterKey("pay-import-pwd2", P.handleFinalizeImport);
 
+        bindClick("btn-pocket-backup-words", P.toggleSavedVaultBackupBar);
         bindClick("btn-pocket-refresh", handleManualPocketSync);
         bindClick("btn-pocket-lock", () => P.lockPocketSession(false));
         bindClick("btn-pocket-wipe", P.wipePocketPrompt);
@@ -1617,9 +1622,7 @@
         if (savedPocketSt) {
             try {
                 const candSt = K.coerceStationInputUrl(savedPocketSt, true);
-                let pageOrigin = "";
-                try { pageOrigin = String(window.location.origin || ""); } catch (e) {}
-                if (!K.isLoopbackStationUrl(candSt) || K.isLoopbackStationUrl(pageOrigin)) {
+                if (K.canUseStationFromPage(candSt)) {
                     P.setActivePocketStationUrl(candSt);
                 }
             } catch (e) {}
