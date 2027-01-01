@@ -1,9 +1,9 @@
-// nah-pay-keys.js (v6.9.2) — Layer 1A: Secp256k1, BIP-340 Schnorr, Bech32m, URIs, Public Lookup Parser, QR SVG, PoR Verifiers, PoW Solver & AES-GCM Vault
+// nah-pay-keys.js (v6.9.3) — Layer 1A: Secp256k1, BIP-340 Schnorr, Bech32m, URIs, Public Lookup Parser, QR SVG, PoR Verifiers, PoW Solver & AES-GCM Vault
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "6.9.2";
+    const BUILD_ID = "6.9.3";
     const cipherApi = window.crypto;
 
     function assertCipherApiReady() {
@@ -2260,7 +2260,7 @@
     }
 
     const hasStoredVault = () => readStoredVaultEnvelope() !== null;
-    const hasEphemeralStarterSession = () => !hasStoredVault() && readEphemeralStarterEnvelope() !== null;
+    const hasEphemeralStarterSession = () => readEphemeralStarterEnvelope() !== null;
     const isEphemeralGeneratedSession = () => Boolean(ephemeralGeneratedSession && sessionAesKey);
 
     function getGuardState() {
@@ -2331,7 +2331,7 @@
     }
 
     function triggerSessionAutoLock(preserveEphemeralReload = false) {
-        if (!preserveEphemeralReload && ephemeralGeneratedSession && !hasStoredVault()) {
+        if (!preserveEphemeralReload && ephemeralGeneratedSession) {
             return;
         }
         const hadSession = Boolean(sessionAesKey);
@@ -2363,7 +2363,7 @@
             clearTimeout(sessionTimer);
             sessionTimer = null;
         }
-        if (ephemeralGeneratedSession && !hasStoredVault()) {
+        if (ephemeralGeneratedSession) {
             sessionExpiresAt = Number.MAX_SAFE_INTEGER;
             tabHiddenAt = 0;
             return;
@@ -2400,8 +2400,19 @@
         try { localStorage.removeItem(POCKET_VAULT_STORAGE_KEY); } catch (e) {}
     }
 
-    async function importAndEncryptTaprootWallet(wordsOrPhrase, password, persistToStorage = true) {
+    function makeVaultExistsConflictError() {
+        const conflictErr = new Error(
+            "Another saved password-locked Pocket already exists in this browser — confirm overwrite only after backing up both 12-word wallets offline."
+        );
+        conflictErr.vaultExistsConflict = true;
+        return conflictErr;
+    }
+
+    async function importAndEncryptTaprootWallet(wordsOrPhrase, password, persistToStorage = true, allowOverwrite = false) {
         return await withVaultLock("Pocket locking is already in progress — please wait.", async () => {
+            if (persistToStorage && !allowOverwrite && hasStoredVault()) {
+                throw makeVaultExistsConflictError();
+            }
             const normPwd = String(password ?? "").normalize("NFC");
             const pwdCheck = evaluatePasswordStrength(normPwd);
             if (!pwdCheck.valid) throw new Error(`${pwdCheck.label}: ${pwdCheck.hint}`);
@@ -2432,6 +2443,10 @@
                         plainBytes
                     )
                 );
+
+                if (persistToStorage && !allowOverwrite && hasStoredVault()) {
+                    throw makeVaultExistsConflictError();
+                }
 
                 let persisted = false;
                 if (persistToStorage) {
@@ -2513,10 +2528,6 @@
 
     async function restoreEphemeralTaprootSession() {
         return await withVaultLock("Pocket session restore is in progress — please wait.", async () => {
-            if (hasStoredVault()) {
-                wipeEphemeralStarterSessionStorage();
-                return null;
-            }
             const env = readEphemeralStarterEnvelope();
             if (!env) return null;
 
@@ -2562,7 +2573,10 @@
         });
     }
 
-    async function persistEphemeralSessionWithPassword(password, expectedAddress = "") {
+    async function persistEphemeralSessionWithPassword(password, expectedAddress = "", allowOverwrite = false) {
+        if (!allowOverwrite && hasStoredVault()) {
+            throw makeVaultExistsConflictError();
+        }
         try {
             const probeKey = "__nah_pay_ls_probe__";
             localStorage.setItem(probeKey, "1");
@@ -2574,7 +2588,7 @@
         try { prevStarterRaw = sessionStorage.getItem(EPHEMERAL_STARTER_SESSION_KEY) || ""; } catch (e) {}
         const words = await revealEphemeralSessionWords(expectedAddress);
         try {
-            const res = await importAndEncryptTaprootWallet(words, password, true);
+            const res = await importAndEncryptTaprootWallet(words, password, true, allowOverwrite);
             if (!res.persisted) {
                 if (prevStarterRaw) {
                     try { sessionStorage.setItem(EPHEMERAL_STARTER_SESSION_KEY, prevStarterRaw); } catch (e) {}
@@ -2725,18 +2739,20 @@
 
         let mismatchCaught = false;
         try { assertBuildVersion({ BUILD_ID: "0.0" }, "selftest"); } catch (e) { mismatchCaught = Boolean(e && e.isBuildMismatch); }
+        const conflictSample = makeVaultExistsConflictError();
         if (
             !mismatchCaught ||
             assertBuildVersion({ BUILD_ID }, "selftest").BUILD_ID !== BUILD_ID ||
             typeof POCKET_VAULT_STORAGE_KEY !== "string" ||
-            !POCKET_VAULT_STORAGE_KEY
+            !POCKET_VAULT_STORAGE_KEY ||
+            !conflictSample || !conflictSample.vaultExistsConflict
         ) {
-            throw new Error("Build version guard self-test failed.");
+            throw new Error("Build version & conflict guard self-test failed.");
         }
 
         const DEF_ST = "https://station.nahkahmotors.com";
         const VEC_ADDR = "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr";
-        const safeUri = encodeNahPaymentUri({ recipientAddress: VEC_ADDR, stationUrl: DEF_ST, memo: "SN (v6.9.2)" });
+        const safeUri = encodeNahPaymentUri({ recipientAddress: VEC_ADDR, stationUrl: DEF_ST, memo: "SN (v6.9.3)" });
         if (buildQrMatrix(`https://pay.nahkahmotors.com/#${safeUri}`).length < 45) {
             throw new Error("QR Version 7+ matrix self-test failed.");
         }
@@ -2814,7 +2830,7 @@
             syncBoundUriTracker(trTest, { isUri: false, address: cachedNumsColdAddress }, null);
             if (
                 safeUri.includes("(") || safeUri.includes(")") ||
-                decProse.memo !== "SN (v6.9.2)" || !decProse.is_local_station || decSameLocal !== decProse ||
+                decProse.memo !== "SN (v6.9.3)" || !decProse.is_local_station || decSameLocal !== decProse ||
                 decAngle.station_url !== DEF_ST || decBarePunct.recipient_address !== VEC_ADDR ||
                 decPassthrough.is_local_station || decPassthrough.station_url !== DEF_ST ||
                 decColon.memo !== "Coffee & Tea!" || decColon.station_url !== DEF_ST ||
@@ -2847,7 +2863,7 @@
             try { decodeNahPaymentUri(`${VEC_ADDR} ${cachedNumsColdAddress}`, DEF_ST, true); } catch (e) { multiRejected = true; }
             if (!multiRejected) throw new Error("Multi-address ambiguity guard self-test failed.");
 
-            const testDigest = await sha256(utf8Bytes("nah_pay_v692_selftest"));
+            const testDigest = await sha256(utf8Bytes("nah_pay_v693_selftest"));
             const sig64 = await signSchnorrBip340(testDigest, tweakedPriv32);
             if (!(await verifySchnorrHex(bytesToHex(sig64), testDigest, account.outputPubkeyHex))) {
                 throw new Error("BIP-340 Schnorr signature self-test failed.");
