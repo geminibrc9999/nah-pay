@@ -1,9 +1,9 @@
-// nah-pay-drawers.js (v6.8.3) — Layer 3A: Drawer Shell, GET Quote Runner & Signed Ceremonies (Send, Top-Up & Withdraw)
+// nah-pay-drawers.js (v6.9.1) — Layer 3A: Drawer Shell, GET Quote Runner & Signed Ceremonies (Send, Top-Up & Withdraw)
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "6.8";
+    const BUILD_ID = "6.9";
     const K = window.NahPayKeys;
     const P = window.NahPayPocket;
     if (!K || typeof K.runSelfTest !== "function" || typeof K.assertBuildVersion !== "function" || !P) {
@@ -20,7 +20,7 @@
     const byId = P.byId;
     const esc = P.esc;
 
-    // --- 1. SHARED DRAWER SHELL, LIFECYCLE HOOKS, RECEIPT VERIFIERS, AMOUNT CHIPS & SUBMISSION ENGINE ---
+    // --- 1. SHARED DRAWER SHELL, LIFECYCLE HOOKS, AMOUNT CHIPS & SUBMISSION ENGINE ---
     let activeDrawerMode = "";       // "scan" | "send" | "recv" | "deposit" | "withdraw"
     let activeDrawerSyncFn = null;
     let activeDrawerHasRetryFn = null;
@@ -116,46 +116,6 @@
         const liveAmtBig = K.parseStrictNahAmount(amtInp.value);
         if (liveCleanR !== quoteObj.recipientAddr || liveAmtBig !== expectedAmtBig) return false;
         return !checkBalance || P.getPocketBalanceBig() === quoteObj.quotedPocketBal;
-    }
-
-    const snapshotRecentTransferIds = (snap) => new Set(
-        ((snap && snap.recent_transfers) || []).map((t) => K.normLower(t && t.transfer_id)).filter(Boolean)
-    );
-
-    function doesReceiptMatchExpectedFields(rObj, {
-        rail,
-        senderAddr,
-        recipientAddr,
-        amountBig,
-        minFeeBig = 0n,
-        maxFeeBig = K.MAX_NAH_SUPPLY
-    }) {
-        if (!rObj || typeof rObj !== "object") return false;
-        if (String(rObj.rail || "").trim().toUpperCase() !== String(rail || "").trim().toUpperCase()) return false;
-        if (K.normLower(rObj.sender_address) !== K.normLower(senderAddr)) return false;
-        if (K.normLower(rObj.recipient_address) !== K.normLower(recipientAddr)) return false;
-        if (K.nahBig(rObj.amount_nah) !== amountBig) return false;
-        const hitFeeBig = K.nahBig(rObj.operator_fee_nah ?? 0);
-        return hitFeeBig >= minFeeBig && hitFeeBig <= maxFeeBig;
-    }
-
-    async function verifyExpectedReceipt(rObj, stationPubkeyHex, expected) {
-        return Boolean(
-            stationPubkeyHex &&
-            doesReceiptMatchExpectedFields(rObj, expected) &&
-            (await K.verifyPaymentReceipt(rObj, stationPubkeyHex))
-        );
-    }
-
-    async function findNewVerifiedTransferReceipt({ afterSnap, prevTransferIds, stationPubkeyHex, ...expected }) {
-        const recentList = (afterSnap && Array.isArray(afterSnap.recent_transfers)) ? afterSnap.recent_transfers : [];
-        if (!recentList.length || !stationPubkeyHex) return null;
-        for (const tx of recentList) {
-            const tid = K.normLower(tx && tx.transfer_id);
-            if (!tid || (prevTransferIds && prevTransferIds.has(tid))) continue;
-            if (await verifyExpectedReceipt(tx, stationPubkeyHex, expected)) return tx;
-        }
-        return null;
     }
 
     function makeCrossTabSettledHandler({
@@ -339,6 +299,7 @@
         if (toggleCloseDrawerIfOpen(mode, forceOpen)) return null;
         if (!skipConfirm && !confirmDiscardPendingRetry(false)) return null;
 
+        P.hideEphemeralSeedPreview();
         resetDrawerTimersAndSeqs(false);
         activeDrawerMode = mode;
         if (isObj) {
@@ -1060,7 +1021,7 @@
             if (crossEl) {
                 const remoteStation = uriTracker.destStation;
                 if (remoteStation && remoteStation !== curStation) {
-                    const switchBtnHtml = K.canSwitchToStationUrl(remoteStation, curStation)
+                    const switchBtnHtml = K.canUseStationFromPage(remoteStation, curStation)
                         ? `<button type="button" id="btn-switch-to-qr-station" class="btn-primary">🔄 SWITCH STATION</button>`
                         : "";
                     const tcCrossBtn = P.getPocketStationGate().allowWithdraw
@@ -1362,7 +1323,7 @@
             const feeBig = latestQuote.feeBig;
             const isColdTarget = cleanR === P.getStationColdAddress(ctx.info);
             const peerMemoToSave = (!isColdTarget && uriTracker.boundAddr === cleanR) ? uriTracker.memo : "";
-            const prevTransferIds = snapshotRecentTransferIds(ctx.snap);
+            const prevTransferIds = P.snapshotRecentTransferIds(ctx.snap);
             const expectedSendRcpt = {
                 rail: "POCKET_TO_POCKET",
                 senderAddr,
@@ -1410,7 +1371,7 @@
                         stationPubkeyHex: ctx.info.station_pubkey_hex,
                         expectedAddress: senderAddr
                     });
-                    const rcptOk = await verifyExpectedReceipt(resp && resp.receipt, ctx.info.station_pubkey_hex, expectedSendRcpt);
+                    const rcptOk = await P.verifyExpectedReceipt(resp && resp.receipt, ctx.info.station_pubkey_hex, expectedSendRcpt);
                     finalizeLocalZapSuccess(resp.receipt, rcptOk);
                     return renderSendSuccessCardHtml({
                         amtBig,
@@ -1426,7 +1387,7 @@
                     const afterNonce = Number((afterSnap && afterSnap.pocket_sync && afterSnap.pocket_sync.next_auth_nonce) || 0);
                     if (!afterSnap || afterNonce <= ctx.nonce) return "";
 
-                    const hitReceipt = await findNewVerifiedTransferReceipt({
+                    const hitReceipt = await P.findNewVerifiedTransferReceipt({
                         afterSnap,
                         prevTransferIds,
                         stationPubkeyHex: ctx.info.station_pubkey_hex,
@@ -1909,7 +1870,7 @@
                         }
                     }
 
-                    const prevDepTransferIds = snapshotRecentTransferIds(P.getWalletStateSnap());
+                    const prevDepTransferIds = P.snapshotRecentTransferIds(P.getWalletStateSnap());
                     let attemptSigned = reuseSigned;
 
                     await runDrawerSubmission({
@@ -1982,7 +1943,7 @@
                                         txid: attemptSigned.txid
                                     });
                                 }
-                                const hitDepReceipt = await findNewVerifiedTransferReceipt({
+                                const hitDepReceipt = await P.findNewVerifiedTransferReceipt({
                                     afterSnap,
                                     prevTransferIds: prevDepTransferIds,
                                     rail: "POCKET_DEPOSIT",
@@ -2788,7 +2749,7 @@
                 throw new Error("Station confirmation returned a mismatched withdrawal transaction ID.");
             }
             const rcptOk = (finalResp && finalResp.receipt)
-                ? await verifyExpectedReceipt(finalResp.receipt, liveInfo.station_pubkey_hex, {
+                ? await P.verifyExpectedReceipt(finalResp.receipt, liveInfo.station_pubkey_hex, {
                     rail: "POCKET_WITHDRAW",
                     senderAddr: myAddr,
                     recipientAddr: cleanR,
@@ -2911,7 +2872,7 @@
                         if (!outTxid) {
                             throw new Error("Station returned an invalid Bitcoin transaction ID for withdrawal.");
                         }
-                        const rcptOk = await verifyExpectedReceipt(finalResp && finalResp.receipt, liveInfo.station_pubkey_hex, {
+                        const rcptOk = await P.verifyExpectedReceipt(finalResp && finalResp.receipt, liveInfo.station_pubkey_hex, {
                             rail: "SPONSORED_WITHDRAW",
                             senderAddr: myAddr,
                             recipientAddr: cleanR,
@@ -3090,7 +3051,7 @@
                     if ((hitPend || hitRcpt) && candTxid && expectedRcpt) {
                         const gateNow = P.getPocketStationGate();
                         const hitVerified = hitRcpt
-                            ? await verifyExpectedReceipt(hitRcpt, liveInfo.station_pubkey_hex, expectedRcpt)
+                            ? await P.verifyExpectedReceipt(hitRcpt, liveInfo.station_pubkey_hex, expectedRcpt)
                             : Boolean(hitPend && gateNow.urlOk && !gateNow.severeAlert);
                         if (hitPend || hitVerified) {
                             if (selectedFeeOps.length > 0) K.markSessionOutpointsSpent(selectedFeeOps);
