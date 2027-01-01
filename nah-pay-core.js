@@ -1,9 +1,9 @@
-// nah-pay-core.js (v6.9.1) — Layer 1B: SegWit Wire, Runestones, Dual-Explorer Tracer (with Esplora Failover), Fast-Path Timechain Vault Verifier & Tx Builders
+// nah-pay-core.js (v6.9.2) — Layer 1B: SegWit Wire, Runestones, Dual-Explorer Tracer (with Esplora Failover & Instant Primary Recovery), Fast-Path Timechain Vault Verifier & Tx Builders
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "6.9";
+    const BUILD_ID = "6.9.2";
     const baseKeysApi = window.NahPayKeys;
     const L1 = window.__NahPayL1;
     if (!baseKeysApi || !L1 || typeof baseKeysApi.assertBuildVersion !== "function") {
@@ -308,7 +308,11 @@
                     }
                     throw httpErr;
                 }
-                return await parseResFn(res);
+                const parsed = await parseResFn(res);
+                if (base === ESPLORA_API_BASES[0]) {
+                    esploraPrimaryCooldownUntil = 0;
+                }
+                return parsed;
             } catch (err) {
                 lastErr = err;
                 if (err && err.noEsploraFailover) throw err;
@@ -2526,6 +2530,18 @@
             const snapFastHit = extractPrevoutFromVaultSnap({ mpMap: new Map([[mockVaultOp, { sats: 330n }]]) }, mockVaultOp);
             const snapFastMiss = extractPrevoutFromVaultSnap({ mpMap: new Map() }, mockVaultOp);
 
+            let esploraOrderOk = false;
+            const prevCooldown = esploraPrimaryCooldownUntil;
+            try {
+                esploraPrimaryCooldownUntil = Date.now() + 10000;
+                const duringCooldown = getOrderedEsploraBases()[0] === ESPLORA_API_BASES[1];
+                esploraPrimaryCooldownUntil = 0;
+                const afterReset = getOrderedEsploraBases()[0] === ESPLORA_API_BASES[0];
+                esploraOrderOk = duringCooldown && afterReset;
+            } finally {
+                esploraPrimaryCooldownUntil = prevCooldown;
+            }
+
             if (
                 readNahFieldBig({ amount_nah: 42000 }) !== 42000n ||
                 readNahFieldBig({ nah: 0, amount: 5000 }) !== 0n ||
@@ -2543,7 +2559,7 @@
                 !sampleUtxo || sampleUtxo.nah !== 50000n || sampleUtxo.blockHeight !== 950100 || !sampleUtxo.confirmed ||
                 sortProbe[0].vout !== 2 || sortProbe[1].vout !== 1 || sortProbe[2].vout !== 0 ||
                 !snapFastHit || snapFastHit.sats !== 330n || !snapFastHit.spkOk || snapFastMiss !== null ||
-                getOrderedEsploraBases().length !== 2 ||
+                !esploraOrderOk || getOrderedEsploraBases().length !== 2 ||
                 !shouldFailoverEsploraStatus(429) || !shouldFailoverEsploraStatus(503) || shouldFailoverEsploraStatus(400) ||
                 !formatExplorerUnavailableMessage({ status: 429, message: "HTTP 429" }, true).includes("busy right now")
             ) {
@@ -2574,7 +2590,7 @@
                 new Uint8Array([0x6a, 0x5d, 0x04, 0x02, 0x01, 0x0c, 0x01])
             ];
             const allCenotaphsBurned = cenotaphSpks.every((spk) => {
-                const outs = [{ value: 0n, scriptPubKey: spk }, { value: 546n, scriptPubKey: sampleSpk }];
+                const outs = [{ value: 0n, scriptPubKey: spk }, { value: 546n, scriptPubKey: spk }];
                 return allocateRunestoneNahOutputs(outs, 100000n).status === "CENOTAPH" && !canVoutCarryRunestoneNah(outs, 1);
             });
 
