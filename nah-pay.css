@@ -1,4 +1,4 @@
-/* nah-pay.css (v6.9.1) — 5-Color 3D Alien Banking Console (Free-Speech Forum, Markdown Formatting, Save-Wallet Pill, Host Bar, 5-Mode Sort Tabs, Clickable Author Badges, Custom Zap Pill, Threaded Comments, PoW Faucet & Aligned Receipt/Inspector Columns) */
+/* nah-pay.css (v6.9.2) — 5-Color 3D Alien Banking Console (Free-Speech Forum, Markdown Formatting, Backup Confirmation & WebView Guard, Save-Wallet Pill, Host Bar, 5-Mode Sort Tabs, Clickable Author Badges, Custom Zap Pill, Threaded Comments, PoW Faucet & Aligned Receipt/Inspector Columns) */
 
 :root {
     --white: #ffffff;
@@ -163,6 +163,7 @@ button.pill-badge,
 .bip39-suggest-btn,
 .az-pad-grid,
 .az-key-btn,
+.backup-confirm-check,
 .zap-chip,
 .zap-inline-btn,
 .zap-mini-btn,
@@ -729,6 +730,17 @@ button.receipt-code-tag,
 
 .hero-sub + .hero-sub {
     margin-top: 8px;
+}
+
+.hero-forum-lead {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--white);
+    line-height: 1.5;
+    margin: 13px auto 0 auto;
+    padding-top: 11px;
+    border-top: 1px dashed rgba(0, 136, 255, 0.38);
+    text-wrap: balance;
 }
 
 .tier-grid {
@@ -1811,7 +1823,7 @@ button.pill-badge:is(:active, .is-pressed):not(:disabled),
     text-align: right;
 }
 
-/* --- STATION HUD, CHIPS, TELEMETRY, NOTICES & DRAWERS --- */
+/* --- STATION HUD, CHIPS, TELEMETRY, NOTICES, SEED BACKUP GUARD & DRAWERS --- */
 .station-row {
     display: flex;
     gap: 8px;
@@ -1961,6 +1973,56 @@ button.pill-badge:is(:active, .is-pressed):not(:disabled),
 
 .notice-box.notice-tight {
     margin: 0;
+}
+
+.backup-save-panel {
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px dashed rgba(0, 136, 255, 0.28);
+}
+
+.backup-confirm-check {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 8.5px 11px;
+    margin: 8px 0;
+    background: rgba(0, 136, 255, 0.05);
+    border: 1px solid rgba(0, 136, 255, 0.30);
+    border-radius: 11px;
+    cursor: pointer;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--black);
+    line-height: 1.45;
+}
+
+.backup-confirm-check input[type="checkbox"] {
+    margin-top: 2px;
+    width: 16px;
+    height: 16px;
+    flex-shrink: 0;
+    accent-color: var(--blue);
+    cursor: pointer;
+}
+
+.volatile-env-warn {
+    margin-top: 8px;
+    padding: 8.5px 11px;
+    background: rgba(109, 40, 217, 0.06);
+    border: 1px solid rgba(109, 40, 217, 0.34);
+    border-left: 3.5px solid var(--purple);
+    border-radius: 11px;
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--black);
+    line-height: 1.48;
+}
+
+.volatile-env-warn.is-safari-tip {
+    background: rgba(255, 149, 0, 0.10);
+    border-color: rgba(255, 149, 0, 0.48);
+    border-left-color: var(--gold);
 }
 
 .drawer-head {
