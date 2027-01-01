@@ -1,9 +1,9 @@
-// nah-pay-pocket.js (v6.9.1) — Layer 2: Station Transport, 1-for-1 Backing Gate, Free Starter Gift, Secret-Word Pad, Password-Verified Seed Backup, Pocket Dashboard & Friends Hub
+// nah-pay-pocket.js (v6.9.2) — Layer 2: Station Transport, 1-for-1 Backing Gate, Free Starter Gift, Secret-Word Pad, Non-Destructive Seed Backup & WebView Guard, Pocket Dashboard & Friends Hub
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "6.9";
+    const BUILD_ID = "6.9.2";
     const K = window.NahPayKeys;
     if (!K || typeof K.runSelfTest !== "function" || typeof K.assertBuildVersion !== "function") {
         throw new Error("Wallet modules (nah-pay-keys.js & nah-pay-core.js) must load before nah-pay-pocket.js.");
@@ -38,10 +38,31 @@
     const EVT_WITHDRAW_LOCK_CLEARED = "nahpay:withdraw-lock-cleared";
     const EVT_FAUCET_CLAIMED = "nahpay:faucet-claimed";
     const EVT_POCKET_STATE_SYNCED = "nahpay:pocket-synced";
+    const EVT_POCKET_UNLOCKED = "nahpay:pocket-unlocked";
 
     const PASSWORD_TOGGLE_GROUPS = Object.freeze([
         ["btn-show-unlock-pwd", ["pay-unlock-pwd"]],
         ["btn-show-import-pwd", ["pay-import-pwd1", "pay-import-pwd2"]]
+    ]);
+
+    const DYNAMIC_PASSWORD_TOGGLE_GROUPS = Object.freeze([
+        ["btn-eph-show-pwd", ["eph-save-pwd1", "eph-save-pwd2"]],
+        ["btn-vault-show-pwd", ["vault-backup-pwd"]]
+    ]);
+
+    const WEBVIEW_APP_MATCHERS = Object.freeze([
+        [/\b(?:FBAN|FBAV|FB_IAB|FBIOS|Messenger)\b/i, "Facebook / Messenger"],
+        [/\bInstagram\b/i, "Instagram"],
+        [/\bTelegram\b/i, "Telegram"],
+        [/\bTwitter\b/i, "X / Twitter"],
+        [/\bDiscord\b/i, "Discord"],
+        [/\b(?:TikTok|BytedanceWebview|musical_ly)\b/i, "TikTok"],
+        [/\bMicroMessenger\b/i, "WeChat"],
+        [/\bLine\//i, "LINE"],
+        [/\bKAKAOTALK\b/i, "KakaoTalk"],
+        [/\bSnapchat\b/i, "Snapchat"],
+        [/\bReddit\b/i, "Reddit"],
+        [/\bLinkedInApp\b/i, "LinkedIn"]
     ]);
 
     const LAST_RENDERED_HTML = new WeakMap();
@@ -75,7 +96,10 @@
         for (const item of elsOrIds) {
             const el = typeof item === "string" ? byId(item) : item;
             if (el) {
-                if (el.dataset && el.dataset.qrPayload) delete el.dataset.qrPayload;
+                if (el.dataset) {
+                    if (el.dataset.qrPayload) delete el.dataset.qrPayload;
+                    if (el.dataset.barMode) delete el.dataset.barMode;
+                }
                 el.style.display = "none";
                 if (el.firstChild) el.innerHTML = "";
                 LAST_RENDERED_HTML.delete(el);
@@ -110,6 +134,7 @@
     let savedVaultBackupOpen = false;
     let savedVaultRevealedWords = [];
     let seedPreviewHideTimer = null;
+    let cachedVolatileEnv = null;
 
     let importWords = [];
     let currentTouchPrefix = "";
@@ -130,6 +155,111 @@
     const RECEIPT_LIST_EXPANDED = new Map();
     const RECEIPT_LIST_RENDER_SEQ = new WeakMap();
 
+    function detectVolatileBrowserEnv(uaOverride = undefined, standaloneOverride = undefined) {
+        const useCache = uaOverride === undefined && standaloneOverride === undefined;
+        if (useCache && cachedVolatileEnv) return cachedVolatileEnv;
+
+        let ua = "";
+        if (uaOverride !== undefined) {
+            ua = String(uaOverride || "");
+        } else {
+            try { ua = String((navigator && navigator.userAgent) || ""); } catch (e) { ua = ""; }
+        }
+
+        let isStandalone = false;
+        if (standaloneOverride !== undefined) {
+            isStandalone = Boolean(standaloneOverride);
+        } else {
+            try {
+                isStandalone = Boolean(
+                    (navigator && navigator.standalone === true) ||
+                    (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches)
+                );
+            } catch (e) {
+                isStandalone = false;
+            }
+        }
+
+        if (!isStandalone) {
+            if (uaOverride === undefined && (window.TelegramWebviewProxy || window.TelegramWebview)) {
+                const tgEnv = Object.freeze({ volatile: true, isWebView: true, isSafari: false, appName: "Telegram" });
+                if (useCache) cachedVolatileEnv = tgEnv;
+                return tgEnv;
+            }
+            for (const [rx, appName] of WEBVIEW_APP_MATCHERS) {
+                if (rx.test(ua)) {
+                    const hit = Object.freeze({ volatile: true, isWebView: true, isSafari: false, appName });
+                    if (useCache) cachedVolatileEnv = hit;
+                    return hit;
+                }
+            }
+
+            const isIosTouchMac = uaOverride === undefined &&
+                /Macintosh/i.test(ua) &&
+                typeof navigator !== "undefined" &&
+                Number(navigator.maxTouchPoints || 0) > 1;
+            const isIos = /\b(?:iPhone|iPad|iPod)\b/i.test(ua) || isIosTouchMac;
+            const isAndroidWv = /\bAndroid\b/i.test(ua) && /;\s*wv\)/i.test(ua);
+            const isIosGenericWv = isIos &&
+                /AppleWebKit/i.test(ua) &&
+                !/Safari\/|CriOS\/|FxiOS\/|EdgiOS\/|OPiOS\//i.test(ua);
+
+            if (isAndroidWv || isIosGenericWv) {
+                const wvEnv = Object.freeze({ volatile: true, isWebView: true, isSafari: false, appName: "In-App Browser" });
+                if (useCache) cachedVolatileEnv = wvEnv;
+                return wvEnv;
+            }
+
+            const isSafariEngine = /Safari\//i.test(ua) &&
+                /Version\//i.test(ua) &&
+                !/\b(?:Chrome|Chromium|CriOS|Firefox|FxiOS|Edg|EdgiOS|OPR|OPiOS|Brave|Vivaldi|Arc|DuckDuckGo|SamsungBrowser|YaBrowser)\b/i.test(ua);
+            if (isSafariEngine && (isIos || /Macintosh/i.test(ua))) {
+                const safEnv = Object.freeze({
+                    volatile: true,
+                    isWebView: false,
+                    isSafari: true,
+                    appName: isIos ? "iPhone/iPad Safari" : "Safari"
+                });
+                if (useCache) cachedVolatileEnv = safEnv;
+                return safEnv;
+            }
+        }
+
+        const normalEnv = Object.freeze({ volatile: false, isWebView: false, isSafari: false, appName: "" });
+        if (useCache) cachedVolatileEnv = normalEnv;
+        return normalEnv;
+    }
+
+    function renderVolatileBrowserBannerHtml(env = detectVolatileBrowserEnv()) {
+        if (!env || !env.volatile) return "";
+        if (env.isWebView) {
+            const label = env.appName && env.appName !== "In-App Browser" ? ` (${esc(env.appName)})` : "";
+            return `<div class="volatile-env-warn">⚠️ <strong>In-App Browser Detected${label}:</strong> Chat and social pop-up browsers often clear saved wallets when closed — write down your 12 secret words on paper and open <strong>pay.nahkahmotors.com</strong> in full Safari or Chrome.</div>`;
+        }
+        if (env.isSafari) {
+            return `<div class="volatile-env-warn is-safari-tip">💡 <strong>${esc(env.appName)} Storage Tip:</strong> Safari can clear saved website data after 7 days without a visit — write down your 12 secret words offline (or use <strong>Share &rarr; Add to Home Screen</strong> to keep your Pocket pinned).</div>`;
+        }
+        return "";
+    }
+
+    function stripMarkdownForPreview(rawText, maxChars = 0) {
+        const flat = String(rawText ?? "")
+            .replace(/\r\n/g, "\n")
+            .replace(/\r/g, "\n")
+            .replace(/```(?:[a-z0-9_+-]{0,24})?[ \t]*\n?([\s\S]*?)```/gi, (_, code) => ` ${String(code || "").trim()} `)
+            .replace(/\[([^\[\]\r\n]{1,160})\]\((?:https?:\/\/|#post:|#?nah:)[^\s)]+\)/gi, "$1")
+            .replace(/`([^`\r\n]{1,320})`/g, "$1")
+            .replace(/^[ \t]*(?:#{1,3}|>)[ \t]+/gm, "")
+            .replace(/\*\*([^\*\r\n]+?)\*\*/g, "$1")
+            .replace(/(^|[\s(])\*([^\s*][^*\r\n]*?[^\s*]|[^\s*])\*(?=$|[\s.,;:!?)])/g, "$1$2")
+            .replace(/\s+/g, " ")
+            .trim();
+        const cap = Math.floor(Number(maxChars || 0));
+        if (cap <= 0) return flat;
+        const cpLen = Array.from(flat).length;
+        return cpLen > cap ? `${K.truncateUtf8Str(flat, cap)}…` : flat;
+    }
+
     function resetReceiptListExpansion(listId = "") {
         if (listId) RECEIPT_LIST_EXPANDED.delete(listId);
         else RECEIPT_LIST_EXPANDED.clear();
@@ -149,29 +279,37 @@
         }, SEED_PREVIEW_TIMEOUT_MS);
     }
 
-    function clearEphemeralBackupUiState() {
+    function zeroRevealedSeedBuffers() {
         stopSeedPreviewTimer();
         ephemeralSeedRevealed = false;
-        ephemeralSaveFormOpen = false;
-        savedVaultBackupOpen = false;
         if (Array.isArray(ephemeralRevealedWords)) ephemeralRevealedWords.fill("");
         ephemeralRevealedWords = [];
         if (Array.isArray(savedVaultRevealedWords)) savedVaultRevealedWords.fill("");
         savedVaultRevealedWords = [];
-        const pwdEl = byId("vault-backup-pwd");
-        if (pwdEl) pwdEl.value = "";
     }
 
+    function clearEphemeralBackupUiState() {
+        zeroRevealedSeedBuffers();
+        ephemeralSaveFormOpen = false;
+        savedVaultBackupOpen = false;
+        ["eph-save-pwd1", "eph-save-pwd2", "vault-backup-pwd"].forEach((id) => {
+            const el = byId(id);
+            if (el) el.value = "";
+        });
+    }
+
+    // Hides any visible 12/24 recovery word chips on 90s timeout, tab hide, or drawer open WITHOUT wiping an open starter password form.
     function hideEphemeralSeedPreview() {
-        if (
-            !ephemeralSeedRevealed &&
-            !ephemeralSaveFormOpen &&
-            !savedVaultBackupOpen &&
-            savedVaultRevealedWords.length === 0
-        ) {
-            return;
+        const hadStarterWords = Boolean(ephemeralSeedRevealed || ephemeralRevealedWords.length > 0);
+        const hadSavedBackup = Boolean(savedVaultBackupOpen || savedVaultRevealedWords.length > 0);
+        if (!hadStarterWords && !hadSavedBackup) return;
+
+        zeroRevealedSeedBuffers();
+        if (hadSavedBackup) {
+            savedVaultBackupOpen = false;
+            const pwdEl = byId("vault-backup-pwd");
+            if (pwdEl) pwdEl.value = "";
         }
-        clearEphemeralBackupUiState();
         renderEphemeralSeedBackupBar();
     }
 
@@ -944,8 +1082,23 @@
     const showPocketNotice = (htmlMsg, isError = false, scrollIntoView = false) => setNoticeBox("pocket-status-msg", htmlMsg, isError, scrollIntoView ? "always" : "none");
     const hidePocketNotice = () => setNoticeBox("pocket-status-msg", "");
 
+    function maybeShowLockedWebViewNotice() {
+        const env = detectVolatileBrowserEnv();
+        if (env && env.isWebView && !unlockedAccount) {
+            const label = env.appName && env.appName !== "In-App Browser" ? ` (${esc(env.appName)})` : "";
+            showPocketNotice(
+                `⚠️ <strong>In-App Browser Detected${label}:</strong> Chat and social pop-up browsers often erase saved wallets when closed — open <strong>pay.nahkahmotors.com</strong> in full Safari or Chrome and write down your 12 secret words offline.`,
+                false
+            );
+            return true;
+        }
+        return false;
+    }
+
     function clearTransientPocketNotice() {
-        if (!syncPendingDeepLinkNotice(false)) hidePocketNotice();
+        if (syncPendingDeepLinkNotice(false)) return;
+        if (maybeShowLockedWebViewNotice()) return;
+        hidePocketNotice();
     }
 
     async function withButtonBusy(btnOrId, busyText, asyncFn, restoreText = "") {
@@ -1745,7 +1898,7 @@
         return true;
     }
 
-    // --- 5. ON-SCREEN SECRET-WORD PAD, STARTER & PASSWORD-VERIFIED SEED BACKUP, & PASSWORD UNLOCK ---
+    // --- 5. ON-SCREEN SECRET-WORD PAD, NON-DESTRUCTIVE SEED BACKUP, WEBVIEW GUARD & PASSWORD UNLOCK ---
     function stopImportIdleTimer() {
         if (importIdleTimer) { clearTimeout(importIdleTimer); importIdleTimer = null; }
         importHiddenAtMs = 0;
@@ -1801,7 +1954,7 @@
     }
 
     function resetPasswordFields() {
-        for (const [btnId, inputIds] of PASSWORD_TOGGLE_GROUPS) {
+        for (const [btnId, inputIds] of [...PASSWORD_TOGGLE_GROUPS, ...DYNAMIC_PASSWORD_TOGGLE_GROUPS]) {
             for (const id of inputIds) {
                 const el = byId(id);
                 if (el) el.type = "password";
@@ -1811,21 +1964,38 @@
         }
     }
 
+    function bindPasswordToggleGroup(btnId, inputIds, onToggle = null) {
+        const btn = byId(btnId);
+        if (!btn) return;
+        btn.onclick = () => {
+            if (typeof onToggle === "function") onToggle();
+            const primary = byId(inputIds[0]);
+            if (!primary) return;
+            const nextType = primary.type === "password" ? "text" : "password";
+            for (const id of inputIds) {
+                const el = byId(id);
+                if (el) el.type = nextType;
+            }
+            btn.textContent = nextType === "text" ? "HIDE" : "SHOW";
+        };
+    }
+
     function bindPasswordToggleButtons() {
         for (const [btnId, inputIds] of PASSWORD_TOGGLE_GROUPS) {
-            const btn = byId(btnId);
-            if (!btn) continue;
-            btn.onclick = () => {
-                const primary = byId(inputIds[0]);
-                if (!primary) return;
-                const nextType = primary.type === "password" ? "text" : "password";
-                for (const id of inputIds) {
-                    const el = byId(id);
-                    if (el) el.type = nextType;
-                }
-                btn.textContent = nextType === "text" ? "HIDE" : "SHOW";
-            };
+            bindPasswordToggleGroup(btnId, inputIds);
         }
+    }
+
+    function renderPasswordMeterHtml(rawP1, rawP2) {
+        const p1 = String(rawP1 || "").normalize("NFC");
+        const p2 = String(rawP2 || "").normalize("NFC");
+        if (!p1) return "";
+        const ev = K.evaluatePasswordStrength(p1);
+        const toneCls = ev.tone === "ok" ? "txt-blue" : (ev.tone === "warn" ? "txt-gold" : "txt-purple");
+        const matchHtml = p2.length > 0
+            ? (p1 === p2 ? ` <span class="txt-blue">• ✓ Passwords match</span>` : ` <span class="txt-purple">• ⏳ Second password does not match yet</span>`)
+            : "";
+        return `<span class="${toneCls}">${esc(ev.label)}:</span> <span>${esc(ev.hint)}</span>${matchHtml}`;
     }
 
     function resetImportWordsArray() {
@@ -1933,6 +2103,33 @@
         showPocketEntryOrUnlockScreen();
     }
 
+    function syncExternalVaultStorageChange() {
+        if (isPocketActionBusy()) return;
+        const vaultExistsNow = K.hasStoredVault();
+        if (!vaultExistsNow) {
+            if (unlockedAccount && !isStatelessSession) {
+                resetUnlockedSessionState();
+                K.lockSessionRamKey(false);
+                loadSavedShopsFromStorage();
+                loadSavedZapPeersFromStorage();
+                renderSavedShopsBar();
+                renderZapCircleList();
+                renderStationTelemetryUi();
+                showPocketEntryOrUnlockScreen();
+                showPocketNotice("🔒 Saved Pocket was removed in another open browser tab.", false);
+            } else if (!unlockedAccount && !hasActiveImportSecrets()) {
+                showPocketEntryOrUnlockScreen();
+            } else {
+                syncBackupHeaderButton();
+            }
+        } else if (!unlockedAccount && !hasActiveImportSecrets()) {
+            showPocketEntryOrUnlockScreen();
+        } else {
+            syncBackupHeaderButton();
+        }
+        window.dispatchEvent(new CustomEvent(EVT_POCKET_STATE_SYNCED));
+    }
+
     function setActivePocketScreen(screenId) {
         ["pocket-boot-placeholder", "pocket-entry-screen", "pocket-unlock-screen", "pocket-import-screen", "pocket-vault-panel"].forEach((id) => {
             const el = byId(id);
@@ -1953,7 +2150,9 @@
         clearSensitiveInputs();
         if (K.hasStoredVault()) { setActivePocketScreen("pocket-unlock-screen"); focusUnlockPasswordOnDesktop(); }
         else setActivePocketScreen("pocket-entry-screen");
-        syncPendingDeepLinkNotice(false);
+        if (!syncPendingDeepLinkNotice(false)) {
+            maybeShowLockedWebViewNotice();
+        }
     }
 
     function openEphemeralSaveForm() {
@@ -1966,16 +2165,18 @@
         }
         const myAddr = unlockedAccount.address;
         ephemeralSaveFormOpen = true;
+        renderEphemeralSeedBackupBar();
+
         const focusAndScroll = () => {
             const bar = byId("pocket-seed-backup-bar");
             if (bar) scrollElementIntoViewSmooth(bar, "center");
             const pwdInp = byId("eph-save-pwd1");
-            if (pwdInp) {
-                setTimeout(() => { try { pwdInp.focus({ preventScroll: true }); } catch (e) {} }, 80);
+            if (pwdInp && document.activeElement !== byId("eph-save-pwd2")) {
+                setTimeout(() => { try { pwdInp.focus({ preventScroll: true }); } catch (e) {} }, 70);
             }
         };
+
         if (!ephemeralSeedRevealed) {
-            renderEphemeralSeedBackupBar();
             K.revealEphemeralSessionWords(myAddr).then((words) => {
                 if (!isUnlockedFor(myAddr) || !K.isEphemeralGeneratedSession()) {
                     words.fill("");
@@ -1992,8 +2193,8 @@
             });
             return true;
         }
+
         scheduleSeedPreviewAutoHide();
-        renderEphemeralSeedBackupBar();
         focusAndScroll();
         return true;
     }
@@ -2019,6 +2220,100 @@
         return true;
     }
 
+    function mountStarterSaveFormSlot(saveSlot, myAddr) {
+        saveSlot.style.display = "block";
+        saveSlot.dataset.open = "1";
+        saveSlot.innerHTML = `
+            <div class="backup-save-panel">
+                <label class="backup-confirm-check">
+                    <input type="checkbox" id="eph-backup-ack-chk">
+                    <span>I wrote down my 12 secret words offline on paper (browser storage can clear if site data is reset or after 7+ idle days in Safari).</span>
+                </label>
+                <div class="input-row">
+                    <input type="password" id="eph-save-pwd1" maxlength="128" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" class="sovereign-input input-compact flex-1" placeholder="Create a password (8+ characters)">
+                    <button type="button" id="btn-eph-show-pwd" class="btn-cream btn-compact">SHOW</button>
+                </div>
+                <input type="password" id="eph-save-pwd2" maxlength="128" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" class="sovereign-input input-compact mb-1" placeholder="Type password again">
+                <div id="eph-save-pwd-meter" class="fs-xs fw-700 mb-2"></div>
+                <button type="button" id="btn-eph-save-confirm" class="btn-primary btn-compact" disabled>🔐 SAVE POCKET IN THIS BROWSER</button>
+            </div>
+        `;
+
+        const ackChk = byId("eph-backup-ack-chk");
+        const p1Inp = byId("eph-save-pwd1");
+        const p2Inp = byId("eph-save-pwd2");
+        const meterEl = byId("eph-save-pwd-meter");
+        const saveConfirmBtn = byId("btn-eph-save-confirm");
+        let saveInFlight = false;
+
+        const syncSaveBtnGate = () => {
+            if (saveConfirmBtn && !saveInFlight) {
+                saveConfirmBtn.disabled = !(ackChk && ackChk.checked);
+            }
+        };
+        const syncMeter = () => {
+            touchActivity();
+            if (meterEl) {
+                meterEl.innerHTML = renderPasswordMeterHtml(p1Inp && p1Inp.value, p2Inp && p2Inp.value);
+            }
+        };
+
+        if (ackChk) {
+            ackChk.onchange = () => {
+                touchActivity();
+                syncSaveBtnGate();
+            };
+        }
+        if (p1Inp) p1Inp.oninput = syncMeter;
+        if (p2Inp) p2Inp.oninput = syncMeter;
+        bindPasswordToggleGroup("btn-eph-show-pwd", ["eph-save-pwd1", "eph-save-pwd2"], touchActivity);
+
+        const runSave = async () => {
+            if (saveInFlight || isPocketActionBusy()) return;
+            touchActivity();
+            if (!ackChk || !ackChk.checked) {
+                showPocketNotice("⚠️ Check the box confirming you wrote down your 12 secret words offline on paper first.", true);
+                if (ackChk) ackChk.focus();
+                return;
+            }
+            const p1 = String((p1Inp && p1Inp.value) || "").normalize("NFC");
+            const p2 = String((p2Inp && p2Inp.value) || "").normalize("NFC");
+            const ev = K.evaluatePasswordStrength(p1);
+            if (!ev.valid) { showPocketNotice(`⚠️ ${esc(ev.label)}: ${esc(ev.hint)}`, true); return; }
+            if (p1 !== p2) { showPocketNotice("⚠️ Passwords do not match — enter the same password in both boxes.", true); return; }
+
+            saveInFlight = true;
+            if (ackChk) ackChk.disabled = true;
+            try {
+                await withButtonBusy(saveConfirmBtn, "🔐 SAVING...", async () => {
+                    await K.persistEphemeralSessionWithPassword(p1, myAddr);
+                    isStatelessSession = false;
+                    clearEphemeralBackupUiState();
+                    const badge = byId("pocket-storage-badge");
+                    if (badge) {
+                        badge.textContent = "🔒 SAVED WITH PASSWORD (AUTO-LOCKS WHEN IDLE)";
+                        badge.className = "mono fs-xs fw-700 txt-blue";
+                    }
+                    saveShopsToStorage();
+                    saveZapPeersToStorage();
+                    renderEphemeralSeedBackupBar();
+                    window.dispatchEvent(new CustomEvent(EVT_POCKET_STATE_SYNCED));
+                    showPocketNotice("✓ Pocket saved with your password in this browser! Tap <strong>🔑 BACKUP</strong> above anytime you need to view or verify your 12 offline recovery words.", false);
+                }, "🔐 SAVE POCKET IN THIS BROWSER");
+            } catch (err) {
+                showPocketNotice("❌ " + esc((err && err.message) || "Could not save Pocket"), true);
+            } finally {
+                saveInFlight = false;
+                if (ackChk) ackChk.disabled = false;
+                syncSaveBtnGate();
+            }
+        };
+
+        if (saveConfirmBtn) saveConfirmBtn.onclick = runSave;
+        bindEnterKey(p1Inp, runSave);
+        bindEnterKey(p2Inp, runSave);
+    }
+
     function renderEphemeralSeedBackupBar() {
         syncBackupHeaderButton();
         const bar = byId("pocket-seed-backup-bar");
@@ -2032,61 +2327,51 @@
 
         const myAddr = unlockedAccount.address;
 
-        // Mode 1: Unsaved Starter Wallet
+        // Mode 1: Non-Destructive Unsaved Starter Wallet Bar (preserves password inputs across 90s seed auto-hide & word toggles)
         if (K.isEphemeralGeneratedSession()) {
-            const wordsHtml = (ephemeralSeedRevealed && ephemeralRevealedWords.length > 0)
-                ? `
-                    <div class="seed-chip-box mt-2 mb-2">
-                        ${ephemeralRevealedWords.map((w, idx) => `<span class="seed-word-chip"><span class="txt-gold-raw">#${idx + 1}</span>${esc(w)}</span>`).join("")}
-                    </div>
-                    <div class="btn-row mb-2">
-                        <button type="button" id="btn-eph-copy-words" class="zap-mini-btn">📋 COPY 12 SECRET WORDS</button>
-                        <span class="fs-xs txt-muted">Write these 12 words down offline on paper (auto-hides in 90s).</span>
-                    </div>
-                `
-                : "";
-
-            const saveFormHtml = ephemeralSaveFormOpen
-                ? `
-                    <div class="mt-2 pt-2" style="border-top:1px dashed rgba(0,136,255,0.28);">
-                        <div class="input-row mt-2">
-                            <input type="password" id="eph-save-pwd1" maxlength="128" autocomplete="off" class="sovereign-input input-compact flex-1" placeholder="Create a password (8+ characters)">
-                            <input type="password" id="eph-save-pwd2" maxlength="128" autocomplete="off" class="sovereign-input input-compact flex-1" placeholder="Type password again">
-                        </div>
-                        <button type="button" id="btn-eph-save-confirm" class="btn-primary btn-compact">🔐 SAVE POCKET IN THIS BROWSER</button>
-                    </div>
-                `
-                : "";
-
             bar.style.display = "block";
-            bar.innerHTML = `
-                <div class="flex-between">
-                    <div class="flex-1">
-                        🔑 <strong>Unsaved Starter Wallet (This Tab Only):</strong> Stays open in this tab (including page refreshes), and clears if you close this tab — write down your 12 secret words offline and save with a password to keep this Pocket.
+            if (bar.dataset.barMode !== "starter" || !byId("eph-words-slot") || !byId("eph-save-slot")) {
+                bar.dataset.barMode = "starter";
+                LAST_RENDERED_HTML.delete(bar);
+                bar.innerHTML = `
+                    <div class="flex-between">
+                        <div class="flex-1">
+                            🔑 <strong>Unsaved Starter Wallet (This Tab Only):</strong> Stays open in this tab (including page refreshes), and clears if you close this tab — write down your 12 secret words offline and save with a password to keep this Pocket.
+                        </div>
+                        <div class="btn-row">
+                            <button type="button" id="btn-eph-toggle-words" class="zap-mini-btn">👁️ VIEW 12 WORDS</button>
+                            <button type="button" id="btn-eph-toggle-save" class="zap-inline-btn">🔒 SAVE WITH PASSWORD</button>
+                        </div>
                     </div>
-                    <div class="btn-row">
-                        <button type="button" id="btn-eph-toggle-words" class="zap-mini-btn">${ephemeralSeedRevealed ? "🙈 HIDE WORDS" : "👁️ VIEW 12 WORDS"}</button>
-                        <button type="button" id="btn-eph-toggle-save" class="zap-inline-btn">${ephemeralSaveFormOpen ? "✕ CLOSE" : "🔒 SAVE WITH PASSWORD"}</button>
-                    </div>
-                </div>
-                ${wordsHtml}
-                ${saveFormHtml}
-            `;
+                    <div id="eph-volatile-slot"></div>
+                    <div id="eph-words-slot" style="display: none;"></div>
+                    <div id="eph-save-slot" style="display: none;"></div>
+                `;
+            }
+
+            const volatileSlot = byId("eph-volatile-slot");
+            if (volatileSlot) {
+                setHtmlIfChanged(volatileSlot, renderVolatileBrowserBannerHtml());
+            }
 
             const toggleWordsBtn = byId("btn-eph-toggle-words");
             if (toggleWordsBtn) {
+                toggleWordsBtn.textContent = ephemeralSeedRevealed ? "🙈 HIDE WORDS" : "👁️ VIEW 12 WORDS";
                 toggleWordsBtn.onclick = async () => {
                     touchActivity();
                     if (ephemeralSeedRevealed) {
-                        stopSeedPreviewTimer();
-                        if (Array.isArray(ephemeralRevealedWords)) ephemeralRevealedWords.fill("");
-                        ephemeralRevealedWords = [];
-                        ephemeralSeedRevealed = false;
+                        zeroRevealedSeedBuffers();
                         renderEphemeralSeedBackupBar();
                         return;
                     }
                     try {
-                        ephemeralRevealedWords = await K.revealEphemeralSessionWords(myAddr);
+                        const words = await K.revealEphemeralSessionWords(myAddr);
+                        if (!isUnlockedFor(myAddr) || !K.isEphemeralGeneratedSession()) {
+                            words.fill("");
+                            return;
+                        }
+                        if (Array.isArray(ephemeralRevealedWords)) ephemeralRevealedWords.fill("");
+                        ephemeralRevealedWords = words;
                         ephemeralSeedRevealed = true;
                         scheduleSeedPreviewAutoHide();
                         renderEphemeralSeedBackupBar();
@@ -2096,59 +2381,59 @@
                 };
             }
 
-            const copyWordsBtn = byId("btn-eph-copy-words");
-            if (copyWordsBtn) {
-                copyWordsBtn.onclick = () => {
-                    touchActivity();
-                    if (ephemeralRevealedWords.length > 0) {
-                        copyTextWithFeedback(ephemeralRevealedWords.join(" "), copyWordsBtn, "✓ 12 WORDS COPIED!");
-                    }
-                };
-            }
-
             const toggleSaveBtn = byId("btn-eph-toggle-save");
             if (toggleSaveBtn) {
+                toggleSaveBtn.textContent = ephemeralSaveFormOpen ? "✕ CLOSE" : "🔒 SAVE WITH PASSWORD";
                 toggleSaveBtn.onclick = () => {
                     touchActivity();
-                    ephemeralSaveFormOpen = !ephemeralSaveFormOpen;
-                    renderEphemeralSeedBackupBar();
                     if (ephemeralSaveFormOpen) {
-                        const pwdInp = byId("eph-save-pwd1");
-                        if (pwdInp) setTimeout(() => { try { pwdInp.focus({ preventScroll: true }); } catch (e) {} }, 40);
+                        ephemeralSaveFormOpen = false;
+                        renderEphemeralSeedBackupBar();
+                    } else {
+                        openEphemeralSaveForm();
                     }
                 };
             }
 
-            const saveConfirmBtn = byId("btn-eph-save-confirm");
-            if (saveConfirmBtn) {
-                const runSave = () => withButtonBusy(saveConfirmBtn, "🔐 SAVING...", async () => {
-                    touchActivity();
-                    const p1 = String((byId("eph-save-pwd1") || {}).value || "").normalize("NFC");
-                    const p2 = String((byId("eph-save-pwd2") || {}).value || "").normalize("NFC");
-                    const ev = K.evaluatePasswordStrength(p1);
-                    if (!ev.valid) { showPocketNotice(`⚠️ ${esc(ev.label)}: ${esc(ev.hint)}`, true); return; }
-                    if (p1 !== p2) { showPocketNotice("⚠️ Passwords do not match — enter the same password in both boxes.", true); return; }
-                    try {
-                        await K.persistEphemeralSessionWithPassword(p1, myAddr);
-                        isStatelessSession = false;
-                        clearEphemeralBackupUiState();
-                        const badge = byId("pocket-storage-badge");
-                        if (badge) {
-                            badge.textContent = "🔒 SAVED WITH PASSWORD (AUTO-LOCKS WHEN IDLE)";
-                            badge.className = "mono fs-xs fw-700 txt-blue";
-                        }
-                        saveShopsToStorage();
-                        saveZapPeersToStorage();
-                        renderEphemeralSeedBackupBar();
-                        window.dispatchEvent(new CustomEvent(EVT_POCKET_STATE_SYNCED));
-                        showPocketNotice("✓ Pocket saved with your password in this browser! Tap <strong>🔑 BACKUP</strong> above anytime you need to view or verify your 12 offline recovery words.", false);
-                    } catch (err) {
-                        showPocketNotice("❌ " + esc((err && err.message) || "Could not save Pocket"), true);
+            const wordsSlot = byId("eph-words-slot");
+            if (wordsSlot) {
+                if (ephemeralSeedRevealed && ephemeralRevealedWords.length > 0) {
+                    wordsSlot.style.display = "block";
+                    wordsSlot.innerHTML = `
+                        <div class="seed-chip-box mt-2 mb-2">
+                            ${ephemeralRevealedWords.map((w, idx) => `<span class="seed-word-chip"><span class="txt-gold-raw">#${idx + 1}</span>${esc(w)}</span>`).join("")}
+                        </div>
+                        <div class="btn-row mb-1">
+                            <button type="button" id="btn-eph-copy-words" class="zap-mini-btn">📋 COPY 12 SECRET WORDS</button>
+                            <span class="fs-xs txt-muted">Write these 12 words down offline on paper (words auto-hide in 90s).</span>
+                        </div>
+                    `;
+                    const copyWordsBtn = byId("btn-eph-copy-words");
+                    if (copyWordsBtn) {
+                        copyWordsBtn.onclick = () => {
+                            touchActivity();
+                            if (ephemeralRevealedWords.length > 0) {
+                                copyTextWithFeedback(ephemeralRevealedWords.join(" "), copyWordsBtn, "✓ 12 WORDS COPIED!");
+                            }
+                        };
                     }
-                }, "🔐 SAVE POCKET IN THIS BROWSER");
-                saveConfirmBtn.onclick = runSave;
-                bindEnterKey("eph-save-pwd1", runSave);
-                bindEnterKey("eph-save-pwd2", runSave);
+                } else {
+                    wordsSlot.style.display = "none";
+                    if (wordsSlot.firstChild) wordsSlot.innerHTML = "";
+                }
+            }
+
+            const saveSlot = byId("eph-save-slot");
+            if (saveSlot) {
+                if (ephemeralSaveFormOpen) {
+                    if (saveSlot.dataset.open !== "1" || !byId("eph-save-pwd1")) {
+                        mountStarterSaveFormSlot(saveSlot, myAddr);
+                    }
+                } else {
+                    delete saveSlot.dataset.open;
+                    saveSlot.style.display = "none";
+                    if (saveSlot.firstChild) saveSlot.innerHTML = "";
+                }
             }
             return;
         }
@@ -2156,6 +2441,8 @@
         // Mode 2: Password-Verified Saved Vault Backup Drawer
         if (!isStatelessSession && K.hasStoredVault() && savedVaultBackupOpen) {
             bar.style.display = "block";
+            bar.dataset.barMode = "saved";
+            LAST_RENDERED_HTML.delete(bar);
             if (savedVaultRevealedWords.length > 0) {
                 const count = savedVaultRevealedWords.length;
                 bar.innerHTML = `
@@ -2172,6 +2459,7 @@
                         <button type="button" id="btn-vault-copy-words" class="zap-mini-btn">📋 COPY ${count} SECRET WORDS</button>
                         <span class="fs-xs txt-muted">Keep your paper backup offline; anyone with these words controls your wallet.</span>
                     </div>
+                    ${renderVolatileBrowserBannerHtml()}
                 `;
                 const hideBtn = byId("btn-vault-hide-words");
                 if (hideBtn) {
@@ -2216,14 +2504,8 @@
             }
             const showPwdBtn = byId("btn-vault-show-pwd");
             const pwdInp = byId("vault-backup-pwd");
-            if (showPwdBtn && pwdInp) {
-                showPwdBtn.onclick = () => {
-                    touchActivity();
-                    const nextType = pwdInp.type === "password" ? "text" : "password";
-                    pwdInp.type = nextType;
-                    showPwdBtn.textContent = nextType === "text" ? "HIDE" : "SHOW";
-                };
-            }
+            bindPasswordToggleGroup("btn-vault-show-pwd", ["vault-backup-pwd"], touchActivity);
+
             const revealBtn = byId("btn-vault-reveal-confirm");
             if (revealBtn) {
                 const runReveal = () => withButtonBusy(revealBtn, "🔐 VERIFYING...", async () => {
@@ -2523,15 +2805,7 @@
         const p2El = byId("pay-import-pwd2");
         const meterEl = byId("pay-import-pwd-meter");
         if (!p1El || !meterEl) return;
-        const p1 = String(p1El.value || "").normalize("NFC");
-        const p2 = p2El ? String(p2El.value || "").normalize("NFC") : "";
-        if (!p1) { meterEl.innerHTML = ""; return; }
-        const ev = K.evaluatePasswordStrength(p1);
-        const toneCls = ev.tone === "ok" ? "txt-blue" : (ev.tone === "warn" ? "txt-gold" : "txt-purple");
-        const matchHtml = p2.length > 0
-            ? (p1 === p2 ? ` <span class="txt-blue">• ✓ Passwords match</span>` : ` <span class="txt-purple">• ⏳ Second password does not match yet</span>`)
-            : "";
-        meterEl.innerHTML = `<span class="${toneCls}">${esc(ev.label)}:</span> <span>${esc(ev.hint)}</span>${matchHtml}`;
+        meterEl.innerHTML = renderPasswordMeterHtml(p1El.value, p2El && p2El.value);
     }
 
     async function activateUnlockedPocketSession(account, statelessMode, storageBlockedNotice = false, syncInBackground = false) {
@@ -2616,6 +2890,9 @@
                 wordsCopy.fill("");
                 clearImportPadState();
                 await activateUnlockedPocketSession(account, wantRamOnly || !persisted, !wantRamOnly && !persisted);
+                window.dispatchEvent(new CustomEvent(EVT_POCKET_UNLOCKED, {
+                    detail: { address: account.address, hasPendingDeepLink: hasPendingDeepLink() }
+                }));
             } catch (err) {
                 showPocketNotice("❌ " + esc((err && err.message) || "Could not import wallet"), true);
             }
@@ -2631,6 +2908,9 @@
                 const account = await K.unlockStoredTaprootWallet(pwd);
                 if (pwdEl) pwdEl.value = "";
                 await activateUnlockedPocketSession(account, false, false);
+                window.dispatchEvent(new CustomEvent(EVT_POCKET_UNLOCKED, {
+                    detail: { address: account.address, hasPendingDeepLink: hasPendingDeepLink() }
+                }));
             } catch (err) {
                 if (pwdEl) pwdEl.value = "";
                 if (err && err.vaultWiped) teardownPocketSessionUi(true);
@@ -2743,8 +3023,12 @@
                         const saveBtnHtml = K.isEphemeralGeneratedSession()
                             ? ` <button type="button" data-open-ephemeral-save="1" class="zap-mini-btn">🔑 SAVE WALLET</button>`
                             : "";
+                        const env = detectVolatileBrowserEnv();
+                        const wvHint = env.isWebView
+                            ? `<div class="fs-xs txt-purple mt-1">⚠️ In-app browser detected — write down your 12 words offline and open in full Safari or Chrome.</div>`
+                            : "";
                         showPocketNotice(
-                            `🎁 <strong>${K.formatNahInt(amtBig)} added to your Pocket!</strong> ${rcptBadgeHtml}${saveBtnHtml} <button type="button" data-open-tab="tab-zaps" class="zap-inline-btn">⚡ OPEN FORUM &rarr;</button>`,
+                            `🎁 <strong>${K.formatNahInt(amtBig)} added to your Pocket!</strong> ${rcptBadgeHtml}${saveBtnHtml} <button type="button" data-open-tab="tab-zaps" class="zap-inline-btn">⚡ OPEN FORUM &rarr;</button>${wvHint}`,
                             false,
                             true
                         );
@@ -3658,8 +3942,9 @@
         BUILD_ID,
         DEFAULT_STATION_URL, POCKET_STATION_KEY, POS_STATION_KEY, HIGH_MINER_FEE_WARN_SATS,
         SIGNAL_POST_MAX_BODY_CHARS, SIGNAL_COMMENT_MAX_BODY_CHARS, FORUM_ITEM_ID_RE,
-        EVT_TEARDOWN_DRAWERS, EVT_WITHDRAW_LOCK_CLEARED, EVT_FAUCET_CLAIMED, EVT_POCKET_STATE_SYNCED,
+        EVT_TEARDOWN_DRAWERS, EVT_WITHDRAW_LOCK_CLEARED, EVT_FAUCET_CLAIMED, EVT_POCKET_STATE_SYNCED, EVT_POCKET_UNLOCKED,
         byId, esc, setHtmlIfChanged, hideAndClearElements, replaceCleanLocationHash,
+        detectVolatileBrowserEnv, stripMarkdownForPreview,
         sanitizeForumRef, buildForumThreadHash, renderForumThreadLinkHtml,
         snapshotRecentTransferIds, doesReceiptMatchExpectedFields, verifyExpectedReceipt, findNewVerifiedTransferReceipt,
         renderQrModeStage, bindQrStageControls, renderPaidBannerItemHtml, prependPaidBannerTap,
@@ -3686,6 +3971,7 @@
         connectPocketStation, ensurePocketStationReady,
         touchActivity, resetPasswordFields, clearImportPadState, clearSensitiveInputs, hideEphemeralSeedPreview,
         showPocketEntryOrUnlockScreen, restoreUnlockedEphemeralPocket, openEphemeralSaveForm, toggleSavedVaultBackupBar,
+        syncExternalVaultStorageChange,
         openImportScreen, maskImportChips, undoImportWord,
         clearAllImportWords, updatePasswordMeter, handleFinalizeImport, handleUnlockPocket,
         lockPocketSession, wipePocketPrompt,
