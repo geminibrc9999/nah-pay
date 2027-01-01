@@ -1,10 +1,10 @@
-// nah-pay-app.js (v6.9.1) — Layer 3D: 4-Tab Router, /p/<id> & #post: Permalink Router, #nah: Deep-Link Controller, Multi-Tab Zap Handoff, Live QR Drawers & Boot Orchestrator
+// nah-pay-app.js (v6.9.2) — Layer 3D: 4-Tab Router, /p/<id> & #post: Permalink Router, Forum Unlock Return, #nah: Deep-Link Controller, Multi-Tab Sync, Live QR Drawers & Boot Orchestrator
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "6.9";
-    const APP_VERSION_LABEL = "v6.9.1";
+    const BUILD_ID = "6.9.2";
+    const APP_VERSION_LABEL = "v6.9.2";
     const RECV_POLL_MS = 2800;
     const RECV_UNSYNCED_INFO_REFRESH_MS = 10000;
     const AUTO_SYNC_THROTTLE_MS = 10000;
@@ -12,6 +12,8 @@
     const ZAP_ACK_SAFETY_MARGIN_MS = 15000;
 
     const ZAP_HANDOFF_CHANNEL = "nah_pay_zap_v1";
+    const SAVED_SHOPS_STORAGE_KEY = "nah_pay_saved_shops_v1";
+    const SAVED_PEERS_STORAGE_KEY = "nah_pay_zap_peers_v1";
     const TAB_INSTANCE_ID = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
     const PAYMENT_HASH_PREFIX_RE = /^(?:nah[:;/?%]|bitcoin[:%]|(?:bc1|tb1|bcrt1)[a-z0-9]{6,}|[13][a-km-zA-HJ-NP-Z1-9]{24,35}(?:[?&]|$))/i;
@@ -71,10 +73,11 @@
     let bootCompleted = false;
     let lastGestureTouchMs = 0;
 
-    // --- 1. DEEP-LINK, MULTI-TAB HANDOFF, AUDIO/WAKELOCK & QR DRAWER RUNTIME STATE ---
+    // --- 1. DEEP-LINK, FORUM UNLOCK RETURN, MULTI-TAB HANDOFF, AUDIO/WAKELOCK & QR DRAWER STATE ---
     let pendingDeepLinkUri = "";
     let pendingDeepLinkAcked = false;
     let pendingDeepLinkDeferAuto = false;
+    let pendingForumUnlockReturn = null;
     let zapHandoffChannel = null;
     let lastZapHandoffReqId = "";
 
@@ -85,6 +88,7 @@
     let recvPollInFlight = false;
     let activeMediaStream = null;
     let scanLoopTimer = null;
+    let scanSessionSeq = 0;
 
     let sharedAudioCtx = null;
     let screenWakeLockSentinel = null;
@@ -118,6 +122,95 @@
                 window.history.replaceState(null, "", `${cleanPath}${hashStr}`);
             }
         } catch (e) {}
+    }
+
+    function requestUnlockFromForum(origin = null) {
+        const cleanOrigin = (origin && typeof origin === "object")
+            ? {
+                hash: String(origin.hash || "#forum"),
+                postId: K.normLower(origin.postId),
+                commentId: K.normLower(origin.commentId),
+                stationUrl: K.tryNormalizeStationUrl(origin.stationUrl || P.getActivePocketStationUrl(), true),
+                scrollY: Number.isFinite(origin.scrollY) ? origin.scrollY : 0,
+                createdAtMs: Date.now()
+            }
+            : {
+                hash: (F && typeof F.getDesiredForumHash === "function") ? F.getDesiredForumHash() : "#forum",
+                postId: "",
+                commentId: "",
+                stationUrl: P.getActivePocketStationUrl(),
+                scrollY: window.scrollY,
+                createdAtMs: Date.now()
+            };
+        pendingForumUnlockReturn = cleanOrigin;
+        openPayTab("tab-pocket", true);
+        if (window.scrollY > 120) {
+            try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch (e) { window.scrollTo(0, 0); }
+        }
+        P.showPocketNotice(
+            `🔒 <strong>Unlock Your Saved Pocket:</strong> Enter your password below to return directly to your Forum view <button type="button" class="zap-mini-btn" data-cancel-forum-unlock="1">⬅ BACK TO FORUM</button>`,
+            false,
+            false
+        );
+        const pwdInp = byId("pay-unlock-pwd");
+        if (pwdInp) {
+            setTimeout(() => { try { pwdInp.focus({ preventScroll: true }); } catch (e) {} }, 75);
+        }
+    }
+
+    function returnToForumOrigin(saved, didUnlock = false) {
+        if (!saved || typeof saved !== "object") return;
+        P.hidePocketNotice();
+
+        const restoreHash = (saved.hash && /^#(?:post:|forum|zaps|board|signal)/i.test(saved.hash))
+            ? saved.hash
+            : ((F && typeof F.getDesiredForumHash === "function") ? F.getDesiredForumHash() : "#forum");
+        const wantPid = K.normLower(saved.postId);
+        const wantCid = K.normLower(saved.commentId);
+        const wantSt = K.tryNormalizeStationUrl(saved.stationUrl || P.getActivePocketStationUrl(), true) || P.getActivePocketStationUrl();
+        const activeThreadPid = (F && typeof F.getActiveThreadPostId === "function") ? F.getActiveThreadPostId() : "";
+        const activeForumSt = (F && typeof F.getEffectiveForumStationUrl === "function")
+            ? F.getEffectiveForumStationUrl()
+            : P.getActivePocketStationUrl();
+
+        if (wantPid && F && typeof F.openForumThread === "function") {
+            if (activeThreadPid !== wantPid || activeForumSt !== wantSt) {
+                openPayTab("tab-zaps", false, true);
+                if (didUnlock && typeof F.notifyPocketUnlockedReturn === "function") {
+                    F.notifyPocketUnlockedReturn();
+                }
+                F.openForumThread(wantPid, wantCid, true, wantSt).then(() => {
+                    if (!wantCid && Number.isFinite(saved.scrollY)) {
+                        window.scrollTo(0, Math.max(0, saved.scrollY));
+                    }
+                }).catch(() => {});
+                return;
+            }
+
+            openPayTab("tab-zaps", false, true);
+            replaceAppLocationHash(restoreHash);
+            if (didUnlock && typeof F.notifyPocketUnlockedReturn === "function") {
+                F.notifyPocketUnlockedReturn();
+            } else if (typeof F.syncFaucetButton === "function") {
+                F.syncFaucetButton();
+            }
+            if (Number.isFinite(saved.scrollY)) {
+                window.scrollTo(0, Math.max(0, saved.scrollY));
+            }
+            return;
+        }
+
+        openPayTab("tab-zaps", false, true);
+        replaceAppLocationHash(restoreHash);
+        if (F && typeof F.onZapsTabActivated === "function") {
+            F.onZapsTabActivated();
+        }
+        if (didUnlock && F && typeof F.notifyPocketUnlockedReturn === "function") {
+            F.notifyPocketUnlockedReturn();
+        }
+        if (Number.isFinite(saved.scrollY)) {
+            window.scrollTo(0, Math.max(0, saved.scrollY));
+        }
     }
 
     // --- 2. SHARED AUDIO CHIME & SCREEN WAKELOCK ---
@@ -444,6 +537,7 @@
 
     function ingestIncomingPaymentUri(nahUri, { isInitialBoot = false, fromBroadcast = false } = {}) {
         if (!nahUri) return;
+        pendingForumUnlockReturn = null;
         const deferBroadcastAuto = Boolean(fromBroadcast && D.isDrawerActivelyInUse());
         if (activeTabId !== "tab-pocket") openPayTab("tab-pocket", false);
 
@@ -558,10 +652,18 @@
     }
 
     function stopCameraStream() {
+        scanSessionSeq++;
         if (scanLoopTimer) { clearTimeout(scanLoopTimer); scanLoopTimer = null; }
         if (activeMediaStream) {
             activeMediaStream.getTracks().forEach((t) => { try { t.stop(); } catch (e) {} });
             activeMediaStream = null;
+        }
+    }
+
+    function closeActiveScanDrawerIfOpen() {
+        stopCameraStream();
+        if (D && D.getActiveDrawerMode() === "scan" && (!P || !P.isPocketActionBusy())) {
+            D.closePocketDrawer(true);
         }
     }
 
@@ -652,7 +754,7 @@
         }
 
         if (tabId !== "tab-pocket") {
-            stopCameraStream();
+            closeActiveScanDrawerIfOpen();
             stopRecvPolling();
             if (P) {
                 P.maskImportChips();
@@ -678,7 +780,7 @@
         syncScreenWakeLock().catch(() => {});
     }
 
-    // --- 4. POCKET QR DRAWERS (SCAN QR & LIVE MY ZAP LINK / RECEIVE QR) ---
+    // --- 4. POCKET QR DRAWERS (SCAN QR WITH TAB-SWITCH CAMERA GUARD & LIVE MY ZAP LINK / RECEIVE QR) ---
     async function canUseNativeQrDetector() {
         if (typeof window.BarcodeDetector !== "function" || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
             return false;
@@ -706,8 +808,19 @@
         });
         if (!body) return;
 
+        const myScanSeq = ++scanSessionSeq;
+        const isScanSessionLive = () => Boolean(
+            myScanSeq === scanSessionSeq &&
+            D.getActiveDrawerMode() === "scan" &&
+            activeTabId === "tab-pocket" &&
+            !document.hidden
+        );
+
         const hasDetector = await canUseNativeQrDetector();
-        if (D.getActiveDrawerMode() !== "scan") return;
+        if (!isScanSessionLive()) {
+            closeActiveScanDrawerIfOpen();
+            return;
+        }
 
         body.innerHTML = `
             ${hasDetector ? `
@@ -792,8 +905,9 @@
                     video: { facingMode: { ideal: "environment" } },
                     audio: false
                 });
-                if (D.getActiveDrawerMode() !== "scan") {
-                    stream.getTracks().forEach((t) => t.stop());
+                if (!isScanSessionLive()) {
+                    stream.getTracks().forEach((t) => { try { t.stop(); } catch (e) {} });
+                    closeActiveScanDrawerIfOpen();
                     return;
                 }
                 activeMediaStream = stream;
@@ -802,10 +916,17 @@
                     videoEl.srcObject = stream;
                     await videoEl.play().catch(() => {});
                 }
+                if (!isScanSessionLive()) {
+                    closeActiveScanDrawerIfOpen();
+                    return;
+                }
                 const detector = new window.BarcodeDetector({ formats: ["qr_code"] });
                 let lastIgnoredQr = "";
                 const tick = async () => {
-                    if (D.getActiveDrawerMode() !== "scan" || !activeMediaStream || !videoEl) return;
+                    if (!isScanSessionLive() || !activeMediaStream || !videoEl) {
+                        stopCameraStream();
+                        return;
+                    }
                     try {
                         if (videoEl.readyState >= 2) {
                             const hits = await detector.detect(videoEl);
@@ -820,11 +941,11 @@
                             }
                         }
                     } catch (e) {}
-                    if (D.getActiveDrawerMode() === "scan" && activeMediaStream) scanLoopTimer = setTimeout(tick, 140);
+                    if (isScanSessionLive() && activeMediaStream) scanLoopTimer = setTimeout(tick, 140);
                 };
                 tick();
             } catch (err) {
-                if (stEl) {
+                if (isScanSessionLive() && stEl) {
                     stEl.className = "fs-xs fw-700 txt-purple text-center mb-2";
                     stEl.textContent = "Camera permission declined — paste your link below.";
                 }
@@ -1199,6 +1320,7 @@
             e.preventDefault();
             const targetTab = tabTrigger.getAttribute("data-open-tab");
             if (!targetTab) return;
+            pendingForumUnlockReturn = null;
             if (tabTrigger.classList.contains("tab-btn")) {
                 if (
                     bootCompleted &&
@@ -1290,6 +1412,7 @@
     function handleIncomingRoute(isInitialBoot = false) {
         const route = inspectIncomingRoute(isInitialBoot);
         if (route.forumRoute && F) {
+            pendingForumUnlockReturn = null;
             const fr = route.forumRoute;
             if (fr.stationBlocked) {
                 replaceAppLocationHash("#forum");
@@ -1319,6 +1442,7 @@
             return route;
         }
         if (route.error) {
+            pendingForumUnlockReturn = null;
             setPendingDeepLinkUri("");
             clearAddressBarDeepLink(true);
             openPayTab("tab-pocket", false);
@@ -1345,6 +1469,31 @@
                 D.syncActiveDrawer(false);
             }
         });
+        window.addEventListener(P.EVT_POCKET_UNLOCKED, (ev) => {
+            const saved = pendingForumUnlockReturn;
+            pendingForumUnlockReturn = null;
+            if (!saved) return;
+            if (pendingDeepLinkUri || (ev && ev.detail && ev.detail.hasPendingDeepLink)) return;
+            if ((Date.now() - Number(saved.createdAtMs || 0)) > K.SESSION_IDLE_MS) return;
+            if (!isPersonalPocketUnlocked()) return;
+            returnToForumOrigin(saved, true);
+        });
+
+        window.addEventListener("storage", (e) => {
+            if (!bootCompleted || !K || !P) return;
+            if (e && e.storageArea && e.storageArea !== window.localStorage) return;
+            const changedKey = e ? e.key : null;
+            if (!changedKey || changedKey === K.POCKET_VAULT_STORAGE_KEY) {
+                P.syncExternalVaultStorageChange();
+            }
+            if (!changedKey || changedKey === SAVED_SHOPS_STORAGE_KEY) {
+                P.loadSavedShopsFromStorage();
+                P.renderSavedShopsBar();
+            }
+            if (!changedKey || changedKey === SAVED_PEERS_STORAGE_KEY) {
+                P.loadSavedZapPeersFromStorage();
+            }
+        });
 
         const DATA_ACTION_HANDLERS = [
             ["[data-copy-text]", (el) => P.copyTextWithFeedback(el.getAttribute("data-copy-text") || "", el, "✓ COPIED!")],
@@ -1352,9 +1501,16 @@
                 const box = byId(el.getAttribute("data-copy-box") || "");
                 if (box) P.copyTextWithFeedback(box.textContent || "", el, el.getAttribute("data-copied-label") || "✓ COPIED!");
             }],
+            ["[data-cancel-forum-unlock]", () => {
+                const saved = pendingForumUnlockReturn;
+                pendingForumUnlockReturn = null;
+                if (saved) returnToForumOrigin(saved, false);
+                else openPayTab("tab-zaps", true);
+            }],
             ["[data-open-ephemeral-save]", () => {
                 if (P.isPocketActionBusy()) return;
                 P.touchActivity();
+                pendingForumUnlockReturn = null;
                 if (activeTabId !== "tab-pocket") openPayTab("tab-pocket", true);
                 P.openEphemeralSaveForm();
             }],
@@ -1385,6 +1541,7 @@
             ["[data-zap-addr]", (el) => {
                 const zapTarget = el.getAttribute("data-zap-addr");
                 if (!zapTarget || P.isPocketActionBusy() || D.isDrawerGateInFlight()) return;
+                pendingForumUnlockReturn = null;
                 if (isPersonalPocketUnlocked()) {
                     if (activeTabId !== "tab-pocket") openPayTab("tab-pocket", true);
                     routeDecodedUriOrSend(zapTarget, true).catch(() => {});
@@ -1483,7 +1640,7 @@
 
         document.addEventListener("visibilitychange", () => {
             if (document.hidden) {
-                stopCameraStream();
+                closeActiveScanDrawerIfOpen();
                 stopRecvPolling();
                 P.maskImportChips();
                 P.resetPasswordFields();
@@ -1526,7 +1683,10 @@
         bindClick("btn-pay-clear-words", P.clearAllImportWords);
         bindClick("btn-pay-finalize-import", P.handleFinalizeImport);
         bindClick("btn-pay-unlock", P.handleUnlockPocket);
-        bindClick("btn-pay-reset-vault", P.wipePocketPrompt);
+        bindClick("btn-pay-reset-vault", () => {
+            pendingForumUnlockReturn = null;
+            P.wipePocketPrompt();
+        });
 
         P.bindEnterKey("pocket-station-input", () => P.connectPocketStation((byId("pocket-station-input") || {}).value, false, true));
         P.bindEnterKey("pay-unlock-pwd", P.handleUnlockPocket);
@@ -1637,6 +1797,7 @@
         const appBridge = Object.freeze({
             getActiveTabId: () => activeTabId,
             openPayTab: (tabId, updateHash = false, skipAutoLoad = false) => openPayTab(tabId, updateHash, skipAutoLoad),
+            requestUnlockFromForum: (origin = null) => requestUnlockFromForum(origin),
             isPersonalPocketUnlocked,
             primeAudioContext,
             playSuccessChime,
