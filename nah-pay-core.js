@@ -1,9 +1,9 @@
-// nah-pay-core.js (v6.9.2) — Layer 1B: SegWit Wire, Runestones, Dual-Explorer Tracer (with Esplora Failover & Instant Primary Recovery), Fast-Path Timechain Vault Verifier & Tx Builders
+// nah-pay-core.js (v6.9.3) — Layer 1B: SegWit Wire, Runestones, Dual-Explorer Tracer (with Esplora Failover & Instant Primary Recovery), Fast-Path Timechain Vault Verifier & Tx Builders
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "6.9.2";
+    const BUILD_ID = "6.9.3";
     const baseKeysApi = window.NahPayKeys;
     const L1 = window.__NahPayL1;
     if (!baseKeysApi || !L1 || typeof baseKeysApi.assertBuildVersion !== "function") {
@@ -2590,7 +2590,7 @@
                 new Uint8Array([0x6a, 0x5d, 0x04, 0x02, 0x01, 0x0c, 0x01])
             ];
             const allCenotaphsBurned = cenotaphSpks.every((spk) => {
-                const outs = [{ value: 0n, scriptPubKey: spk }, { value: 546n, scriptPubKey: spk }];
+                const outs = [{ value: 0n, scriptPubKey: spk }, { value: 546n, scriptPubKey: sampleSpk }];
                 return allocateRunestoneNahOutputs(outs, 100000n).status === "CENOTAPH" && !canVoutCarryRunestoneNah(outs, 1);
             });
 
