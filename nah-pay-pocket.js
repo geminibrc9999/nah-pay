@@ -1,9 +1,9 @@
-// nah-pay-pocket.js (v6.8.9) — Layer 2: Station Transport, 1-for-1 Backing Gate, Free Starter Gift, Secret-Word Pad, Pocket Dashboard & Friends Hub
+// nah-pay-pocket.js (v6.9.1) — Layer 2: Station Transport, 1-for-1 Backing Gate, Free Starter Gift, Secret-Word Pad, Password-Verified Seed Backup, Pocket Dashboard & Friends Hub
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "6.8";
+    const BUILD_ID = "6.9";
     const K = window.NahPayKeys;
     if (!K || typeof K.runSelfTest !== "function" || typeof K.assertBuildVersion !== "function") {
         throw new Error("Wallet modules (nah-pay-keys.js & nah-pay-core.js) must load before nah-pay-pocket.js.");
@@ -27,11 +27,12 @@
     const INFO_POR_REFRESH_TTL_MS = 45000;
     const IMPORT_IDLE_MS = K.SESSION_IDLE_MS;
     const IMPORT_BG_WIPE_MS = 3 * 60 * 1000;
+    const SEED_PREVIEW_TIMEOUT_MS = 90 * 1000;
     const STATIC_BANNER_MAX_TAPS = 3;
 
     const SIGNAL_POST_MAX_BODY_CHARS = 50000;
     const SIGNAL_COMMENT_MAX_BODY_CHARS = 17000;
-    const FORUM_REF_ID_RE = /^[a-z0-9][a-z0-9_-]{1,63}$/i;
+    const FORUM_ITEM_ID_RE = /^[a-z0-9][a-z0-9_-]{1,63}$/i;
 
     const EVT_TEARDOWN_DRAWERS = "nahpay:teardown-drawers";
     const EVT_WITHDRAW_LOCK_CLEARED = "nahpay:withdraw-lock-cleared";
@@ -82,7 +83,7 @@
         }
     }
 
-    // --- 1. RUNTIME STATE (STATION, SESSION, UNSAVED WALLET BACKUP, DEEP-LINK HOOK, SHOPS, FRIENDS & BOARD) ---
+    // --- 1. RUNTIME STATE (STATION, SESSION, SEED BACKUP, DEEP-LINK HOOK, SHOPS, FRIENDS & BOARD) ---
     let activePocketStationUrl = DEFAULT_STATION_URL;
     let pocketStationInfo = null;
     let pocketUrlBinding = null;
@@ -106,6 +107,9 @@
     let ephemeralSeedRevealed = false;
     let ephemeralRevealedWords = [];
     let ephemeralSaveFormOpen = false;
+    let savedVaultBackupOpen = false;
+    let savedVaultRevealedWords = [];
+    let seedPreviewHideTimer = null;
 
     let importWords = [];
     let currentTouchPrefix = "";
@@ -131,15 +135,42 @@
         else RECEIPT_LIST_EXPANDED.clear();
     }
 
+    function stopSeedPreviewTimer() {
+        if (seedPreviewHideTimer) {
+            clearTimeout(seedPreviewHideTimer);
+            seedPreviewHideTimer = null;
+        }
+    }
+
+    function scheduleSeedPreviewAutoHide() {
+        stopSeedPreviewTimer();
+        seedPreviewHideTimer = setTimeout(() => {
+            hideEphemeralSeedPreview();
+        }, SEED_PREVIEW_TIMEOUT_MS);
+    }
+
     function clearEphemeralBackupUiState() {
+        stopSeedPreviewTimer();
         ephemeralSeedRevealed = false;
         ephemeralSaveFormOpen = false;
+        savedVaultBackupOpen = false;
         if (Array.isArray(ephemeralRevealedWords)) ephemeralRevealedWords.fill("");
         ephemeralRevealedWords = [];
+        if (Array.isArray(savedVaultRevealedWords)) savedVaultRevealedWords.fill("");
+        savedVaultRevealedWords = [];
+        const pwdEl = byId("vault-backup-pwd");
+        if (pwdEl) pwdEl.value = "";
     }
 
     function hideEphemeralSeedPreview() {
-        if (!ephemeralSeedRevealed && !ephemeralSaveFormOpen) return;
+        if (
+            !ephemeralSeedRevealed &&
+            !ephemeralSaveFormOpen &&
+            !savedVaultBackupOpen &&
+            savedVaultRevealedWords.length === 0
+        ) {
+            return;
+        }
         clearEphemeralBackupUiState();
         renderEphemeralSeedBackupBar();
     }
@@ -196,7 +227,99 @@
         }
     });
 
-    // --- 2. SHARED DOM, QR STAGE, PAID BANNERS, STORAGE, CLIPBOARD, EXPLORER LINKS & RECEIPT/SETTLEMENT PRIMITIVES ---
+    // --- 2. SHARED DOM, URL/FORUM HELPERS, QR STAGE, STORAGE, CLIPBOARD & RECEIPT VERIFIERS ---
+    function replaceCleanLocationHash(hashStr = "") {
+        try {
+            if (window.history && typeof window.history.replaceState === "function") {
+                const cleanPath = K.cleanAppPathname(window.location.pathname || "/", false);
+                const target = `${cleanPath}${hashStr}`;
+                const cur = `${window.location.pathname || "/"}${window.location.search || ""}${window.location.hash || ""}`;
+                if (cur !== target) {
+                    window.history.replaceState(null, "", target);
+                }
+            }
+        } catch (e) {}
+    }
+
+    function sanitizeForumRef(rawRef) {
+        if (!rawRef || typeof rawRef !== "object") return null;
+        const pid = K.normLower(rawRef.post_id);
+        if (!FORUM_ITEM_ID_RE.test(pid)) return null;
+        const rawCid = K.normLower(rawRef.comment_id);
+        const cid = (rawCid && FORUM_ITEM_ID_RE.test(rawCid)) ? rawCid : "";
+        const postTitle = K.truncateUtf8Str(rawRef.post_title || pid, 48);
+        return { post_id: pid, comment_id: cid, post_title: postTitle };
+    }
+
+    function buildForumThreadHash(postId, commentId = "", stationUrl = "") {
+        const pid = K.normLower(postId);
+        const cid = K.normLower(commentId);
+        if (!FORUM_ITEM_ID_RE.test(pid)) return "#forum";
+        const effSt = K.tryNormalizeStationUrl(stationUrl || activePocketStationUrl, true);
+        const stSuffix = (effSt && effSt !== DEFAULT_STATION_URL) ? `@${encodeURIComponent(effSt)}` : "";
+        return `#post:${pid}${cid && FORUM_ITEM_ID_RE.test(cid) ? ":" + cid : ""}${stSuffix}`;
+    }
+
+    function renderForumThreadLinkHtml(rawRef, stationUrl = "", {
+        className = "signal-rich-link",
+        labelText = "",
+        titleText = "Open in Forum",
+        maxTitleChars = 48,
+        hashStationUrl = ""
+    } = {}) {
+        const ref = sanitizeForumRef(rawRef);
+        if (!ref) return "";
+        const normSt = stationUrl ? K.tryNormalizeStationUrl(stationUrl, true) : "";
+        const effHashSt = K.tryNormalizeStationUrl(hashStationUrl || normSt || activePocketStationUrl, true);
+        const hrefHash = buildForumThreadHash(ref.post_id, ref.comment_id, effHashSt);
+        const cmtAttr = ref.comment_id ? ` data-signal-focus-comment="${esc(ref.comment_id)}"` : "";
+        const stAttr = normSt ? ` data-signal-station="${esc(normSt)}"` : "";
+        const visible = labelText || K.truncateUtf8Str(ref.post_title || ref.post_id, maxTitleChars);
+        const clsAttr = className ? ` class="${esc(className)}"` : "";
+        const titleAttr = titleText ? ` title="${esc(titleText)}"` : "";
+        return `<a href="${esc(hrefHash)}"${clsAttr} data-signal-open-thread="${esc(ref.post_id)}"${cmtAttr}${stAttr}${titleAttr}>${esc(visible)}</a>`;
+    }
+
+    const snapshotRecentTransferIds = (snap) => new Set(
+        ((snap && snap.recent_transfers) || []).map((t) => K.normLower(t && t.transfer_id)).filter(Boolean)
+    );
+
+    function doesReceiptMatchExpectedFields(rObj, {
+        rail,
+        senderAddr = "",
+        recipientAddr = "",
+        amountBig,
+        minFeeBig = 0n,
+        maxFeeBig = K.MAX_NAH_SUPPLY
+    } = {}) {
+        if (!rObj || typeof rObj !== "object") return false;
+        if (rail && String(rObj.rail || "").trim().toUpperCase() !== String(rail).trim().toUpperCase()) return false;
+        if (senderAddr && K.normLower(rObj.sender_address) !== K.normLower(senderAddr)) return false;
+        if (recipientAddr && K.normLower(rObj.recipient_address) !== K.normLower(recipientAddr)) return false;
+        if (amountBig !== undefined && amountBig !== null && K.nahBig(rObj.amount_nah) !== BigInt(amountBig)) return false;
+        const hitFeeBig = K.nahBig(rObj.operator_fee_nah ?? 0);
+        return hitFeeBig >= BigInt(minFeeBig) && hitFeeBig <= BigInt(maxFeeBig);
+    }
+
+    async function verifyExpectedReceipt(rObj, stationPubkeyHex, expected) {
+        return Boolean(
+            stationPubkeyHex &&
+            doesReceiptMatchExpectedFields(rObj, expected) &&
+            (await K.verifyPaymentReceipt(rObj, stationPubkeyHex))
+        );
+    }
+
+    async function findNewVerifiedTransferReceipt({ afterSnap, prevTransferIds, stationPubkeyHex, ...expected }) {
+        const recentList = (afterSnap && Array.isArray(afterSnap.recent_transfers)) ? afterSnap.recent_transfers : [];
+        if (!recentList.length || !stationPubkeyHex) return null;
+        for (const tx of recentList) {
+            const tid = K.normLower(tx && tx.transfer_id);
+            if (!tid || (prevTransferIds && prevTransferIds.has(tid))) continue;
+            if (await verifyExpectedReceipt(tx, stationPubkeyHex, expected)) return tx;
+        }
+        return null;
+    }
+
     function renderQrModeStage({
         format,
         webBtn,
@@ -297,7 +420,7 @@
     }
 
     function initTactilePressEngine() {
-        const PRESS_SEL = ".tab-btn, .btn-primary, .btn-orange, .btn-dark, .btn-green, .btn-coral, .btn-cream, .btn-zap, button.pill-badge, .az-key-btn, .bip39-suggest-btn, .zap-chip, .zap-inline-btn, .zap-mini-btn, .signal-zap-btn, .signal-sort-btn, .signal-pinned-bar, button.receipt-code-tag, .qr-mode-btn";
+        const PRESS_SEL = ".tab-btn, .btn-primary, .btn-orange, .btn-dark, .btn-green, .btn-coral, .btn-cream, .btn-zap, button.pill-badge, .az-key-btn, .bip39-suggest-btn, .zap-chip, .zap-inline-btn, .zap-mini-btn, .signal-zap-btn, .signal-sort-btn, .signal-pinned-bar, .signal-author-btn, .signal-cmt-author-btn, button.receipt-code-tag, .qr-mode-btn";
         let pressedEl = null;
         let pressedAt = 0;
         let releaseTimer = null;
@@ -631,21 +754,11 @@
         const peerActionsBlock = rawPeerActions ? `<div class="btn-row mt-1">${rawPeerActions}</div>` : "";
 
         const tid = K.normLower(tx && tx.transfer_id);
-        const fRef = (forumRefs && typeof forumRefs === "object" && tid) ? forumRefs[tid] : null;
-        const rawFPid = K.normLower(fRef && fRef.post_id);
-        const fPid = FORUM_REF_ID_RE.test(rawFPid) ? rawFPid : "";
-        const rawFCid = fPid ? K.normLower(fRef && fRef.comment_id) : "";
-        const fCid = (rawFCid && FORUM_REF_ID_RE.test(rawFCid)) ? rawFCid : "";
-        let forumAnchorHtml = "";
-        if (fPid) {
-            const normSt = K.tryNormalizeStationUrl(stationUrl || activePocketStationUrl, true);
-            const stSuffix = (normSt && normSt !== DEFAULT_STATION_URL) ? `@${encodeURIComponent(normSt)}` : "";
-            const hrefHash = `#post:${fPid}${fCid ? ":" + fCid : ""}${stSuffix}`;
-            const cmtAttr = fCid ? ` data-signal-focus-comment="${esc(fCid)}"` : "";
-            const stAttr = normSt ? ` data-signal-station="${esc(normSt)}"` : "";
-            const titleText = K.truncateUtf8Str((fRef && fRef.post_title) || fPid, 44);
-            forumAnchorHtml = `<a href="${esc(hrefHash)}" class="signal-rich-link" data-signal-open-thread="${esc(fPid)}"${cmtAttr}${stAttr} title="Open in Forum">${esc(titleText)}</a>`;
-        }
+        const cleanRef = (forumRefs && typeof forumRefs === "object" && tid) ? sanitizeForumRef(forumRefs[tid]) : null;
+        const fCid = cleanRef ? cleanRef.comment_id : "";
+        const forumAnchorHtml = cleanRef
+            ? renderForumThreadLinkHtml(cleanRef, stationUrl || activePocketStationUrl, { maxTitleChars: 44 })
+            : "";
 
         const feeBig = K.nahBig(tx && tx.operator_fee_nah);
         const stSatsBig = K.nahBig(tx && tx.station_fee_sats);
@@ -1632,7 +1745,7 @@
         return true;
     }
 
-    // --- 5. ON-SCREEN SECRET-WORD PAD, UNSAVED POCKET BACKUP BAR & PASSWORD UNLOCK ---
+    // --- 5. ON-SCREEN SECRET-WORD PAD, STARTER & PASSWORD-VERIFIED SEED BACKUP, & PASSWORD UNLOCK ---
     function stopImportIdleTimer() {
         if (importIdleTimer) { clearTimeout(importIdleTimer); importIdleTimer = null; }
         importHiddenAtMs = 0;
@@ -1750,10 +1863,28 @@
         });
     }
 
+    function syncBackupHeaderButton() {
+        const btn = byId("btn-pocket-backup-words");
+        if (!btn) return;
+        if (!btn.onclick) btn.onclick = () => toggleSavedVaultBackupBar();
+        const canBackupSaved = Boolean(
+            unlockedAccount &&
+            K.isSessionUnlocked() &&
+            !isStatelessSession &&
+            !K.isEphemeralGeneratedSession() &&
+            K.hasStoredVault()
+        );
+        btn.style.display = canBackupSaved ? "inline-flex" : "none";
+        if (canBackupSaved) {
+            btn.textContent = savedVaultBackupOpen ? "🙈 HIDE BACKUP" : "🔑 BACKUP";
+        }
+    }
+
     function clearUnlockedPocketDom() {
         dashboardRenderSeq++;
         resetReceiptListExpansion("pocket-history-list");
         clearEphemeralBackupUiState();
+        syncBackupHeaderButton();
         const setText = (id, txt) => { const el = byId(id); if (el) el.textContent = txt; };
         setText("pocket-addr-display", "...");
         setText("pocket-nah-bal", "0 nahs");
@@ -1778,6 +1909,7 @@
         unlockedAccount = null;
         isStatelessSession = false;
         clearSyncedPocketSnapshot();
+        syncBackupHeaderButton();
     }
 
     function teardownPocketSessionUi(wipeStorage = false) {
@@ -1825,141 +1957,316 @@
     }
 
     function openEphemeralSaveForm() {
-        if (!unlockedAccount || !K.isSessionUnlocked() || !K.isEphemeralGeneratedSession()) return false;
+        if (!unlockedAccount || !K.isSessionUnlocked()) return false;
+        if (!K.isEphemeralGeneratedSession()) {
+            if (!isStatelessSession && K.hasStoredVault()) {
+                return toggleSavedVaultBackupBar();
+            }
+            return false;
+        }
+        const myAddr = unlockedAccount.address;
         ephemeralSaveFormOpen = true;
+        const focusAndScroll = () => {
+            const bar = byId("pocket-seed-backup-bar");
+            if (bar) scrollElementIntoViewSmooth(bar, "center");
+            const pwdInp = byId("eph-save-pwd1");
+            if (pwdInp) {
+                setTimeout(() => { try { pwdInp.focus({ preventScroll: true }); } catch (e) {} }, 80);
+            }
+        };
+        if (!ephemeralSeedRevealed) {
+            renderEphemeralSeedBackupBar();
+            K.revealEphemeralSessionWords(myAddr).then((words) => {
+                if (!isUnlockedFor(myAddr) || !K.isEphemeralGeneratedSession()) {
+                    words.fill("");
+                    return;
+                }
+                if (Array.isArray(ephemeralRevealedWords)) ephemeralRevealedWords.fill("");
+                ephemeralRevealedWords = words;
+                ephemeralSeedRevealed = true;
+                scheduleSeedPreviewAutoHide();
+                renderEphemeralSeedBackupBar();
+                focusAndScroll();
+            }).catch(() => {
+                focusAndScroll();
+            });
+            return true;
+        }
+        scheduleSeedPreviewAutoHide();
+        renderEphemeralSeedBackupBar();
+        focusAndScroll();
+        return true;
+    }
+
+    function toggleSavedVaultBackupBar() {
+        if (isPocketActionBusy()) return false;
+        touchActivity();
+        if (!unlockedAccount || !K.isSessionUnlocked() || isStatelessSession || !K.hasStoredVault()) return false;
+        if (savedVaultBackupOpen) {
+            clearEphemeralBackupUiState();
+            renderEphemeralSeedBackupBar();
+            return false;
+        }
+        clearEphemeralBackupUiState();
+        savedVaultBackupOpen = true;
         renderEphemeralSeedBackupBar();
         const bar = byId("pocket-seed-backup-bar");
         if (bar) scrollElementIntoViewSmooth(bar, "center");
-        const pwdInp = byId("eph-save-pwd1");
+        const pwdInp = byId("vault-backup-pwd");
         if (pwdInp) {
-            setTimeout(() => { try { pwdInp.focus({ preventScroll: true }); } catch (e) {} }, 80);
+            setTimeout(() => { try { pwdInp.focus({ preventScroll: true }); } catch (e) {} }, 60);
         }
         return true;
     }
 
     function renderEphemeralSeedBackupBar() {
+        syncBackupHeaderButton();
         const bar = byId("pocket-seed-backup-bar");
         if (!bar) return;
-        if (!unlockedAccount || !K.isSessionUnlocked() || !K.isEphemeralGeneratedSession()) {
+
+        if (!unlockedAccount || !K.isSessionUnlocked()) {
             clearEphemeralBackupUiState();
             hideAndClearElements(bar);
             return;
         }
 
         const myAddr = unlockedAccount.address;
-        const wordsHtml = (ephemeralSeedRevealed && ephemeralRevealedWords.length > 0)
-            ? `
-                <div class="seed-chip-box mt-2 mb-2">
-                    ${ephemeralRevealedWords.map((w, idx) => `<span class="seed-word-chip"><span class="txt-gold-raw">#${idx + 1}</span>${esc(w)}</span>`).join("")}
-                </div>
-                <div class="btn-row mb-2">
-                    <button type="button" id="btn-eph-copy-words" class="zap-mini-btn">📋 COPY 12 SECRET WORDS</button>
-                    <span class="fs-xs txt-muted">Save your 12 secret words somewhere safe offline before adding funds.</span>
-                </div>
-            `
-            : "";
 
-        const saveFormHtml = ephemeralSaveFormOpen
-            ? `
-                <div class="mt-2 pt-2" style="border-top:1px dashed rgba(0,136,255,0.28);">
-                    <div class="input-row mt-2">
-                        <input type="password" id="eph-save-pwd1" maxlength="128" autocomplete="off" class="sovereign-input input-compact flex-1" placeholder="Create a password (8+ characters)">
-                        <input type="password" id="eph-save-pwd2" maxlength="128" autocomplete="off" class="sovereign-input input-compact flex-1" placeholder="Type password again">
+        // Mode 1: Unsaved Starter Wallet
+        if (K.isEphemeralGeneratedSession()) {
+            const wordsHtml = (ephemeralSeedRevealed && ephemeralRevealedWords.length > 0)
+                ? `
+                    <div class="seed-chip-box mt-2 mb-2">
+                        ${ephemeralRevealedWords.map((w, idx) => `<span class="seed-word-chip"><span class="txt-gold-raw">#${idx + 1}</span>${esc(w)}</span>`).join("")}
                     </div>
-                    <button type="button" id="btn-eph-save-confirm" class="btn-primary btn-compact">🔐 SAVE POCKET IN THIS BROWSER</button>
+                    <div class="btn-row mb-2">
+                        <button type="button" id="btn-eph-copy-words" class="zap-mini-btn">📋 COPY 12 SECRET WORDS</button>
+                        <span class="fs-xs txt-muted">Write these 12 words down offline on paper (auto-hides in 90s).</span>
+                    </div>
+                `
+                : "";
+
+            const saveFormHtml = ephemeralSaveFormOpen
+                ? `
+                    <div class="mt-2 pt-2" style="border-top:1px dashed rgba(0,136,255,0.28);">
+                        <div class="input-row mt-2">
+                            <input type="password" id="eph-save-pwd1" maxlength="128" autocomplete="off" class="sovereign-input input-compact flex-1" placeholder="Create a password (8+ characters)">
+                            <input type="password" id="eph-save-pwd2" maxlength="128" autocomplete="off" class="sovereign-input input-compact flex-1" placeholder="Type password again">
+                        </div>
+                        <button type="button" id="btn-eph-save-confirm" class="btn-primary btn-compact">🔐 SAVE POCKET IN THIS BROWSER</button>
+                    </div>
+                `
+                : "";
+
+            bar.style.display = "block";
+            bar.innerHTML = `
+                <div class="flex-between">
+                    <div class="flex-1">
+                        🔑 <strong>Unsaved Starter Wallet (This Tab Only):</strong> Stays open in this tab (including page refreshes), and clears if you close this tab — write down your 12 secret words offline and save with a password to keep this Pocket.
+                    </div>
+                    <div class="btn-row">
+                        <button type="button" id="btn-eph-toggle-words" class="zap-mini-btn">${ephemeralSeedRevealed ? "🙈 HIDE WORDS" : "👁️ VIEW 12 WORDS"}</button>
+                        <button type="button" id="btn-eph-toggle-save" class="zap-inline-btn">${ephemeralSaveFormOpen ? "✕ CLOSE" : "🔒 SAVE WITH PASSWORD"}</button>
+                    </div>
                 </div>
-            `
-            : "";
+                ${wordsHtml}
+                ${saveFormHtml}
+            `;
 
-        bar.style.display = "block";
-        bar.innerHTML = `
-            <div class="flex-between">
-                <div class="flex-1">
-                    🔑 <strong>Unsaved Starter Wallet (This Tab Only):</strong> Survives page refreshes while open, and clears if you close this tab — save with a password (and write down your 12 secret words) to keep this Pocket.
-                </div>
-                <div class="btn-row">
-                    <button type="button" id="btn-eph-toggle-words" class="zap-mini-btn">${ephemeralSeedRevealed ? "🙈 HIDE WORDS" : "👁️ VIEW 12 WORDS"}</button>
-                    <button type="button" id="btn-eph-toggle-save" class="zap-inline-btn">${ephemeralSaveFormOpen ? "✕ CLOSE" : "🔒 SAVE WITH PASSWORD"}</button>
-                </div>
-            </div>
-            ${wordsHtml}
-            ${saveFormHtml}
-        `;
-
-        const toggleWordsBtn = byId("btn-eph-toggle-words");
-        if (toggleWordsBtn) {
-            toggleWordsBtn.onclick = async () => {
-                touchActivity();
-                if (ephemeralSeedRevealed) {
-                    if (Array.isArray(ephemeralRevealedWords)) ephemeralRevealedWords.fill("");
-                    ephemeralRevealedWords = [];
-                    ephemeralSeedRevealed = false;
-                    renderEphemeralSeedBackupBar();
-                    return;
-                }
-                try {
-                    ephemeralRevealedWords = await K.revealEphemeralSessionWords(myAddr);
-                    ephemeralSeedRevealed = true;
-                    renderEphemeralSeedBackupBar();
-                } catch (err) {
-                    showPocketNotice("⚠️ " + esc((err && err.message) || "Could not show secret words"), true);
-                }
-            };
-        }
-
-        const copyWordsBtn = byId("btn-eph-copy-words");
-        if (copyWordsBtn) {
-            copyWordsBtn.onclick = () => {
-                touchActivity();
-                if (ephemeralRevealedWords.length > 0) {
-                    copyTextWithFeedback(ephemeralRevealedWords.join(" "), copyWordsBtn, "✓ 12 WORDS COPIED!");
-                }
-            };
-        }
-
-        const toggleSaveBtn = byId("btn-eph-toggle-save");
-        if (toggleSaveBtn) {
-            toggleSaveBtn.onclick = () => {
-                touchActivity();
-                ephemeralSaveFormOpen = !ephemeralSaveFormOpen;
-                renderEphemeralSeedBackupBar();
-                if (ephemeralSaveFormOpen) {
-                    const pwdInp = byId("eph-save-pwd1");
-                    if (pwdInp) setTimeout(() => { try { pwdInp.focus({ preventScroll: true }); } catch (e) {} }, 40);
-                }
-            };
-        }
-
-        const saveConfirmBtn = byId("btn-eph-save-confirm");
-        if (saveConfirmBtn) {
-            const runSave = () => withButtonBusy(saveConfirmBtn, "🔐 SAVING...", async () => {
-                touchActivity();
-                const p1 = String((byId("eph-save-pwd1") || {}).value || "").normalize("NFC");
-                const p2 = String((byId("eph-save-pwd2") || {}).value || "").normalize("NFC");
-                const ev = K.evaluatePasswordStrength(p1);
-                if (!ev.valid) { showPocketNotice(`⚠️ ${esc(ev.label)}: ${esc(ev.hint)}`, true); return; }
-                if (p1 !== p2) { showPocketNotice("⚠️ Passwords do not match — enter the same password in both boxes.", true); return; }
-                try {
-                    await K.persistEphemeralSessionWithPassword(p1, myAddr);
-                    isStatelessSession = false;
-                    clearEphemeralBackupUiState();
-                    const badge = byId("pocket-storage-badge");
-                    if (badge) {
-                        badge.textContent = "🔒 SAVED WITH PASSWORD (AUTO-LOCKS WHEN IDLE)";
-                        badge.className = "mono fs-xs fw-700 txt-blue";
+            const toggleWordsBtn = byId("btn-eph-toggle-words");
+            if (toggleWordsBtn) {
+                toggleWordsBtn.onclick = async () => {
+                    touchActivity();
+                    if (ephemeralSeedRevealed) {
+                        stopSeedPreviewTimer();
+                        if (Array.isArray(ephemeralRevealedWords)) ephemeralRevealedWords.fill("");
+                        ephemeralRevealedWords = [];
+                        ephemeralSeedRevealed = false;
+                        renderEphemeralSeedBackupBar();
+                        return;
                     }
-                    saveShopsToStorage();
-                    saveZapPeersToStorage();
+                    try {
+                        ephemeralRevealedWords = await K.revealEphemeralSessionWords(myAddr);
+                        ephemeralSeedRevealed = true;
+                        scheduleSeedPreviewAutoHide();
+                        renderEphemeralSeedBackupBar();
+                    } catch (err) {
+                        showPocketNotice("⚠️ " + esc((err && err.message) || "Could not show secret words"), true);
+                    }
+                };
+            }
+
+            const copyWordsBtn = byId("btn-eph-copy-words");
+            if (copyWordsBtn) {
+                copyWordsBtn.onclick = () => {
+                    touchActivity();
+                    if (ephemeralRevealedWords.length > 0) {
+                        copyTextWithFeedback(ephemeralRevealedWords.join(" "), copyWordsBtn, "✓ 12 WORDS COPIED!");
+                    }
+                };
+            }
+
+            const toggleSaveBtn = byId("btn-eph-toggle-save");
+            if (toggleSaveBtn) {
+                toggleSaveBtn.onclick = () => {
+                    touchActivity();
+                    ephemeralSaveFormOpen = !ephemeralSaveFormOpen;
                     renderEphemeralSeedBackupBar();
-                    showPocketNotice("✓ Pocket saved with your password in this browser! Also keep your 12 secret words somewhere safe offline so you can recover your wallet anytime.", false);
-                } catch (err) {
-                    showPocketNotice("❌ " + esc((err && err.message) || "Could not save Pocket"), true);
-                }
-            }, "🔐 SAVE POCKET IN THIS BROWSER");
-            saveConfirmBtn.onclick = runSave;
-            bindEnterKey("eph-save-pwd1", runSave);
-            bindEnterKey("eph-save-pwd2", runSave);
+                    if (ephemeralSaveFormOpen) {
+                        const pwdInp = byId("eph-save-pwd1");
+                        if (pwdInp) setTimeout(() => { try { pwdInp.focus({ preventScroll: true }); } catch (e) {} }, 40);
+                    }
+                };
+            }
+
+            const saveConfirmBtn = byId("btn-eph-save-confirm");
+            if (saveConfirmBtn) {
+                const runSave = () => withButtonBusy(saveConfirmBtn, "🔐 SAVING...", async () => {
+                    touchActivity();
+                    const p1 = String((byId("eph-save-pwd1") || {}).value || "").normalize("NFC");
+                    const p2 = String((byId("eph-save-pwd2") || {}).value || "").normalize("NFC");
+                    const ev = K.evaluatePasswordStrength(p1);
+                    if (!ev.valid) { showPocketNotice(`⚠️ ${esc(ev.label)}: ${esc(ev.hint)}`, true); return; }
+                    if (p1 !== p2) { showPocketNotice("⚠️ Passwords do not match — enter the same password in both boxes.", true); return; }
+                    try {
+                        await K.persistEphemeralSessionWithPassword(p1, myAddr);
+                        isStatelessSession = false;
+                        clearEphemeralBackupUiState();
+                        const badge = byId("pocket-storage-badge");
+                        if (badge) {
+                            badge.textContent = "🔒 SAVED WITH PASSWORD (AUTO-LOCKS WHEN IDLE)";
+                            badge.className = "mono fs-xs fw-700 txt-blue";
+                        }
+                        saveShopsToStorage();
+                        saveZapPeersToStorage();
+                        renderEphemeralSeedBackupBar();
+                        window.dispatchEvent(new CustomEvent(EVT_POCKET_STATE_SYNCED));
+                        showPocketNotice("✓ Pocket saved with your password in this browser! Tap <strong>🔑 BACKUP</strong> above anytime you need to view or verify your 12 offline recovery words.", false);
+                    } catch (err) {
+                        showPocketNotice("❌ " + esc((err && err.message) || "Could not save Pocket"), true);
+                    }
+                }, "🔐 SAVE POCKET IN THIS BROWSER");
+                saveConfirmBtn.onclick = runSave;
+                bindEnterKey("eph-save-pwd1", runSave);
+                bindEnterKey("eph-save-pwd2", runSave);
+            }
+            return;
         }
+
+        // Mode 2: Password-Verified Saved Vault Backup Drawer
+        if (!isStatelessSession && K.hasStoredVault() && savedVaultBackupOpen) {
+            bar.style.display = "block";
+            if (savedVaultRevealedWords.length > 0) {
+                const count = savedVaultRevealedWords.length;
+                bar.innerHTML = `
+                    <div class="flex-between">
+                        <div class="flex-1">
+                            🔑 <strong>Your ${count} Secret Recovery Words</strong> (auto-hides in 90s — write down offline on paper):
+                        </div>
+                        <button type="button" id="btn-vault-hide-words" class="zap-mini-btn">🙈 HIDE BACKUP</button>
+                    </div>
+                    <div class="seed-chip-box mt-2 mb-2">
+                        ${savedVaultRevealedWords.map((w, idx) => `<span class="seed-word-chip"><span class="txt-gold-raw">#${idx + 1}</span>${esc(w)}</span>`).join("")}
+                    </div>
+                    <div class="btn-row">
+                        <button type="button" id="btn-vault-copy-words" class="zap-mini-btn">📋 COPY ${count} SECRET WORDS</button>
+                        <span class="fs-xs txt-muted">Keep your paper backup offline; anyone with these words controls your wallet.</span>
+                    </div>
+                `;
+                const hideBtn = byId("btn-vault-hide-words");
+                if (hideBtn) {
+                    hideBtn.onclick = () => {
+                        touchActivity();
+                        clearEphemeralBackupUiState();
+                        renderEphemeralSeedBackupBar();
+                    };
+                }
+                const copyBtn = byId("btn-vault-copy-words");
+                if (copyBtn) {
+                    copyBtn.onclick = () => {
+                        touchActivity();
+                        if (savedVaultRevealedWords.length > 0) {
+                            copyTextWithFeedback(savedVaultRevealedWords.join(" "), copyBtn, `✓ ${count} WORDS COPIED!`);
+                        }
+                    };
+                }
+                return;
+            }
+
+            bar.innerHTML = `
+                <div class="flex-between mb-2">
+                    <div class="flex-1">
+                        🔒 <strong>Verify Your Pocket Password to View Secret Recovery Words:</strong>
+                    </div>
+                    <button type="button" id="btn-vault-cancel-backup" class="zap-mini-btn">✕ CLOSE</button>
+                </div>
+                <div class="input-row mb-0">
+                    <input type="password" id="vault-backup-pwd" maxlength="128" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" class="sovereign-input input-compact flex-1" placeholder="Enter your Pocket password...">
+                    <button type="button" id="btn-vault-show-pwd" class="btn-cream btn-compact">SHOW</button>
+                    <button type="button" id="btn-vault-reveal-confirm" class="btn-primary btn-compact">👁️ VIEW WORDS</button>
+                </div>
+            `;
+            const closeBtn = byId("btn-vault-cancel-backup");
+            if (closeBtn) {
+                closeBtn.onclick = () => {
+                    touchActivity();
+                    clearEphemeralBackupUiState();
+                    renderEphemeralSeedBackupBar();
+                };
+            }
+            const showPwdBtn = byId("btn-vault-show-pwd");
+            const pwdInp = byId("vault-backup-pwd");
+            if (showPwdBtn && pwdInp) {
+                showPwdBtn.onclick = () => {
+                    touchActivity();
+                    const nextType = pwdInp.type === "password" ? "text" : "password";
+                    pwdInp.type = nextType;
+                    showPwdBtn.textContent = nextType === "text" ? "HIDE" : "SHOW";
+                };
+            }
+            const revealBtn = byId("btn-vault-reveal-confirm");
+            if (revealBtn) {
+                const runReveal = () => withButtonBusy(revealBtn, "🔐 VERIFYING...", async () => {
+                    touchActivity();
+                    const pwdVal = String((pwdInp && pwdInp.value) || "").normalize("NFC");
+                    if (pwdInp) {
+                        pwdInp.value = "";
+                        pwdInp.type = "password";
+                    }
+                    if (showPwdBtn) showPwdBtn.textContent = "SHOW";
+                    if (!pwdVal) {
+                        showPocketNotice("⚠️ Enter your Pocket password to view your recovery words.", true);
+                        if (pwdInp) pwdInp.focus();
+                        return;
+                    }
+                    try {
+                        const words = await K.revealStoredVaultWords(pwdVal, myAddr);
+                        if (!isUnlockedFor(myAddr)) {
+                            words.fill("");
+                            return;
+                        }
+                        if (Array.isArray(savedVaultRevealedWords)) savedVaultRevealedWords.fill("");
+                        savedVaultRevealedWords = words;
+                        scheduleSeedPreviewAutoHide();
+                        hidePocketNotice();
+                        renderEphemeralSeedBackupBar();
+                    } catch (err) {
+                        if (err && err.vaultWiped) {
+                            teardownPocketSessionUi(true);
+                        } else if (pwdInp) {
+                            pwdInp.focus();
+                        }
+                        showPocketNotice("❌ " + esc((err && err.message) || "Wrong password"), true);
+                    }
+                }, "👁️ VIEW WORDS");
+                revealBtn.onclick = runReveal;
+                bindEnterKey(pwdInp, runReveal);
+            }
+            return;
+        }
+
+        clearEphemeralBackupUiState();
+        hideAndClearElements(bar);
     }
 
     function ensureImportWordlistLoaded() {
@@ -2242,7 +2549,7 @@
             const isStarter = K.isEphemeralGeneratedSession();
             badge.textContent = isStatelessSession
                 ? (isStarter
-                    ? "🔑 STARTER SESSION (SURVIVES REFRESH • SAVE BELOW)"
+                    ? "🔑 STARTER SESSION (THIS TAB • SAVE BELOW)"
                     : "🔥 ONE-TIME SESSION (CLEARS WHEN TAB CLOSES)")
                 : "🔒 SAVED WITH PASSWORD (AUTO-LOCKS WHEN IDLE)";
             badge.className = "mono fs-xs fw-700 " + (isStatelessSession ? "txt-purple" : "txt-blue");
@@ -2373,6 +2680,7 @@
         const myAddr = unlockedAccount.address;
         const myStUrl = activePocketStationUrl;
         const stPkHex = pocketStationInfo.station_pubkey_hex;
+        const expectedStationSender = K.normLower(pocketStationInfo.station_address);
         const onStatus = typeof opts.onStatus === "function" ? opts.onStatus : null;
         let outResult = null;
 
@@ -2414,19 +2722,29 @@
                     });
 
                     const rcpt = claimResp && claimResp.receipt;
-                    const sigOk = await K.verifyPaymentReceipt(rcpt, stPkHex);
+                    const amtBig = K.nahBig((claimResp && claimResp.amount_nah) ?? (rcpt && rcpt.amount_nah) ?? 150000);
+                    const sigOk = await verifyExpectedReceipt(rcpt, stPkHex, {
+                        rail: "POCKET_FAUCET",
+                        senderAddr: K.isValidP2trAddress(expectedStationSender) ? expectedStationSender : "",
+                        recipientAddr: myAddr,
+                        amountBig: amtBig,
+                        minFeeBig: 0n,
+                        maxFeeBig: 0n
+                    });
                     await refreshPocketState(false, true);
 
-                    const amtBig = K.nahBig((claimResp && claimResp.amount_nah) ?? 150000);
                     const tid = K.normLower(rcpt && rcpt.transfer_id);
                     const matchCode = K.formatReceiptMatchCode(tid);
+                    const rcptBadgeHtml = K.isHexStr(tid, 32)
+                        ? `<button type="button" class="receipt-code-tag" data-inspect-query="${esc(tid)}" data-inspect-station="${esc(myStUrl)}">${esc(matchCode)}${sigOk ? " ✓" : ""}</button>`
+                        : `<span class="receipt-code-tag">${esc(matchCode)}</span>`;
 
                     if (!opts.suppressPocketNotice && !hasPendingDeepLink()) {
                         const saveBtnHtml = K.isEphemeralGeneratedSession()
-                            ? ` <button type="button" data-open-ephemeral-save="1" class="zap-mini-btn">🔒 SAVE WALLET</button>`
+                            ? ` <button type="button" data-open-ephemeral-save="1" class="zap-mini-btn">🔑 SAVE WALLET</button>`
                             : "";
                         showPocketNotice(
-                            `🎁 <strong>${K.formatNahInt(amtBig)} added to your Pocket!</strong> <span class="receipt-code-tag">${esc(matchCode)}${sigOk ? " ✓" : ""}</span>${saveBtnHtml} <button type="button" data-open-tab="tab-zaps" class="zap-inline-btn">⚡ OPEN FORUM &rarr;</button>`,
+                            `🎁 <strong>${K.formatNahInt(amtBig)} added to your Pocket!</strong> ${rcptBadgeHtml}${saveBtnHtml} <button type="button" data-open-tab="tab-zaps" class="zap-inline-btn">⚡ OPEN FORUM &rarr;</button>`,
                             false,
                             true
                         );
@@ -2882,7 +3200,8 @@
         const myAddr = unlockedAccount.address;
         const myStUrl = activePocketStationUrl;
 
-        renderEphemeralSeedBackupBar();
+        syncBackupHeaderButton();
+        if (K.isEphemeralGeneratedSession()) renderEphemeralSeedBackupBar();
 
         const balBig = getPocketBalanceBig();
         if (balEl) balEl.textContent = K.formatNahInt(balBig);
@@ -3338,10 +3657,12 @@
     window.NahPayPocket = Object.freeze({
         BUILD_ID,
         DEFAULT_STATION_URL, POCKET_STATION_KEY, POS_STATION_KEY, HIGH_MINER_FEE_WARN_SATS,
-        SIGNAL_POST_MAX_BODY_CHARS, SIGNAL_COMMENT_MAX_BODY_CHARS,
+        SIGNAL_POST_MAX_BODY_CHARS, SIGNAL_COMMENT_MAX_BODY_CHARS, FORUM_ITEM_ID_RE,
         EVT_TEARDOWN_DRAWERS, EVT_WITHDRAW_LOCK_CLEARED, EVT_FAUCET_CLAIMED, EVT_POCKET_STATE_SYNCED,
-        byId, esc, setHtmlIfChanged, hideAndClearElements, renderQrModeStage,
-        bindQrStageControls, renderPaidBannerItemHtml, prependPaidBannerTap,
+        byId, esc, setHtmlIfChanged, hideAndClearElements, replaceCleanLocationHash,
+        sanitizeForumRef, buildForumThreadHash, renderForumThreadLinkHtml,
+        snapshotRecentTransferIds, doesReceiptMatchExpectedFields, verifyExpectedReceipt, findNewVerifiedTransferReceipt,
+        renderQrModeStage, bindQrStageControls, renderPaidBannerItemHtml, prependPaidBannerTap,
         initTactilePressEngine, bindEnterKey, bindPasswordToggleButtons,
         ensureImportSecurityGuardsBound, scrollElementIntoViewSmooth,
         readStorageStr, maybePersistVerifiedStation, shouldRefreshStationInfo, copyTextWithFeedback,
@@ -3364,7 +3685,7 @@
         fetchAndVerifyStationBundle, verifyWalletStateSnapshot,
         connectPocketStation, ensurePocketStationReady,
         touchActivity, resetPasswordFields, clearImportPadState, clearSensitiveInputs, hideEphemeralSeedPreview,
-        showPocketEntryOrUnlockScreen, restoreUnlockedEphemeralPocket, openEphemeralSaveForm,
+        showPocketEntryOrUnlockScreen, restoreUnlockedEphemeralPocket, openEphemeralSaveForm, toggleSavedVaultBackupBar,
         openImportScreen, maskImportChips, undoImportWord,
         clearAllImportWords, updatePasswordMeter, handleFinalizeImport, handleUnlockPocket,
         lockPocketSession, wipePocketPrompt,
