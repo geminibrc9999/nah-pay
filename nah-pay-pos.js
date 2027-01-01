@@ -1,9 +1,9 @@
-// nah-pay-pos.js (v6.9.2) — Layer 3C: Keyless Shop Counter Register, Live QR Stage & Public bc1p / Receipt Inspector
+// nah-pay-pos.js (v6.9.3) — Layer 3C: Keyless Shop Counter Register, Live QR Stage & Public bc1p / Receipt Inspector
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "6.9.2";
+    const BUILD_ID = "6.9.3";
     const K = window.NahPayKeys;
     const P = window.NahPayPocket;
     const D = window.NahPayDrawers;
@@ -762,7 +762,7 @@
         });
     }
 
-    // --- 4. PUBLIC bc1p & RECEIPT INSPECTOR (WITH CLEAN COMMENT QUOTE & BACK-TO-FORUM RESTORE) ---
+    // --- 4. PUBLIC bc1p & RECEIPT INSPECTOR (WITH PLAIN-TEXT COMMENT QUOTE & BACK-TO-FORUM RESTORE) ---
     function describeRailLabel(rawRail, isColdTarget = false, forumRef = null) {
         const rail = String(rawRail || "").trim().toUpperCase();
         if (rail === "POCKET_FAUCET") return "🎁 Free Starter Gift (1-for-1 Backed)";
@@ -1105,7 +1105,7 @@
                             }
                             const topicLinkHtml = renderForumRefLinkHtml(effForumRef, stationUrl);
                             const excerpt = resolvedCmt
-                                ? P.stripMarkdownForPreview(resolvedCmt.body_md || "", 180)
+                                ? P.formatPlainTextExcerpt(resolvedCmt.body_md || "", 180)
                                 : "";
                             if (excerpt) {
                                 const authorLbl = K.truncateUtf8Str(resolvedCmt.author_tag || "@anon", 28) || "@anon";
@@ -1299,9 +1299,15 @@
                     proofVerdictHtml = `<span class="txt-blue fw-700">✓ Check #${esc(porSeq)} Backed 1-for-1 on Bitcoin Timechain</span>`;
                 }
 
+                const onChainVaultBig = (vTc && vTc.reachable)
+                    ? (vTc.totalBackedVaultNah ?? vTc.confirmedVaultNah ?? 0n)
+                    : 0n;
                 const vaultBackedTxt = (vTc && vTc.reachable)
-                    ? `${K.formatNahInt(vTc.totalBackedVaultNah ?? vTc.confirmedVaultNah ?? 0n)} verified on Bitcoin timechain`
+                    ? `${K.formatNahInt(onChainVaultBig)} verified on Bitcoin timechain`
                     : `${K.formatNahInt(posStationInfo.vault_nahs)} reported`;
+                const vaultCmpHtml = (vTc && vTc.reachable)
+                    ? ((vTc.coversLiabilities && onChainVaultBig >= totLiabBig) ? "&ge;" : (onChainVaultBig < totLiabBig ? "&lt;" : "vs."))
+                    : "vs.";
 
                 const settlementsHtml = P.renderPendingSettlementsHtml({
                     pendingDeposits: stSnap.pending_deposits,
@@ -1342,7 +1348,7 @@
                             },
                             {
                                 key: "Station Vault",
-                                valHtml: `<span class="mono fs-xs">${esc(vaultBackedTxt)} &ge; ${esc(K.formatNahInt(totLiabBig))} user balances</span>`,
+                                valHtml: `<span class="mono fs-xs">${esc(vaultBackedTxt)} ${vaultCmpHtml} ${esc(K.formatNahInt(totLiabBig))} user balances</span>`,
                                 actionsHtml: `<button type="button" class="zap-mini-btn" data-inspect-query="${esc(vaultAddr)}" data-inspect-station="${esc(stationUrl)}">🔎 Vault</button>`
                             }
                         ])}
