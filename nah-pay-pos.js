@@ -1,9 +1,9 @@
-// nah-pay-pos.js (v6.9.1) — Layer 3C: Keyless Shop Counter Register, Live QR Stage & Public bc1p / Receipt Inspector
+// nah-pay-pos.js (v6.9.2) — Layer 3C: Keyless Shop Counter Register, Live QR Stage & Public bc1p / Receipt Inspector
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "6.9";
+    const BUILD_ID = "6.9.2";
     const K = window.NahPayKeys;
     const P = window.NahPayPocket;
     const D = window.NahPayDrawers;
@@ -762,7 +762,7 @@
         });
     }
 
-    // --- 4. PUBLIC bc1p & RECEIPT INSPECTOR (WITH RESOLVED COMMENT QUOTE & BACK-TO-FORUM RESTORE) ---
+    // --- 4. PUBLIC bc1p & RECEIPT INSPECTOR (WITH CLEAN COMMENT QUOTE & BACK-TO-FORUM RESTORE) ---
     function describeRailLabel(rawRail, isColdTarget = false, forumRef = null) {
         const rail = String(rawRail || "").trim().toUpperCase();
         if (rail === "POCKET_FAUCET") return "🎁 Free Starter Gift (1-for-1 Backed)";
@@ -893,7 +893,17 @@
             const activeThreadPid = (F && typeof F.getActiveThreadPostId === "function")
                 ? F.getActiveThreadPostId()
                 : "";
-            if (route && !route.stationBlocked && F && typeof F.openForumThread === "function" && activeThreadPid !== route.postId) {
+            const activeForumSt = (F && typeof F.getEffectiveForumStationUrl === "function")
+                ? F.getEffectiveForumStationUrl()
+                : P.getActivePocketStationUrl();
+            const targetRouteSt = (route && route.stationUrl) || P.getActivePocketStationUrl();
+            if (
+                route &&
+                !route.stationBlocked &&
+                F &&
+                typeof F.openForumThread === "function" &&
+                (activeThreadPid !== route.postId || activeForumSt !== targetRouteSt)
+            ) {
                 switchTab("tab-zaps", false, true);
                 F.openForumThread(route.postId, route.commentId, true, route.stationUrl).then(() => {
                     if (!route.commentId && Number.isFinite(saved.scrollY)) {
@@ -1094,12 +1104,10 @@
                                 effForumRef = { ...effForumRef, post_title: resolvedCmt.postTitle };
                             }
                             const topicLinkHtml = renderForumRefLinkHtml(effForumRef, stationUrl);
-                            const flatBody = resolvedCmt
-                                ? String(resolvedCmt.body_md || "").replace(/\s+/g, " ").trim()
+                            const excerpt = resolvedCmt
+                                ? P.stripMarkdownForPreview(resolvedCmt.body_md || "", 180)
                                 : "";
-                            if (flatBody) {
-                                const isLong = Array.from(flatBody).length > 180;
-                                const excerpt = K.truncateUtf8Str(flatBody, 180) + (isLong ? "…" : "");
+                            if (excerpt) {
                                 const authorLbl = K.truncateUtf8Str(resolvedCmt.author_tag || "@anon", 28) || "@anon";
                                 forumValHtml = `<div class="inspect-comment-quote"><strong>${esc(authorLbl)}:</strong> "${esc(excerpt)}"</div><div class="fs-xs txt-muted">Topic: "${topicLinkHtml}"</div>`;
                             } else {
