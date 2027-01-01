@@ -1,9 +1,9 @@
-// nah-pay-core.js (v6.8.8) — Layer 1B: SegWit Wire, Runestones, Dual-Explorer Tracer, Fast-Path Timechain Vault Verifier & Tx Builders
+// nah-pay-core.js (v6.9.1) — Layer 1B: SegWit Wire, Runestones, Dual-Explorer Tracer (with Esplora Failover), Fast-Path Timechain Vault Verifier & Tx Builders
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "6.8";
+    const BUILD_ID = "6.9";
     const baseKeysApi = window.NahPayKeys;
     const L1 = window.__NahPayL1;
     if (!baseKeysApi || !L1 || typeof baseKeysApi.assertBuildVersion !== "function") {
@@ -19,7 +19,7 @@
         sha256, taggedHash,
         addressToP2trSpk, spkToP2trAddress,
         ensureNumsColdAddress, getNumsColdAddress,
-        fetchJsonWithTimeout, fetchTextWithTimeout,
+        fetchJsonWithTimeout,
         signTaprootDigestsWithSession, runKeysSelfTest
     } = L1;
 
@@ -31,7 +31,7 @@
         formatNahInt, formatSatsInt, isValidP2trAddress, requestRawWithTimeout
     } = baseKeysApi;
 
-    // --- 1. BITCOIN TIMECHAIN & EXPLORER CONSTANTS, RUNE PARSERS & BOUNDED CACHES ---
+    // --- 1. BITCOIN TIMECHAIN & EXPLORER CONSTANTS, ESPLORA FAILOVER, RUNE PARSERS & BOUNDED CACHES ---
     const NAH_RUNE_BLOCK = 946855n;
     const NAH_RUNE_TX = 118n;
     const NAH_RUNE_ID_STR = "946855:118";
@@ -48,7 +48,13 @@
     const MAX_EXPLORER_TIP_DELTA_BLOCKS = 4;
 
     const EXPLORER_API_BASE = "https://api.nahkahmotors.com/api/v1";
-    const MEMPOOL_API_BASE = "https://mempool.space/api";
+    const ESPLORA_API_BASES = Object.freeze([
+        "https://mempool.space/api",
+        "https://blockstream.info/api"
+    ]);
+    const ESPLORA_FAILOVER_COOLDOWN_MS = 45000;
+    let esploraPrimaryCooldownUntil = 0;
+
     const PAGINATION_FLAG_KEYS = ["has_more", "truncated", "next_cursor", "next", "next_page", "next_offset"];
     const TIP_HEIGHT_KEYS = [
         "synced_height", "synced_block", "last_synced_height", "last_synced_block",
@@ -268,11 +274,52 @@
         return rawMsg;
     }
 
-    // --- 2. SESSION OUTPOINT TRACKER & DUAL-EXPLORER CACHED CLIENTS ---
+    // --- 2. SESSION OUTPOINT TRACKER & DUAL-EXPLORER CACHED CLIENTS (WITH ESPLORA FAILOVER) ---
     const normalizeExplorerAddress = (addr) => {
         const s = String(addr ?? "").trim();
         return /^(?:bc1|tb1|bcrt1)/i.test(s) ? s.toLowerCase() : s;
     };
+
+    function getOrderedEsploraBases() {
+        return Date.now() < esploraPrimaryCooldownUntil
+            ? [ESPLORA_API_BASES[1], ESPLORA_API_BASES[0]]
+            : ESPLORA_API_BASES;
+    }
+
+    function shouldFailoverEsploraStatus(status) {
+        return status === 408 || status === 429 || status >= 500;
+    }
+
+    async function fetchEsploraParsed(path, parseResFn, timeoutMs = 9000) {
+        const cleanPath = path.startsWith("/") ? path : ("/" + path);
+        const bases = getOrderedEsploraBases();
+        const firstTimeout = Math.max(2500, Math.min(Number(timeoutMs) || 9000, 6000));
+        let lastErr = null;
+
+        for (let i = 0; i < bases.length; i++) {
+            const base = bases[i];
+            const attemptTimeout = i === 0 ? firstTimeout : Math.max(3000, Number(timeoutMs) || 9000);
+            try {
+                const res = await requestRawWithTimeout(`${base}${cleanPath}`, {}, attemptTimeout);
+                if (!res.ok) {
+                    const httpErr = Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
+                    if (!shouldFailoverEsploraStatus(res.status) && res.status !== 404) {
+                        throw Object.assign(httpErr, { noEsploraFailover: true });
+                    }
+                    throw httpErr;
+                }
+                return await parseResFn(res);
+            } catch (err) {
+                lastErr = err;
+                if (err && err.noEsploraFailover) throw err;
+                if (base === ESPLORA_API_BASES[0] && !(err && err.status === 404)) {
+                    esploraPrimaryCooldownUntil = Date.now() + ESPLORA_FAILOVER_COOLDOWN_MS;
+                }
+                if (i === bases.length - 1) throw err;
+            }
+        }
+        throw lastErr || new Error("Bitcoin timechain explorer request failed.");
+    }
 
     function isPaginatedExplorerEnvelope(obj, arrLen) {
         if (!obj || typeof obj !== "object") return false;
@@ -324,7 +371,9 @@
         return 0;
     }
 
-    async function fetchCachedResource(cacheMap, cacheKey, ttlMs, url, {
+    async function fetchCachedResource(cacheMap, cacheKey, ttlMs, {
+        url = "",
+        esploraPath = "",
         timeoutMs = 8500,
         parseBody = null,
         isValid = null,
@@ -342,6 +391,19 @@
             cacheMap.delete(cacheKey);
         }
         try {
+            if (esploraPath) {
+                const data = await fetchEsploraParsed(esploraPath, async (res) => {
+                    const parsed = parseBody ? (await parseBody(res)) : (await res.json());
+                    const okShape = parseBody
+                        ? (!isValid || isValid(parsed))
+                        : Boolean(parsed && typeof parsed === "object" && (!isValid || isValid(parsed)));
+                    if (!okShape) throw new Error("Invalid explorer response payload.");
+                    return parsed;
+                }, timeoutMs);
+                writeTimedCache(cacheMap, cacheKey, data, maxEntries);
+                return data;
+            }
+
             const res = await requestRawWithTimeout(url, {}, timeoutMs);
             if (res.status === 404 && notFoundTtlMs > 0) {
                 const nf = { notFound: true };
@@ -374,13 +436,18 @@
         return emptyValue;
     }
 
-    function makeTxidFetcher(cacheMap, ttlMs, buildUrl, baseOpts = {}) {
+    function makeTxidFetcher(cacheMap, ttlMs, buildTarget, { isEsplora = false, ...baseOpts } = {}) {
         const emptyVal = baseOpts.emptyValue !== undefined ? baseOpts.emptyValue : null;
         return async (txid, onNetError = null) => {
             const clean = cleanHex64(txid);
-            return clean
-                ? await fetchCachedResource(cacheMap, clean, ttlMs, buildUrl(clean), { ...baseOpts, emptyValue: emptyVal, onNetError })
-                : emptyVal;
+            if (!clean) return emptyVal;
+            const targetOpt = isEsplora ? { esploraPath: buildTarget(clean) } : { url: buildTarget(clean) };
+            return await fetchCachedResource(cacheMap, clean, ttlMs, {
+                ...baseOpts,
+                ...targetOpt,
+                emptyValue: emptyVal,
+                onNetError
+            });
         };
     }
 
@@ -399,7 +466,13 @@
     const fetchMempoolTipHeight = (force = false) => fetchCachedTipHeight(
         "mempool",
         force,
-        async () => Number((await fetchTextWithTimeout(`${MEMPOOL_API_BASE}/blocks/tip/height`, {}, 9000)).trim()),
+        async () => await fetchEsploraParsed("/blocks/tip/height", async (res) => {
+            const h = Number((await res.text()).trim());
+            if (!Number.isSafeInteger(h) || h < RUNE_BLOCK_NUM) {
+                throw new Error("Invalid block height response.");
+            }
+            return h;
+        }, 9000),
         "Bitcoin timechain block height is temporarily unavailable."
     );
 
@@ -418,14 +491,21 @@
         return (tipHeight > 0 && statusNahTip > 0) ? Math.min(tipHeight, statusNahTip) : (statusNahTip || tipHeight);
     }
 
-    const fetchMempoolTx = makeTxidFetcher(MEMPOOL_TX_CACHE, TX_CACHE_TTL_MS, (tx) => `${MEMPOOL_API_BASE}/tx/${tx}`, { timeoutMs: 9000 });
-    const fetchMempoolTxHex = makeTxidFetcher(MEMPOOL_HEX_CACHE, TX_CACHE_TTL_MS, (tx) => `${MEMPOOL_API_BASE}/tx/${tx}/hex`, {
+    const fetchMempoolTx = makeTxidFetcher(MEMPOOL_TX_CACHE, TX_CACHE_TTL_MS, (tx) => `/tx/${tx}`, {
+        isEsplora: true,
+        timeoutMs: 9000
+    });
+    const fetchMempoolTxHex = makeTxidFetcher(MEMPOOL_HEX_CACHE, TX_CACHE_TTL_MS, (tx) => `/tx/${tx}/hex`, {
+        isEsplora: true,
         timeoutMs: 9000,
         parseBody: async (res) => normLower(await res.text()),
         isValid: isEvenHexStr,
         emptyValue: ""
     });
-    const fetchMempoolTxStatus = makeTxidFetcher(MEMPOOL_STATUS_CACHE, STATUS_CACHE_TTL_MS, (tx) => `${MEMPOOL_API_BASE}/tx/${tx}/status`, { timeoutMs: 8000 });
+    const fetchMempoolTxStatus = makeTxidFetcher(MEMPOOL_STATUS_CACHE, STATUS_CACHE_TTL_MS, (tx) => `/tx/${tx}/status`, {
+        isEsplora: true,
+        timeoutMs: 8000
+    });
     const fetchNahIndexerTx = makeTxidFetcher(NAH_TX_CACHE, TX_CACHE_TTL_MS, (tx) => `${EXPLORER_API_BASE}/tx/${tx}`, {
         timeoutMs: 8500,
         notFoundTtlMs: STATUS_CACHE_TTL_MS,
@@ -441,8 +521,12 @@
             MEMPOOL_OUTSPEND_CACHE,
             `${clean}:${vo}`,
             STATUS_CACHE_TTL_MS,
-            `${MEMPOOL_API_BASE}/tx/${clean}/outspend/${vo}`,
-            { timeoutMs: 8000, isValid: (sp) => typeof sp.spent === "boolean", onNetError }
+            {
+                esploraPath: `/tx/${clean}/outspend/${vo}`,
+                timeoutMs: 8000,
+                isValid: (sp) => typeof sp.spent === "boolean",
+                onNetError
+            }
         );
     }
 
@@ -453,15 +537,23 @@
             NAH_ADDR_CACHE,
             normAddr,
             ADDR_CACHE_TTL_MS,
-            `${EXPLORER_API_BASE}/address/${encodeURIComponent(normAddr)}`,
-            { timeoutMs: 10000, isValid: (d) => Array.isArray(d.utxos), maxEntries: 128, onNetError }
+            {
+                url: `${EXPLORER_API_BASE}/address/${encodeURIComponent(normAddr)}`,
+                timeoutMs: 10000,
+                isValid: (d) => Array.isArray(d.utxos),
+                maxEntries: 128,
+                onNetError
+            }
         );
     }
 
     async function fetchMempoolAddressTxs(address) {
         const clean = normalizeExplorerAddress(address);
-        const data = await fetchJsonWithTimeout(`${MEMPOOL_API_BASE}/address/${encodeURIComponent(clean)}/txs`, {}, 10000);
-        return Array.isArray(data) ? data : [];
+        return await fetchEsploraParsed(`/address/${encodeURIComponent(clean)}/txs`, async (res) => {
+            const data = await res.json();
+            if (!Array.isArray(data)) throw new Error("Invalid address transactions response.");
+            return data;
+        }, 10000);
     }
 
     // --- 3. SEGWIT WIRE CODEC & CANONICAL `ord` TAG-22 RUNESTONE ENGINE ---
@@ -1200,7 +1292,11 @@
                 [nahData, statusTip, mpUtxos, tipHeight] = await Promise.all([
                     fetchJsonWithTimeout(`${EXPLORER_API_BASE}/address/${encodeURIComponent(cleanA)}`, {}, 10000),
                     fetchNahIndexerTipHeight().catch(() => 0),
-                    fetchJsonWithTimeout(`${MEMPOOL_API_BASE}/address/${encodeURIComponent(cleanA)}/utxo`, {}, 10000),
+                    fetchEsploraParsed(`/address/${encodeURIComponent(cleanA)}/utxo`, async (res) => {
+                        const data = await res.json();
+                        if (!Array.isArray(data)) throw new Error("Invalid address UTXO response.");
+                        return data;
+                    }, 10000),
                     fetchMempoolTipHeight()
                 ]);
             } catch (err) {
@@ -1599,7 +1695,7 @@
         }
 
         // Fast-path 1: zero Vault-owned nah in mempool / 1-2 conf blocks.
-        // Fast-path 2: unspent 3+ block confirmed Vault UTXOs already cover 100% of Pocket liabilities (0 extra mempool.space requests).
+        // Fast-path 2: unspent 3+ block confirmed Vault UTXOs already cover 100% of Pocket liabilities (0 extra Esplora requests).
         const noVaultNahInMempool = Boolean(
             !snap.nahPaginated &&
             snap.indexed3ConfNahByOp.size === snap.confirmedNahByOp.size &&
@@ -2447,9 +2543,11 @@
                 !sampleUtxo || sampleUtxo.nah !== 50000n || sampleUtxo.blockHeight !== 950100 || !sampleUtxo.confirmed ||
                 sortProbe[0].vout !== 2 || sortProbe[1].vout !== 1 || sortProbe[2].vout !== 0 ||
                 !snapFastHit || snapFastHit.sats !== 330n || !snapFastHit.spkOk || snapFastMiss !== null ||
+                getOrderedEsploraBases().length !== 2 ||
+                !shouldFailoverEsploraStatus(429) || !shouldFailoverEsploraStatus(503) || shouldFailoverEsploraStatus(400) ||
                 !formatExplorerUnavailableMessage({ status: 429, message: "HTTP 429" }, true).includes("busy right now")
             ) {
-                throw new Error("Explorer pagination, rune-field, tip-height, vout-priority & Vault-prevout self-test failed.");
+                throw new Error("Explorer failover, pagination, rune-field, tip-height, vout-priority & Vault-prevout self-test failed.");
             }
 
             const sampleSpk = addressToP2trSpk(account.address);
