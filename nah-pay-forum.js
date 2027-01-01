@@ -1,9 +1,9 @@
-// nah-pay-forum.js (v6.9.1) — Layer 3B: Free-Speech Forum, Atomic 1-Step Stamps, Strict Receipt Verification, Zero-XSS Markdown, /p/<id> Share Links, Cross-Station Host Bar, 5-Mode Feed & Nested Threads
+// nah-pay-forum.js (v6.9.2) — Layer 3B: Free-Speech Forum, Atomic 1-Step Stamps, Strict Receipt Verification, Escaped Markdown, Upfront Topic Gate, /p/<id> Share Links & Nested Threads
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "6.9";
+    const BUILD_ID = "6.9.2";
     const K = window.NahPayKeys;
     const P = window.NahPayPocket;
     if (!K || typeof K.runSelfTest !== "function" || typeof K.assertBuildVersion !== "function" || !P) {
@@ -65,6 +65,7 @@
     let boardLastFetchedAt = 0;
     let boardFetchSeq = 0;
     let loadMoreInFlight = false;
+    let topicPublishInFlight = false;
 
     const expandedFeedBodies = new Set();
     const LAST_OWN_COMMENT_AT_MS = new Map();
@@ -90,10 +91,12 @@
 
     const getEffectiveForumStationUrl = () => forumStationOverride || P.getActivePocketStationUrl();
 
+    const isAnyWalletUnlocked = () => Boolean(P.getUnlockedAccount() && K.isSessionUnlocked());
+
     const isPersonalUnlocked = () => Boolean(
         appBridge && typeof appBridge.isPersonalPocketUnlocked === "function"
             ? appBridge.isPersonalPocketUnlocked()
-            : (P.getUnlockedAccount() && K.isSessionUnlocked() && !P.isColdRegisterUnlocked() && !P.getUnlockedInternalAddressReason())
+            : (isAnyWalletUnlocked() && !P.isColdRegisterUnlocked() && !P.getUnlockedInternalAddressReason())
     );
 
     const primeAudio = () => {
@@ -117,6 +120,34 @@
     const showForumNotice = (htmlMsg, isError = false, scrollIntoView = false) =>
         P.setNoticeBox("signal-board-notice", htmlMsg, isError, scrollIntoView ? "always" : "none");
     const hideForumNotice = () => P.setNoticeBox("signal-board-notice", "");
+
+    function requestPocketUnlockFromForum() {
+        const origin = {
+            hash: getDesiredForumHash(),
+            postId: activeThreadPostId,
+            commentId: activeThreadHighlightCommentId,
+            stationUrl: getEffectiveForumStationUrl(),
+            scrollY: window.scrollY
+        };
+        if (appBridge && typeof appBridge.requestUnlockFromForum === "function") {
+            appBridge.requestUnlockFromForum(origin);
+            return;
+        }
+        switchTab("tab-pocket", true);
+        P.showPocketNotice("🔒 Unlock your saved Pocket below first to zap and comment.", false, true);
+    }
+
+    function notifyPocketUnlockedReturn() {
+        syncForumUiAfterWalletStateChange();
+        const bal = P.getPocketBalanceBig();
+        const balTxt = P.getWalletStateSnap() ? ` (${esc(K.formatNahInt(bal))})` : "";
+        P.setNoticeBox(
+            "signal-board-notice",
+            `✓ <strong>Pocket unlocked${balTxt}!</strong> Ready to zap and comment.`,
+            false,
+            "none"
+        );
+    }
 
     function resetOpenCustomZapState() {
         openCustomZapKey = "";
@@ -298,7 +329,7 @@
         updateCharCounterUi("signal-comment-body", "signal-comment-char-count", maxCommentBodyChars);
     }
 
-    // --- 3. PERMALINK & /p/<id> PARSERS, SHARE URLS & ZERO-XSS MARKDOWN LINKIFIER ---
+    // --- 3. PERMALINK & /p/<id> PARSERS, SHARE URLS & ESCAPED MARKDOWN LINKIFIER ---
     function resolveSafeForumStationOverride(rawStationPart, currentStationUrl = "") {
         const raw = String(rawStationPart ?? "").trim();
         if (!raw) return { stationUrl: "", blocked: false };
@@ -407,12 +438,17 @@
         if (isZapsTabActive()) P.replaceCleanLocationHash(hashStr);
     }
 
-    function splitTokenTrailingPunct(rawToken) {
+    function splitTokenTrailingPunct(rawToken, prevChar = "") {
         let core = String(rawToken || "");
         let tail = "";
         while (core.length > 0) {
             const last = core[core.length - 1];
-            if (/[.,;:!?]/.test(last)) {
+            if (/[.,;:!?*]/.test(last)) {
+                tail = last + tail;
+                core = core.slice(0, -1);
+                continue;
+            }
+            if (last === "_" && prevChar === "_") {
                 tail = last + tail;
                 core = core.slice(0, -1);
                 continue;
@@ -551,21 +587,33 @@
     function formatNonCodeInlineHtml(textChunk) {
         if (!textChunk) return "";
         RICH_TOKEN_RE.lastIndex = 0;
-        let out = "";
+        const renderedTokens = [];
+        let working = "";
         let lastIdx = 0;
         let m;
         while ((m = RICH_TOKEN_RE.exec(textChunk)) !== null) {
-            if (m.index > lastIdx) out += formatEscapedInlineEmphasisHtml(textChunk.slice(lastIdx, m.index));
+            if (m.index > lastIdx) working += textChunk.slice(lastIdx, m.index);
             if (m[1] !== undefined && m[2] !== undefined) {
-                out += renderRichTokenHtml(m[2], m[1]);
+                const idx = renderedTokens.length;
+                renderedTokens.push(renderRichTokenHtml(m[2], m[1]));
+                working += `\u0000${idx}\u0000`;
             } else {
-                const { core, tail } = splitTokenTrailingPunct(m[0]);
-                out += core ? (renderRichTokenHtml(core, "") + esc(tail)) : formatEscapedInlineEmphasisHtml(m[0]);
+                const prevCh = m.index > 0 ? textChunk[m.index - 1] : "";
+                const { core, tail } = splitTokenTrailingPunct(m[0], prevCh);
+                if (core) {
+                    const idx = renderedTokens.length;
+                    renderedTokens.push(renderRichTokenHtml(core, ""));
+                    working += `\u0000${idx}\u0000${tail}`;
+                } else {
+                    working += m[0];
+                }
             }
             lastIdx = m.index + m[0].length;
         }
-        if (lastIdx < textChunk.length) out += formatEscapedInlineEmphasisHtml(textChunk.slice(lastIdx));
-        return out;
+        if (lastIdx < textChunk.length) working += textChunk.slice(lastIdx);
+        const emphasized = formatEscapedInlineEmphasisHtml(working);
+        if (renderedTokens.length === 0) return emphasized;
+        return emphasized.replace(/\u0000(\d+)\u0000/g, (_, rawIdx) => renderedTokens[Number(rawIdx)] || "");
     }
 
     function formatInlineRichHtml(rawSegment) {
@@ -631,7 +679,7 @@
     }
 
     function formatForumRichTextHtml(rawText, { inlineOnly = false } = {}) {
-        const src = String(rawText ?? "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+        const src = String(rawText ?? "").replace(/\u0000/g, "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
         if (!src) return "";
         if (inlineOnly) {
             const cleanSummary = src.replace(/^(?:#{1,3}|>)[ \t]+/, "");
@@ -1133,9 +1181,9 @@
         const cleanUrl = validateBoardPostExtUrl(extUrl);
         const cleanBody = cleanForumBodyText(bodyMd, maxPostBodyChars, "Post");
         const cleanSummary = K.truncateUtf8Str(summary || "", 320);
-        const flatBody = cleanBody.replace(/\s+/g, " ").trim();
-        const fallbackSummary = cleanSummary || K.truncateUtf8Str((flatBody.slice(0, 238) || cleanUrl || cleanTitle), 244);
-        if (fallbackSummary.length < 6 || (!cleanBody && !cleanUrl && fallbackSummary === cleanTitle)) {
+        const flatBody = P.stripMarkdownForPreview(cleanBody, 240);
+        const fallbackSummary = cleanSummary || K.truncateUtf8Str((flatBody || cleanUrl || cleanTitle), 244);
+        if (fallbackSummary.length < 6 || (!flatBody && !cleanUrl && fallbackSummary === cleanTitle)) {
             throw new Error("Write at least a few words or add an https:// link before publishing.");
         }
         const cleanTag = K.truncateUtf8Str(authorTag || "@anon", 28) || "@anon";
@@ -1306,7 +1354,7 @@
         });
     }
 
-    // --- 5. FORUM HOST BAR, UNLOCK METER, COUNTERS, SAVE-WALLET PILL & FAUCET BUTTON SYNC ---
+    // --- 5. FORUM HOST BAR, UPFRONT TOPIC GATE, COUNTERS, SAVE-WALLET PILL & FAUCET BUTTON SYNC ---
     const countCodepoints = (str) => Array.from(String(str ?? "")).length;
 
     function updateCharCounterUi(textareaId, counterId, maxChars) {
@@ -1329,46 +1377,86 @@
 
     function renderTopicUnlockStatusUi() {
         const el = byId("signal-topic-unlock-status");
-        if (!el) return;
+        const pubBtn = byId("btn-submit-signal-post");
+        const setPubBtnState = (disabled, label) => {
+            if (!pubBtn || topicPublishInFlight) return;
+            pubBtn.disabled = Boolean(disabled);
+            pubBtn.textContent = label;
+        };
 
         const effSt = getEffectiveForumStationUrl();
         const pocketSt = P.getActivePocketStationUrl();
-        if (!isPersonalUnlocked()) {
-            el.style.display = "block";
-            P.setHtmlIfChanged(
-                el,
-                `🔒 Unlock your Pocket to post — topic publishing unlocks after earning <strong>${esc(K.formatNahInt(minPostZapNah))}</strong> in zaps from Bitcoin timechain-backed members or 1 confirmed <strong>📥 TOP UP</strong>.`
-            );
-            return;
+
+        if (!isAnyWalletUnlocked()) {
+            const hasVault = K.hasStoredVault();
+            if (el) {
+                el.style.display = "block";
+                const ctaHtml = hasVault
+                    ? `<button type="button" data-forum-unlock-pocket="1" class="zap-inline-btn">🔓 UNLOCK POCKET &rarr;</button>`
+                    : `<button type="button" data-trigger-board-faucet="1" class="zap-inline-btn">🎁 GET 150,000 FREE nahs</button>`;
+                const leadHtml = hasVault
+                    ? `🔒 <strong>Pocket Locked:</strong> Unlock your saved Pocket first to publish topics (new Pockets unlock topics after earning <strong>${esc(K.formatNahInt(minPostZapNah))}</strong> in zaps from Bitcoin timechain-backed members or 1 confirmed <strong>📥 TOP UP</strong>).`
+                    : `🎁 <strong>Start With Free Comments First:</strong> Claim <strong>150,000 free nahs</strong> to comment and zap in active threads right away — top-level topics unlock automatically once your comments earn <strong>${esc(K.formatNahInt(minPostZapNah))}</strong> in zaps from Bitcoin timechain-backed members (or after 1 confirmed <strong>📥 TOP UP</strong>).`;
+                P.setHtmlIfChanged(el, `${leadHtml}<div class="chip-row">${ctaHtml}</div>`);
+            }
+            setPubBtnState(true, hasVault ? "🔒 UNLOCK POCKET TO PUBLISH" : "🔒 CLAIM 150,000 FREE nahs FIRST");
+            return false;
         }
+
+        if (!isPersonalUnlocked()) {
+            if (el) {
+                el.style.display = "block";
+                P.setHtmlIfChanged(
+                    el,
+                    `❄️ <strong>Shop Register / Station Key Open:</strong> Switch to a personal Pocket in <button type="button" data-open-tab="tab-pocket" class="zap-mini-btn">🔐 POCKET</button> to publish forum topics.`
+                );
+            }
+            setPubBtnState(true, "🔒 PERSONAL POCKET REQUIRED");
+            return false;
+        }
+
         if (effSt !== pocketSt) {
-            el.style.display = "block";
-            P.setHtmlIfChanged(
-                el,
-                `🌐 Your Pocket is connected to <strong>${esc(P.formatShopChipLabel(pocketSt))}</strong> — <button type="button" class="zap-inline-btn" data-forum-connect-pocket="${esc(effSt)}">🔄 SWITCH POCKET TO ${esc(P.formatShopChipLabel(effSt))}</button> to publish here.`
-            );
-            return;
+            const hostLbl = P.formatShopChipLabel(effSt);
+            if (el) {
+                el.style.display = "block";
+                P.setHtmlIfChanged(
+                    el,
+                    `🌐 Your Pocket is connected to <strong>${esc(P.formatShopChipLabel(pocketSt))}</strong> — <button type="button" class="zap-inline-btn" data-forum-connect-pocket="${esc(effSt)}">🔄 SWITCH POCKET TO ${esc(hostLbl)}</button> to publish here.`
+                );
+            }
+            setPubBtnState(true, `🔄 CONNECT POCKET TO ${hostLbl}`);
+            return false;
         }
 
         const fMeta = resolveLiveForumUnlockMeta();
-        if (!fMeta || typeof fMeta !== "object" || fMeta.can_publish_board_post === undefined) {
-            el.style.display = "none";
-            return;
+        if (fMeta && typeof fMeta === "object" && fMeta.can_publish_board_post === false) {
+            const reqBig = K.nahBig(fMeta.topic_unlock_zaps_required_nah || minPostZapNah);
+            const earnedBig = K.nahBig(fMeta.earned_l1_zaps_nah || 0);
+            const remBig = reqBig > earnedBig ? (reqBig - earnedBig) : 1n;
+            if (el) {
+                el.style.display = "block";
+                P.setHtmlIfChanged(
+                    el,
+                    `🔒 <strong>New Topic Publishing Locked (${esc(earnedBig.toLocaleString("en-US"))} / ${esc(K.formatNahInt(reqBig))} earned):</strong> Join any thread below with a <strong>${esc(K.formatNahInt(minCommentZapNah))}</strong> comment — earning <strong>${esc(K.formatNahInt(remBig))}</strong> more in zaps from Bitcoin timechain-backed members unlocks new topics automatically (or complete 1 confirmed <button type="button" data-open-tab="tab-pocket" class="zap-mini-btn">📥 TOP UP</button>).<div class="chip-row"><button type="button" class="zap-mini-btn" data-forum-recheck-unlock="1">↻ CHECK UNLOCK</button></div>`
+                );
+            }
+            setPubBtnState(true, `🔒 EARN ${K.formatNahInt(remBig)} MORE IN COMMENT ZAPS TO PUBLISH`);
+            return false;
         }
 
-        const reqBig = K.nahBig(fMeta.topic_unlock_zaps_required_nah || minPostZapNah);
-        const earnedBig = K.nahBig(fMeta.earned_l1_zaps_nah || 0);
-        el.style.display = "block";
-
-        if (fMeta.can_publish_board_post) {
-            P.setHtmlIfChanged(el, `<span class="txt-blue fw-700">✓ Ready to publish</span>`);
-            return;
+        if (el) {
+            if (fMeta && typeof fMeta === "object" && fMeta.can_publish_board_post === true) {
+                el.style.display = "block";
+                P.setHtmlIfChanged(el, `<span class="txt-blue fw-700">✓ Topic publishing unlocked — ready to publish (${esc(K.formatNahInt(minPostZapNah))})</span>`);
+            } else if (!P.getWalletStateSnap()) {
+                el.style.display = "block";
+                P.setHtmlIfChanged(el, `<span class="txt-gold fw-700">⏳ Syncing Pocket topic-unlock status...</span>`);
+            } else {
+                el.style.display = "none";
+            }
         }
-
-        P.setHtmlIfChanged(
-            el,
-            `⚡ <strong>Unlock Progress:</strong> <strong>${esc(earnedBig.toLocaleString("en-US"))} / ${esc(K.formatNahInt(reqBig))}</strong> earned in zaps from Bitcoin timechain-backed members — or unlock with 1 confirmed <button type="button" data-open-tab="tab-pocket" class="zap-mini-btn">📥 TOP UP</button>.`
-        );
+        setPubBtnState(false, `⚡ PUBLISH (${K.formatNahInt(minPostZapNah)})`);
+        return true;
     }
 
     function renderForumStationBar() {
@@ -1442,11 +1530,6 @@
     }
 
     function syncForumCostLabels() {
-        const pubPostBtn = byId("btn-submit-signal-post");
-        if (pubPostBtn && !pubPostBtn.disabled) {
-            pubPostBtn.textContent = `⚡ PUBLISH (${K.formatNahInt(minPostZapNah)})`;
-        }
-
         const pubCmtBtn = byId("btn-submit-signal-comment");
         if (pubCmtBtn && !pubCmtBtn.disabled) {
             pubCmtBtn.textContent = `💬 COMMENT (${K.formatNahInt(minCommentZapNah)})`;
@@ -1461,8 +1544,7 @@
         const savePill = byId("btn-board-save-wallet");
         if (savePill) {
             const showSavePill = Boolean(
-                P.getUnlockedAccount() &&
-                K.isSessionUnlocked() &&
+                isAnyWalletUnlocked() &&
                 K.isEphemeralGeneratedSession()
             );
             savePill.style.display = showSavePill ? "inline-flex" : "none";
@@ -1486,6 +1568,9 @@
                 btn.className = "zap-inline-btn";
                 btn.textContent = "🎁 CLAIM 150,000 FREE nahs";
             }
+        } else if (isAnyWalletUnlocked()) {
+            btn.className = "zap-mini-btn";
+            btn.textContent = "🔐 SWITCH POCKET";
         } else if (K.hasStoredVault()) {
             btn.className = "zap-inline-btn";
             btn.textContent = "🔓 UNLOCK POCKET TO ZAP";
@@ -1540,7 +1625,7 @@
             || null;
     }
 
-    // --- 6. CARD RENDERERS (POST CARDS, AUTHOR ACTIONS, INLINE CUSTOM ZAP PILL & PAGINATED COMMENT TREE) ---
+    // --- 6. CARD RENDERERS (POST CARDS, AUTHOR ACTIONS, PASSIVE 🔎 CHIPS, CUSTOM ZAP PILL & COMMENT TREE) ---
     function isZappableForumAuthor(authorAddr) {
         const clean = K.normLower(authorAddr);
         if (!K.isValidP2trAddress(clean)) return false;
@@ -1598,7 +1683,7 @@
         const isSeeded = Boolean(post && post.is_seeded);
         const epNum = (post && post.episode_num !== null && post.episode_num !== undefined) ? Number(post.episode_num) : null;
         const authorAddr = K.normLower(post && post.author_address);
-        const myAddr = (P.getUnlockedAccount() && K.isSessionUnlocked() && P.getUnlockedAccount().address) || "";
+        const myAddr = (isAnyWalletUnlocked() && P.getUnlockedAccount().address) || "";
         const isMine = Boolean(myAddr && authorAddr === myAddr);
         const stUrl = boardStationUrl || getEffectiveForumStationUrl();
         const stAttr = stUrl ? ` data-inspect-station="${esc(stUrl)}"` : "";
@@ -1619,7 +1704,7 @@
         const cmtCnt = Math.max(0, Math.floor(Number((post && post.comment_count) || 0)));
         const lastTid = K.normLower(post && post.last_zap_transfer_id);
         const lastRcptChip = K.isHexStr(lastTid, 32)
-            ? ` <button type="button" class="receipt-code-tag" data-inspect-query="${esc(lastTid)}"${stAttr} title="View latest zap receipt">${esc(K.formatReceiptMatchCode(lastTid))} ✓</button>`
+            ? ` <button type="button" class="receipt-code-tag" data-inspect-query="${esc(lastTid)}"${stAttr} title="Verify latest zap receipt signature">${esc("🔎 " + K.formatReceiptMatchCode(lastTid))}</button>`
             : "";
 
         const safeExtUrl = sanitizeExternalPostUrl(post && post.ext_url);
@@ -1790,7 +1875,7 @@
 
         const pid = activeThreadPost.post_id;
         const postAuthor = K.normLower(activeThreadPost.author_address);
-        const myAddr = (P.getUnlockedAccount() && K.isSessionUnlocked() && P.getUnlockedAccount().address) || "";
+        const myAddr = (isAnyWalletUnlocked() && P.getUnlockedAccount().address) || "";
         const stUrl = boardStationUrl || getEffectiveForumStationUrl();
         const stAttr = stUrl ? ` data-inspect-station="${esc(stUrl)}"` : "";
         const preset1 = Math.max(1, Math.floor(Number(minZapNah || 100)));
@@ -1809,7 +1894,7 @@
             const zapCnt = Math.max(0, Math.floor(Number(cmt.zap_count) || 0));
             const lastTid = K.normLower(cmt.last_zap_transfer_id);
             const lastRcptChip = K.isHexStr(lastTid, 32)
-                ? ` <button type="button" class="receipt-code-tag" data-inspect-query="${esc(lastTid)}"${stAttr} title="View latest comment zap receipt">${esc(K.formatReceiptMatchCode(lastTid))} ✓</button>`
+                ? ` <button type="button" class="receipt-code-tag" data-inspect-query="${esc(lastTid)}"${stAttr} title="Verify latest comment zap receipt signature">${esc("🔎 " + K.formatReceiptMatchCode(lastTid))}</button>`
                 : "";
 
             const parentCmt = cmt.parent_id ? byCommentId.get(cmt.parent_id) : null;
@@ -1923,9 +2008,9 @@
             return;
         }
 
-        if (isMineMode && !(P.getUnlockedAccount() && K.isSessionUnlocked())) {
+        if (isMineMode && !isAnyWalletUnlocked()) {
             const unlockCta = K.hasStoredVault()
-                ? `<button type="button" data-open-tab="tab-pocket" class="zap-inline-btn">🔓 UNLOCK POCKET &rarr;</button>`
+                ? `<button type="button" data-forum-unlock-pocket="1" class="zap-inline-btn">🔓 UNLOCK POCKET &rarr;</button>`
                 : `<button type="button" data-trigger-board-faucet="1" class="zap-inline-btn">🎁 GET 150,000 FREE nahs</button>`;
             P.setHtmlIfChanged(
                 listEl,
@@ -2319,9 +2404,10 @@
         if (!K.isHexStr(cleanTid, 32)) {
             return `<span class="receipt-code-tag">${esc(code)}</span>`;
         }
-        const checkSuffix = sigOk ? " ✓" : "";
-        const warnSuffix = sigOk ? "" : ` <span class="txt-purple fw-700">⚠️ Unverified receipt</span>`;
-        return `<button type="button" class="receipt-code-tag" data-inspect-query="${esc(cleanTid)}" data-inspect-station="${esc(stUrl)}">${esc(code)}${checkSuffix}</button>${warnSuffix}`;
+        if (sigOk) {
+            return `<button type="button" class="receipt-code-tag" data-inspect-query="${esc(cleanTid)}" data-inspect-station="${esc(stUrl)}">${esc(code)} ✓</button>`;
+        }
+        return `<button type="button" class="receipt-code-tag" data-inspect-query="${esc(cleanTid)}" data-inspect-station="${esc(stUrl)}">${esc("🔎 " + code)}</button> <span class="txt-purple fw-700">⚠️ Unverified receipt</span>`;
     }
 
     async function connectPocketToCurrentForumStation(targetStUrl, btnEl = null) {
@@ -2371,9 +2457,13 @@
             switchTab("tab-pocket", true);
             return;
         }
-        if (!(P.getUnlockedAccount() && K.isSessionUnlocked()) && K.hasStoredVault()) {
+        if (isAnyWalletUnlocked() && !isPersonalUnlocked()) {
             switchTab("tab-pocket", true);
-            P.showPocketNotice("🔒 Unlock your saved Pocket below first to zap and comment.", false, true);
+            P.showPocketNotice("❄️ Switch from this Shop Register / Station key to a personal Pocket to zap and comment.", false, true);
+            return;
+        }
+        if (!isAnyWalletUnlocked() && K.hasStoredVault()) {
+            requestPocketUnlockFromForum();
             return;
         }
 
@@ -2394,8 +2484,12 @@
                 const saveWalletBtn = K.isEphemeralGeneratedSession()
                     ? ` <button type="button" data-open-ephemeral-save="1" class="zap-inline-btn zap-save-pill">🔑 SAVE WALLET</button>`
                     : ` <button type="button" data-open-tab="tab-pocket" class="zap-mini-btn">🔐 POCKET</button>`;
+                const env = P.detectVolatileBrowserEnv();
+                const wvHint = (env && env.isWebView)
+                    ? `<div class="fs-xs txt-purple mt-1">⚠️ In-app browser detected${env.appName && env.appName !== "In-App Browser" ? ` (${esc(env.appName)})` : ""} — tap <strong>🔑 SAVE WALLET</strong> to write down your 12 words on paper, then open <strong>pay.nahkahmotors.com</strong> in full Safari or Chrome.</div>`
+                    : "";
                 showForumNotice(
-                    `🎁 <strong>${esc(K.formatNahInt(res.claimRes.amountNahBig))} added to your Pocket!</strong> ${rcptHtml}${saveWalletBtn}`,
+                    `🎁 <strong>${esc(K.formatNahInt(res.claimRes.amountNahBig))} added to your Pocket!</strong> ${rcptHtml}${saveWalletBtn}${wvHint}`,
                     false,
                     true
                 );
@@ -2417,10 +2511,13 @@
         if (effSt !== P.getActivePocketStationUrl()) {
             return `🌐 Switch your Pocket to <strong>${esc(P.formatShopChipLabel(effSt))}</strong> first to ${esc(verbText)}: <button type="button" class="zap-inline-btn" data-forum-connect-pocket="${esc(effSt)}">🔄 CONNECT POCKET HERE</button>`;
         }
-        if (!isPersonalUnlocked()) {
+        if (!isAnyWalletUnlocked()) {
             return K.hasStoredVault()
-                ? `🔒 Unlock your saved Pocket first to ${esc(verbText)}: <button type="button" data-open-tab="tab-pocket" class="zap-inline-btn">🔓 UNLOCK POCKET &rarr;</button>`
+                ? `🔒 Unlock your saved Pocket first to ${esc(verbText)}: <button type="button" data-forum-unlock-pocket="1" class="zap-inline-btn">🔓 UNLOCK POCKET &rarr;</button>`
                 : `🎁 Want to ${esc(verbText)}? Tap <button type="button" data-trigger-board-faucet="1" class="zap-inline-btn">🎁 GET 150,000 FREE nahs</button> to open a Pocket in 20 seconds!`;
+        }
+        if (!isPersonalUnlocked()) {
+            return `❄️ Shop Register / Station key is open — switch to a personal Pocket in <button type="button" data-open-tab="tab-pocket" class="zap-inline-btn">🔐 POCKET &rarr;</button> to ${esc(verbText)}.`;
         }
         if (P.getWalletStateSnap() && P.getPocketBalanceBig() === 0n) {
             return `🎁 Your Pocket balance is <strong>0 nahs</strong> — tap <button type="button" data-trigger-board-faucet="1" class="zap-inline-btn">🎁 CLAIM 150,000 FREE nahs</button> (or <button type="button" data-open-tab="tab-pocket" class="zap-mini-btn">📥 TOP UP</button>) first.`;
@@ -2505,7 +2602,7 @@
     }
 
     async function handleSubmitTopic() {
-        if (P.isPocketActionBusy()) return;
+        if (P.isPocketActionBusy() || topicPublishInFlight) return;
         primeAudio();
 
         const promptGateHtml = ensurePocketReadyForForumActionHtml("publish a new topic");
@@ -2528,6 +2625,7 @@
             if (cmtTagEl && !cmtTagEl.value.trim()) cmtTagEl.value = sessionAuthorTag;
         }
 
+        topicPublishInFlight = true;
         try {
             const res = await publishSignalBoardPost({
                 title: titleEl ? titleEl.value : "",
@@ -2536,6 +2634,7 @@
                 bodyMd: bodyEl ? bodyEl.value : "",
                 btnEl
             });
+            topicPublishInFlight = false;
             syncForumCostLabels();
             if (res && res.ok) {
                 if (res.sigOk) playChime();
@@ -2562,8 +2661,11 @@
                 }
             }
         } catch (err) {
+            topicPublishInFlight = false;
             syncForumCostLabels();
             showForumActionError(err, "Could not publish topic");
+        } finally {
+            topicPublishInFlight = false;
         }
     }
 
@@ -2697,6 +2799,22 @@
     function handleDelegatedClick(targetEl) {
         if (!targetEl || typeof targetEl.closest !== "function") return false;
 
+        if (targetEl.closest("[data-forum-unlock-pocket]")) {
+            requestPocketUnlockFromForum();
+            return true;
+        }
+
+        const recheckHit = targetEl.closest("[data-forum-recheck-unlock]");
+        if (recheckHit) {
+            if (!P.isPocketActionBusy() && isPersonalUnlocked()) {
+                P.withButtonBusy(recheckHit, "↻ CHECKING...", async () => {
+                    await P.refreshPocketState(true);
+                    renderTopicUnlockStatusUi();
+                }, "↻ CHECK UNLOCK");
+            }
+            return true;
+        }
+
         const connectPocketHit = targetEl.closest("[data-forum-connect-pocket]");
         if (connectPocketHit) {
             connectPocketToCurrentForumStation(connectPocketHit.getAttribute("data-forum-connect-pocket"), connectPocketHit);
@@ -2794,7 +2912,7 @@
             if (cid) {
                 const cmtObj = activeThreadComments.find((c) => c && K.normLower(c.comment_id) === cid);
                 const quote = cmtObj
-                    ? K.truncateUtf8Str(String(cmtObj.body_md || "").replace(/\s+/g, " "), 110)
+                    ? P.stripMarkdownForPreview(cmtObj.body_md || "", 110)
                     : "";
                 activeReplyTarget = { commentId: cid, authorTag: rTag, quote };
                 syncReplyBannerUi();
@@ -2904,9 +3022,22 @@
                 const tagEl = byId("signal-post-tag");
                 if (tagEl && !tagEl.value.trim() && sessionAuthorTag) tagEl.value = sessionAuthorTag;
                 updateCharCounterUi("signal-post-body", "signal-post-char-count", maxPostBodyChars);
-                renderTopicUnlockStatusUi();
-                const tInp = byId("signal-post-title");
-                if (tInp) setTimeout(() => { try { tInp.focus(); } catch (e) {} }, 40);
+                const canPublishNow = renderTopicUnlockStatusUi();
+                if (
+                    isPersonalUnlocked() &&
+                    getEffectiveForumStationUrl() === P.getActivePocketStationUrl() &&
+                    navigator.onLine !== false &&
+                    !P.isPocketActionBusy()
+                ) {
+                    const fMeta = resolveLiveForumUnlockMeta();
+                    if ((!fMeta || fMeta.can_publish_board_post === false) && (Date.now() - P.getLastPocketSyncAt()) > 3000) {
+                        P.refreshPocketState(false).catch(() => {});
+                    }
+                }
+                if (canPublishNow) {
+                    const tInp = byId("signal-post-title");
+                    if (tInp) setTimeout(() => { try { tInp.focus(); } catch (e) {} }, 40);
+                }
             }
         });
         bindClick("btn-cancel-signal-post", () => {
@@ -3051,7 +3182,7 @@
         // Defer teardown check by one microtask so nah-pay-pocket.js finishes updating vault/session state first.
         window.addEventListener(P.EVT_TEARDOWN_DRAWERS, () => {
             Promise.resolve().then(() => {
-                const isUnlocked = Boolean(P.getUnlockedAccount() && K.isSessionUnlocked());
+                const isUnlocked = isAnyWalletUnlocked();
                 const hasPersistedWallet = Boolean(
                     K.hasStoredVault() ||
                     (typeof K.hasEphemeralStarterSession === "function" && K.hasEphemeralStarterSession())
@@ -3063,11 +3194,15 @@
             });
         });
         window.addEventListener(P.EVT_FAUCET_CLAIMED, syncForumUiAfterWalletStateChange);
+        window.addEventListener(P.EVT_POCKET_UNLOCKED, syncForumUiAfterWalletStateChange);
         window.addEventListener(P.EVT_POCKET_STATE_SYNCED, () => {
             syncSessionAuthorTagForActiveAccount();
             renderForumStationBar();
             syncFaucetButton();
             renderTopicUnlockStatusUi();
+            if (activeSort === "mine" && !activeThreadPostId) {
+                renderFeedViewDom();
+            }
         });
 
         restoreTopicDraftToDom();
@@ -3091,6 +3226,7 @@
         onZapsTabActivated,
         onActiveForumTabRetapped,
         syncFaucetButton,
+        notifyPocketUnlockedReturn,
         handleDelegatedClick,
         getActiveThreadPostId: () => activeThreadPostId,
         findCachedComment,
