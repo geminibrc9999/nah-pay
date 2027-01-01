@@ -1,4 +1,4 @@
-/* nah-pay.css (v6.9.0) — 5-Color 3D Alien Banking Console (Free-Speech Forum, Host Bar, 5-Mode Sort Tabs, Clickable Author Badges, Custom Zap Pill, Threaded Comments, PoW Faucet & Aligned Receipt/Inspector Columns) */
+/* nah-pay.css (v6.9.1) — 5-Color 3D Alien Banking Console (Free-Speech Forum, Markdown Formatting, Save-Wallet Pill, Host Bar, 5-Mode Sort Tabs, Clickable Author Badges, Custom Zap Pill, Threaded Comments, PoW Faucet & Aligned Receipt/Inspector Columns) */
 
 :root {
     --white: #ffffff;
@@ -376,6 +376,11 @@ button.receipt-code-tag,
     font-size: 11.8px;
     letter-spacing: 0.3px;
     text-transform: uppercase;
+}
+
+.btn-hero-cta {
+    max-width: 260px;
+    margin: 0 auto;
 }
 
 .btn-primary,
@@ -1145,6 +1150,59 @@ button.signal-author-btn {
     background: var(--white);
     padding: 13px 15px;
     border-left-width: 4px;
+}
+
+.signal-md-h {
+    display: block;
+    font-size: 14.5px;
+    font-weight: 700;
+    color: var(--black);
+    line-height: 1.35;
+    margin: 10px 0 4px 0;
+}
+
+.signal-md-h:first-child {
+    margin-top: 0;
+}
+
+.signal-inline-code {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--black);
+    background: rgba(0, 136, 255, 0.08);
+    border: 1px solid rgba(0, 136, 255, 0.28);
+    border-radius: 5px;
+    padding: 1px 5.5px;
+    word-break: break-word;
+}
+
+.signal-code-block {
+    display: block;
+    margin: 8px 0;
+    padding: 10px 12px;
+    background: var(--black);
+    color: var(--white);
+    border: 1px solid rgba(0, 136, 255, 0.48);
+    border-radius: 11px;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    font-weight: 500;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    word-break: break-word;
+    overflow-x: auto;
+}
+
+.signal-quote {
+    display: block;
+    margin: 6px 0;
+    padding: 6px 10px;
+    background: rgba(0, 136, 255, 0.05);
+    border-left: 3px solid var(--gold);
+    border-radius: 7px;
+    color: var(--black);
+    font-style: italic;
 }
 
 .signal-rich-link {
@@ -2639,6 +2697,15 @@ button.receipt-code-tag:is(:active, .is-pressed) {
         0 4px 10px -2px rgba(0, 136, 255, 0.24);
 }
 
+.zap-inline-btn.zap-save-pill {
+    background-color: var(--purple);
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.65),
+        0 2.5px 0 rgba(0, 0, 0, 0.44),
+        0 2.5px 0 var(--purple),
+        0 4px 10px -2px rgba(109, 40, 217, 0.30);
+}
+
 .zap-inline-btn:is(:active, .is-pressed):not(:disabled) {
     transform: translateY(2.5px);
     box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.28);
@@ -2897,6 +2964,9 @@ button.receipt-code-tag:is(:active, .is-pressed) {
     .tab-menu {
         grid-template-columns: repeat(2, 1fr);
         gap: 9px;
+    }
+    .btn-hero-cta {
+        max-width: 100%;
     }
     .sovereign-input,
     .sovereign-input.input-compact {
