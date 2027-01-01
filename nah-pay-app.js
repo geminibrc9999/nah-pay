@@ -1,10 +1,10 @@
-// nah-pay-app.js (v6.9.2) — Layer 3D: 4-Tab Router, /p/<id> & #post: Permalink Router, Forum Unlock Return, #nah: Deep-Link Controller, Multi-Tab Sync, Live QR Drawers & Boot Orchestrator
+// nah-pay-app.js (v6.9.3) — Layer 3D: 4-Tab Router, /p/<id> & #post: Permalink Router, Forum Unlock Return, #nah: Deep-Link Controller, Multi-Tab Sync, Live QR Drawers & Boot Orchestrator
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "6.9.2";
-    const APP_VERSION_LABEL = "v6.9.2";
+    const BUILD_ID = "6.9.3";
+    const APP_VERSION_LABEL = "v6.9.3";
     const RECV_POLL_MS = 2800;
     const RECV_UNSYNCED_INFO_REFRESH_MS = 10000;
     const AUTO_SYNC_THROTTLE_MS = 10000;
@@ -1593,7 +1593,6 @@
             if (!e.persisted) return;
             if (
                 !K.isSessionUnlocked() &&
-                !K.hasStoredVault() &&
                 typeof K.hasEphemeralStarterSession === "function" &&
                 K.hasEphemeralStarterSession()
             ) {
@@ -1819,7 +1818,7 @@
         }
 
         let restoredStarter = false;
-        if (!K.hasStoredVault() && typeof K.hasEphemeralStarterSession === "function" && K.hasEphemeralStarterSession()) {
+        if (typeof K.hasEphemeralStarterSession === "function" && K.hasEphemeralStarterSession()) {
             try {
                 const restored = await K.restoreEphemeralTaprootSession();
                 if (restored && restored.account && restored.account.address) {
