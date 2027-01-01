@@ -1,4 +1,4 @@
-/* nah-pay.css (v6.9.2) — 5-Color 3D Alien Banking Console (Free-Speech Forum, Markdown Formatting, Backup Confirmation & WebView Guard, Save-Wallet Pill, Host Bar, 5-Mode Sort Tabs, Clickable Author Badges, Custom Zap Pill, Threaded Comments, PoW Faucet & Aligned Receipt/Inspector Columns) */
+/* nah-pay.css (v6.9.3) — 5-Color 3D Alien Banking Console (Plain-Text Free-Speech Forum, Clickable Links, Backup Confirmation & WebView Guard, Save-Wallet Pill, Host Bar, 5-Mode Sort Tabs, Clickable Author Badges, Custom Zap Pill, Threaded Comments, PoW Faucet & Aligned Receipt/Inspector Columns) */
 
 :root {
     --white: #ffffff;
@@ -847,7 +847,7 @@ button.receipt-code-tag,
         0 4px 10px -2px rgba(0, 136, 255, 0.16);
 }
 
-/* --- PROOF-OF-ZAP FREE-SPEECH FORUM & THREADED COMMENTS --- */
+/* --- PLAIN-TEXT PROOF-OF-ZAP FREE-SPEECH FORUM & THREADED COMMENTS --- */
 .signal-station-bar {
     background-color: var(--white);
     border: 1.5px solid rgba(0, 136, 255, 0.34);
@@ -1147,6 +1147,7 @@ button.signal-author-btn {
     border-left: 3.5px solid var(--blue);
     border-radius: 12px;
     font-size: 13.5px;
+    font-weight: 400;
     color: var(--black);
     line-height: 1.64;
     white-space: pre-line;
@@ -1159,67 +1160,16 @@ button.signal-author-btn {
 }
 
 .signal-post-body.is-thread-full {
-    background: var(--white);
-    padding: 13px 15px;
-    border-left-width: 4px;
-}
-
-.signal-md-h {
-    display: block;
-    font-size: 14.5px;
-    font-weight: 700;
-    color: var(--black);
-    line-height: 1.35;
-    margin: 10px 0 4px 0;
-}
-
-.signal-md-h:first-child {
-    margin-top: 0;
-}
-
-.signal-inline-code {
-    font-family: var(--font-mono);
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--black);
-    background: rgba(0, 136, 255, 0.08);
-    border: 1px solid rgba(0, 136, 255, 0.28);
-    border-radius: 5px;
-    padding: 1px 5.5px;
-    word-break: break-word;
-}
-
-.signal-code-block {
-    display: block;
-    margin: 8px 0;
-    padding: 10px 12px;
-    background: var(--black);
-    color: var(--white);
-    border: 1px solid rgba(0, 136, 255, 0.48);
-    border-radius: 11px;
-    font-family: var(--font-mono);
-    font-size: 11.5px;
-    font-weight: 500;
-    line-height: 1.5;
-    white-space: pre-wrap;
-    word-break: break-word;
-    overflow-x: auto;
-}
-
-.signal-quote {
-    display: block;
-    margin: 6px 0;
-    padding: 6px 10px;
-    background: rgba(0, 136, 255, 0.05);
-    border-left: 3px solid var(--gold);
-    border-radius: 7px;
-    color: var(--black);
-    font-style: italic;
+    background: transparent;
+    border: none;
+    border-radius: 0;
+    padding: 0;
+    margin: 8px 0 11px 0;
 }
 
 .signal-rich-link {
     color: var(--blue);
-    font-weight: 600;
+    font-weight: 400;
     text-decoration: underline;
     word-break: break-word;
 }
@@ -1336,7 +1286,6 @@ button.signal-author-btn {
 
 #signal-reply-target-quote {
     overflow-wrap: break-word;
-    font-style: italic;
 }
 
 .signal-comment-stack {
