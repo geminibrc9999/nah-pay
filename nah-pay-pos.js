@@ -1,9 +1,9 @@
-// nah-pay-pos.js (v6.9.0) — Layer 3C: Keyless Shop Counter Register, Live QR Stage & Public bc1p / Receipt Inspector
+// nah-pay-pos.js (v6.9.1) — Layer 3C: Keyless Shop Counter Register, Live QR Stage & Public bc1p / Receipt Inspector
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "6.8";
+    const BUILD_ID = "6.9";
     const K = window.NahPayKeys;
     const P = window.NahPayPocket;
     const D = window.NahPayDrawers;
@@ -20,7 +20,7 @@
     const POS_UNSYNCED_INFO_REFRESH_MS = 10000;
     const POS_TIMECHAIN_POLL_STRIDE = 5;
     const POS_MAX_TIMECHAIN_HITS_PER_POLL = 3;
-    const FORUM_ITEM_ID_RE = /^[a-z0-9][a-z0-9_-]{1,63}$/i;
+    const FORUM_ITEM_ID_RE = P.FORUM_ITEM_ID_RE;
 
     const byId = P.byId;
     const esc = P.esc;
@@ -82,67 +82,32 @@
 
     const isPosSaleAwaitingTaps = (sale = posActiveSale) => Boolean(sale && (sale.isStatic || !sale.paid));
 
-    function isLoopbackPageOrSession() {
-        let pageOrigin = "";
-        try { pageOrigin = String(window.location.origin || ""); } catch (e) {}
-        return Boolean(
-            K.isLoopbackStationUrl(pageOrigin) ||
-            K.isLoopbackStationUrl(activePosStationUrl) ||
-            K.isLoopbackStationUrl(P.getActivePocketStationUrl())
-        );
-    }
-
-    function canSwitchPosStation(targetUrl) {
-        const norm = K.tryNormalizeStationUrl(targetUrl, true);
-        if (!norm) return false;
-        return !K.isLoopbackStationUrl(norm) || isLoopbackPageOrSession();
-    }
+    const canSwitchPosStation = (targetUrl) =>
+        K.canUseStationFromPage(targetUrl, activePosStationUrl, P.getActivePocketStationUrl());
 
     function assertAllowedPosStationUrl(normUrl) {
-        if (K.isLoopbackStationUrl(normUrl) && !isLoopbackPageOrSession()) {
+        if (!canSwitchPosStation(normUrl)) {
             throw new Error("Localhost Station addresses are disabled on the public web app.");
         }
         return normUrl;
     }
 
     // --- 2. FORUM REFERENCE LINKS, COMMENT QUOTE RESOLVER, RECEIPT CACHE & PAYER ACTION BUTTONS ---
-    function sanitizeForumRef(rawRef) {
-        if (!rawRef || typeof rawRef !== "object") return null;
-        const pid = K.normLower(rawRef.post_id);
-        if (!FORUM_ITEM_ID_RE.test(pid)) return null;
-        const rawCid = K.normLower(rawRef.comment_id);
-        const cid = (rawCid && FORUM_ITEM_ID_RE.test(rawCid)) ? rawCid : "";
-        const postTitle = K.truncateUtf8Str(rawRef.post_title || pid, 48);
-        return { post_id: pid, comment_id: cid, post_title: postTitle };
-    }
-
-    function buildForumRefAttrs(ref, stationUrl = activePosStationUrl) {
-        const normSt = K.tryNormalizeStationUrl(stationUrl, true);
-        const stSuffix = (normSt && normSt !== P.DEFAULT_STATION_URL) ? `@${encodeURIComponent(normSt)}` : "";
-        const hrefHash = `#post:${ref.post_id}${ref.comment_id ? ":" + ref.comment_id : ""}${stSuffix}`;
-        const cmtAttr = ref.comment_id ? ` data-signal-focus-comment="${esc(ref.comment_id)}"` : "";
-        const stAttr = normSt ? ` data-signal-station="${esc(normSt)}"` : "";
-        return { hrefHash, cmtAttr, stAttr };
-    }
-
-    function renderForumRefLinkHtml(rawRef, stationUrl = activePosStationUrl) {
-        const ref = sanitizeForumRef(rawRef);
-        if (!ref) return "";
-        const { hrefHash, cmtAttr, stAttr } = buildForumRefAttrs(ref, stationUrl);
-        return `<a href="${esc(hrefHash)}" class="signal-rich-link" data-signal-open-thread="${esc(ref.post_id)}"${cmtAttr}${stAttr} title="Open in Forum">${esc(ref.post_title)}</a>`;
-    }
+    const renderForumRefLinkHtml = (rawRef, stationUrl = activePosStationUrl) =>
+        P.renderForumThreadLinkHtml(rawRef, stationUrl);
 
     function renderForumJumpBtnHtml(rawRef, stationUrl = activePosStationUrl) {
-        const ref = sanitizeForumRef(rawRef);
+        const ref = P.sanitizeForumRef(rawRef);
         if (!ref) return "";
-        const { hrefHash, cmtAttr, stAttr } = buildForumRefAttrs(ref, stationUrl);
-        const label = ref.comment_id ? "💬 View" : "⚡ View";
-        const title = ref.comment_id ? "Open comment in Forum" : "Open topic in Forum";
-        return `<a href="${esc(hrefHash)}" class="zap-mini-btn" data-signal-open-thread="${esc(ref.post_id)}"${cmtAttr}${stAttr} title="${esc(title)}">${esc(label)}</a>`;
+        return P.renderForumThreadLinkHtml(ref, stationUrl, {
+            className: "zap-mini-btn",
+            labelText: ref.comment_id ? "💬 View" : "⚡ View",
+            titleText: ref.comment_id ? "Open comment in Forum" : "Open topic in Forum"
+        });
     }
 
     async function resolveInspectedForumComment(stationUrl, forumRef) {
-        const ref = sanitizeForumRef(forumRef);
+        const ref = P.sanitizeForumRef(forumRef);
         if (!ref || !ref.comment_id) return null;
 
         const F = window.NahPayForum;
@@ -251,7 +216,7 @@
             }
             for (const [rawTid, rawRef] of Object.entries(forumRefs)) {
                 const tid = K.normLower(rawTid);
-                const cleanRef = sanitizeForumRef(rawRef);
+                const cleanRef = P.sanitizeForumRef(rawRef);
                 if (K.isHexStr(tid, 32) && cleanRef) {
                     K.putBoundedLru(refBucket, tid, cleanRef, 256);
                 }
@@ -269,7 +234,7 @@
         if (P.getActivePocketStationUrl() === stationUrl) {
             const snap = P.getWalletStateSnap();
             const rawRef = snap && snap.forum_refs && snap.forum_refs[cleanTid];
-            const cleanRef = sanitizeForumRef(rawRef);
+            const cleanRef = P.sanitizeForumRef(rawRef);
             if (cleanRef) return cleanRef;
         }
         return null;
@@ -770,7 +735,7 @@
                     : P.shortAddress(senderClean);
                 const payerBtns = renderPayerActionButtonsHtml(senderClean, stationUrl, { allowZap: true, allowInspect: true, onDarkBg: false });
                 const tidLow = K.normLower(tx && tx.transfer_id);
-                const fRef = sanitizeForumRef((forumRefs && tidLow && forumRefs[tidLow]) || findKnownForumRef(stationUrl, tidLow));
+                const fRef = P.sanitizeForumRef((forumRefs && tidLow && forumRefs[tidLow]) || findKnownForumRef(stationUrl, tidLow));
                 const forumAnchorHtml = fRef ? renderForumRefLinkHtml(fRef, stationUrl) : "";
                 const opFeeBig = K.nahBig(tx && tx.operator_fee_nah);
                 const stSatsBig = K.nahBig(tx && tx.station_fee_sats);
@@ -937,14 +902,12 @@
                 }).catch(() => {});
                 return;
             }
-            switchTab("tab-zaps", false);
-            try {
-                if (window.history && typeof window.history.replaceState === "function") {
-                    const cleanPath = String(window.location.pathname || "/").replace(/\/(?:station\/v1\/)?p\/[^/]+\/?$/i, "/");
-                    const normPath = cleanPath.startsWith("/") ? cleanPath : ("/" + cleanPath);
-                    window.history.replaceState(null, "", `${normPath}${restoreHash}`);
-                }
-            } catch (e) {}
+            const preserveLoadedThreadScroll = Boolean(route && activeThreadPid === route.postId);
+            switchTab("tab-zaps", false, preserveLoadedThreadScroll);
+            if (preserveLoadedThreadScroll && F && typeof F.syncFaucetButton === "function") {
+                F.syncFaucetButton();
+            }
+            P.replaceCleanLocationHash(restoreHash);
         } else {
             switchTab(saved.tabId, true);
         }
@@ -1091,21 +1054,26 @@
                     }
                     if (myLookupSeq !== posLookupSeq) return;
 
-                    rememberKnownStationReceipts(stationUrl, [rcpt]);
                     const stPkHex = stationInfo.station_pubkey_hex;
                     const reportedPk = K.cleanHex64(rcpt && rcpt.station_pubkey_hex);
-                    const sigOk = (!reportedPk || reportedPk === K.normLower(stPkHex)) && (await K.verifyPaymentReceipt(rcpt, stPkHex));
+                    const respTid = K.normLower(rcpt && rcpt.transfer_id);
+                    const sigOk = Boolean(
+                        respTid === tid &&
+                        (!reportedPk || reportedPk === K.normLower(stPkHex)) &&
+                        (await K.verifyPaymentReceipt(rcpt, stPkHex))
+                    );
                     if (myLookupSeq !== posLookupSeq) return;
+                    if (sigOk) rememberKnownStationReceipts(stationUrl, [rcpt]);
 
-                    const senderClean = K.normLower(rcpt.sender_address);
-                    const recipClean = K.normLower(rcpt.recipient_address);
-                    const railUpper = String(rcpt.rail || "").trim().toUpperCase();
+                    const senderClean = K.normLower(rcpt && rcpt.sender_address);
+                    const recipClean = K.normLower(rcpt && rcpt.recipient_address);
+                    const railUpper = String((rcpt && rcpt.rail) || "").trim().toUpperCase();
                     const isTimechainReceipt = railUpper === "POCKET_DEPOSIT" || railUpper === "POCKET_WITHDRAW" || railUpper === "SPONSORED_WITHDRAW";
                     const isColdRecip = recipClean === posColdAddress;
                     const isStationSignSender = senderClean === K.normLower(stationInfo.station_address);
-                    const amtBig = K.nahBig(rcpt.amount_nah);
-                    const opFeeBig = K.nahBig(rcpt.operator_fee_nah ?? 0);
-                    const stSatsBig = K.nahBig(rcpt.station_fee_sats ?? 0);
+                    const amtBig = K.nahBig(rcpt && rcpt.amount_nah);
+                    const opFeeBig = K.nahBig((rcpt && rcpt.operator_fee_nah) ?? 0);
+                    const stSatsBig = K.nahBig((rcpt && rcpt.station_fee_sats) ?? 0);
                     const senderName = isStationSignSender
                         ? "Station Free Starter Gift"
                         : P.findSavedPeerHandle(senderClean);
@@ -1116,7 +1084,7 @@
                         ? `${K.formatNahInt(opFeeBig)} + ${K.formatSatsInt(stSatsBig)} exit fee`
                         : K.formatNahInt(opFeeBig);
 
-                    let effForumRef = sanitizeForumRef((rcpt && rcpt.forum_ref) || findKnownForumRef(stationUrl, tid));
+                    let effForumRef = P.sanitizeForumRef((rcpt && rcpt.forum_ref) || findKnownForumRef(stationUrl, tid));
                     let forumValHtml = "";
                     if (effForumRef) {
                         if (effForumRef.comment_id) {
@@ -1175,7 +1143,7 @@
                                 } : null,
                                 {
                                     key: "Timestamp",
-                                    valHtml: `<span class="mono">${esc(P.formatLocalTime(rcpt.created_at, true))}</span>`
+                                    valHtml: `<span class="mono">${esc(P.formatLocalTime(rcpt && rcpt.created_at, true))}</span>`
                                 },
                                 {
                                     key: "Receipt ID",
