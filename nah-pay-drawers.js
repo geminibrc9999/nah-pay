@@ -1,9 +1,9 @@
-// nah-pay-drawers.js (v6.9.1) — Layer 3A: Drawer Shell, GET Quote Runner & Signed Ceremonies (Send, Top-Up & Withdraw)
+// nah-pay-drawers.js (v6.9.2) — Layer 3A: Drawer Shell, GET Quote Runner & Signed Ceremonies (Send, Top-Up & Withdraw)
 
 (function () {
     "use strict";
 
-    const BUILD_ID = "6.9";
+    const BUILD_ID = "6.9.2";
     const K = window.NahPayKeys;
     const P = window.NahPayPocket;
     if (!K || typeof K.runSelfTest !== "function" || typeof K.assertBuildVersion !== "function" || !P) {
@@ -1526,8 +1526,12 @@
 
                 const defRate = Math.max(
                     getMinDepositFeerate(stInfo),
-                    Number((stInfo && stInfo.feerates_sat_vb && stInfo.feerates_sat_vb.half_hour_sat_vb) || 1.5)
+                    Number((stInfo && stInfo.feerates_sat_vb && infoRateOrFallback(stInfo)) || 1.5)
                 );
+                function infoRateOrFallback(infoObj) {
+                    return Number((infoObj && infoObj.feerates_sat_vb && infoObj.feerates_sat_vb.half_hour_sat_vb) || 1.5);
+                }
+
                 let curBal = 0n;
                 let pendingDepSum = 0n;
                 let pendingDepCount = 0;
